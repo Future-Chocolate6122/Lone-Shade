@@ -261,6 +261,18 @@ pub extern "sysv64" fn automation_wait_hook(regs: *const u64, _arg: u32) {
     }
 }
 
+/// Ends the title automation's opening wait at its next step with more than a minute left
+/// (`automation_wait_hook`), outside the self-play too: the `automation inplay` control command
+/// of the measured routes (scripts/perf-route.py), once the game is in play.
+pub fn end_opening_wait() {
+    SKIP_FIRST_WAIT.store(true, Relaxed);
+}
+
+/// The seconds the opening wait had left when it was ended (0: not ended, or ended by itself).
+pub fn opening_wait_skipped_s() -> u32 {
+    WAIT_SKIPPED_S.load(Relaxed)
+}
+
 /// Whether the preparation's deadline has passed.
 fn past_deadline() -> bool {
     SETUP.get().and_then(|s| s.deadline).is_some_and(|d| std::time::SystemTime::now() >= d)

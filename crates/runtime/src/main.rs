@@ -654,6 +654,7 @@ const MAIN_RENDERER_COMMANDS: &[&str] = &[
 ///   watch <slot> <addr>|off [w|rw] [len] [all|guest]  hardware watchpoint (DR0-3) at run time
 ///   findstr <text>           guest addresses holding that ASCII text (first 64)
 ///   poke <addr> <u64> [<mask>]  write guest memory (experiments; logged)
+///   automation inplay        end the title automation's opening wait once the game is in play
 ///   note <text>              log the text (a marker for scripted runs)
 ///   quit                     orderly shutdown
 fn poll_control(path: &Path, offset: &mut u64) {
@@ -926,6 +927,43 @@ fn poll_control(path: &Path, offset: &mut u64) {
                 }
             }
             "fmat" => fmat(),
+            "automation" => match parts.next() {
+                // `automation inplay`: once the game is in play (HUD scenes up, no menu open, for
+                // two seconds running; at most 10 minutes), the title automation's opening wait
+                // ends (`prepplay::end_opening_wait`): a measured route's script starts then,
+                // however long the boot and the save's load took (scripts/perf-route.py).
+                Some("inplay") => {
+                    std::thread::spawn(|| {
+                        let t0 = Instant::now();
+                        let mut since: Option<Instant> = None;
+                        while t0.elapsed() < Duration::from_secs(600) {
+                            let up = uistate::hud_count().is_some_and(|n| n > 0) && uistate::menu_depth() == Some(0);
+                            match (up, since) {
+                                (true, None) => since = Some(Instant::now()),
+                                (true, Some(t)) if t.elapsed() >= Duration::from_secs(2) => {
+                                    prepplay::end_opening_wait();
+                                    info!("automation: in play at flip {}: the automation's opening wait ends", gpu::FRAMES.load(std::sync::atomic::Ordering::Relaxed));
+                                    let t1 = Instant::now();
+                                    while prepplay::opening_wait_skipped_s() == 0 && t1.elapsed() < Duration::from_secs(30) {
+                                        std::thread::sleep(Duration::from_millis(100));
+                                    }
+                                    info!("automation: the opening wait {}", match prepplay::opening_wait_skipped_s() {
+                                        0 => "was not cut (no automation wait of over a minute running)".to_string(),
+                                        s => format!("ended with {s} s left"),
+                                    });
+                                    return;
+                                }
+                                (false, _) => since = None,
+                                _ => {}
+                            }
+                            std::thread::sleep(Duration::from_millis(250));
+                        }
+                        warn!("automation: not in play after 600 s: the opening wait left as it is");
+                    });
+                    Ok(())
+                }
+                _ => Err("usage: automation inplay".into()),
+            },
             "note" => {
                 // A marker in the log for scripted runs.
                 info!("control: note {}", parts.by_ref().collect::<Vec<_>>().join(" "));

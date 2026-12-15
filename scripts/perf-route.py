@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""A measured route the game plays by itself (scripts/perf-run.ps1 -Route).
+
+    perf-route.py prepare --root <checkout> --levels 1-1 --minutes 8 [--shots]
+    perf-route.py drive   --root <checkout> --log <run>/dsport.log --control <file> --timeout <s>
+    perf-route.py restore --root <checkout>
+
+prepare writes the title's developer command line (local-data/runtime/devlog/commandlineargs.txt:
+the logos skipped, the automation file perfroute.txt run) and the route's automation script,
+keeping any command line there before as commandlineargs.txt.perf-keep. restore puts it back.
+
+drive plays the way in, as the shader preparation's self-play does (prepplay.rs): Cross through
+the title screens and the main menu (the game's texts come into the log with DS_TEXT_HOOK, which
+perf-run.ps1 sets), the save continued offline, then the control command `automation inplay`,
+which ends the script's opening wait once the HUD is up. The script then loads each level, the
+player made unkillable, walks and turns the camera in a fixed pattern, and marks a frame window
+(`dsport-frames: <level> <n>`) every segment; perf-report.py reads them. At `dsport-route: done`
+drive asks the game to quit. Its steps go to <run>/perf-route.txt.
+"""
+
+import argparse
+import shutil
+import sys
+import time
+from pathlib import Path
+
+ARGS_NAME = "commandlineargs.txt"
+SCRIPT_NAME = "perfroute.txt"
+KEEP_SUFFIX = ".perf-keep"
+# The text-database lookup of PPSA01341 01.007.000 (prepplay.rs TEXT_HOOK).
+TEXT_HOOK = "86d2ee:r13+8*:r13+10*"
+# The screens' texts the way in waits for, in the game's languages seen so far (the log has
+# them in the language the game runs in), matched without case.
+PRESS_ANY = ["PRESS ANY BUTTON", "PULSA CUALQUIER BOTÓN"]
+OFFLINE = ["Continue Offline", "Continuar offline"]
+# One segment: (seconds, control line or None) pairs, 10 s in all, then the window's mark.
+SEGMENT = [
+    (4.0, "stick l 0 -127 4000"),
+    (1.5, "stick r 127 0 1500"),
+    (3.0, "stick l 0 -127 3000"),
+    (1.5, "stick r -127 0 1500"),
+]
+
+
+def devlog(root):
+    return Path(root) / "local-data" / "runtime" / "devlog"
+
+
+def route_script(levels, minutes, shots):
+    ctl = lambda c: f'print "dsport-control: {c}"'
+    out = [
+        "// A measured route (written by scripts/perf-route.py for this session only)",
+        # Ended by `automation inplay` once the game is in play (the title ignores level loads
+        # before that).
+        "wait 1800.0",
+        "waitForLevelLoading",
+        "waitForResourceLoading",
+        'print "dsport-route: start"',
+        "+cp11_characters_playerNoDead 1",
+        "+cp11_characters_playerNoDamage 1",
+        "+cp11_characters_playerNoHit 1",
+    ]
+    seg_s = sum(s for s, _ in SEGMENT)
+    per_level = max(1, round(minutes * 60 / seg_s / len(levels)))
+    for w, l in levels:
+        tag = f"{w}-{l}"
+        out += [
+            f'print "dsport-route: level {tag}"',
+            'print "dsport-frames: reset"',
+            f"+cp11_loadLevel {w} {l}",
+            "wait 5.0",
+            "waitForLevelLoading",
+            "waitForResourceLoading",
+            "wait 2.0",
+            f'print "dsport-frames: {tag} load"',
+        ]
+        for n in range(1, per_level + 1):
+            for secs, line in SEGMENT:
+                out += [ctl(line), f"wait {secs:.1f}"]
+            out.append(f'print "dsport-frames: {tag} {n:02d}"')
+            if shots and n % 6 == 1:
+                out += [f'print "dsport-shot: route_{w}_{l}_{n:02d}"', "wait 0.5", 'print "dsport-frames: reset"']
+    out.append('print "dsport-route: done"')
+    return "\n".join(out) + "\n", per_level * len(levels)
+
+
+def prepare(a):
+    d = devlog(a.root)
+    d.mkdir(parents=True, exist_ok=True)
+    args = d / ARGS_NAME
+    keep = d / (ARGS_NAME + KEEP_SUFFIX)
+    if args.exists() and not keep.exists():
+        shutil.copy2(args, keep)
+    levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
+    text, segments = route_script(levels, a.minutes, a.shots)
+    (d / SCRIPT_NAME).write_text(text, encoding="ascii")
+    args.write_text(f"+cp11_debug_skipSplashScreens=1 +automate_loadfile=#/{SCRIPT_NAME} +automate_go\n", encoding="ascii")
+    print(f"perf-route: {segments} segments of 10 s over {a.levels}; script {d / SCRIPT_NAME}")
+    print(f"DS_TEXT_HOOK={TEXT_HOOK}")
+
+
+def restore(a):
+    d = devlog(a.root)
+    args, keep = d / ARGS_NAME, d / (ARGS_NAME + KEEP_SUFFIX)
+    if keep.exists():
+        shutil.move(keep, args)
+    elif args.exists():
+        args.unlink()
+    (d / SCRIPT_NAME).unlink(missing_ok=True)
+
+
+class Log:
+    """The run's log, read as it grows."""
+
+    def __init__(self, path):
+        self.path, self.pos, self.lines = Path(path), 0, []
+
+    def poll(self):
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return
+        cut = data.rfind(b"\n")
+        if cut >= 0:
+            self.pos += cut + 1
+            self.lines += data[: cut + 1].decode("utf-8", "replace").splitlines()
+
+    def mark(self):
+        self.poll()
+        return len(self.lines)
+
+    def found(self, pat, at):
+        self.poll()
+        pat = pat.casefold()
+        return any(pat in line.casefold() for line in self.lines[at:])
+
+
+class Driver:
+    def __init__(self, a):
+        self.log = Log(a.log)
+        self.control = Path(a.control)
+        self.t0 = time.monotonic()
+        self.deadline = self.t0 + a.timeout
+        self.notes = Path(a.log).parent / "perf-route.txt"
+        # The route's own time in real time at most (its waits count the game's frames: at a few
+        # frames a second a 10 s segment takes minutes): cut there, and the report says how far
+        # it got.
+        self.route_limit = a.minutes * 60 * 1.5 + 120
+
+    def note(self, text):
+        line = f"{time.monotonic() - self.t0:7.1f} s  {text}"
+        print(f"perf-route: {line}", flush=True)
+        with open(self.notes, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def send(self, line):
+        with open(self.control, "a", encoding="ascii") as f:
+            f.write(line + "\n")
+
+    def press(self, button, ms):
+        self.send(f"press {button} {ms}ms")
+
+    def wait_any(self, pats, at, secs):
+        end = min(time.monotonic() + secs, self.deadline)
+        while time.monotonic() < end:
+            if any(self.log.found(p, at) for p in pats):
+                return True
+            if self.log.found("time limit of", at) or self.log.found("window closed by user", 0):
+                return False
+            time.sleep(0.25)
+        return False
+
+    def cross_until(self, pats, at, tries):
+        for _ in range(tries):
+            if any(self.log.found(p, at) for p in pats):
+                return True
+            self.press("cross", 300)
+            if self.wait_any(pats, at, 6.0):
+                return True
+        return False
+
+    def run(self):
+        # The way in, as prepplay's `title` and `tour`.
+        if not self.wait_any(["attract_movie.bk2", "text: ", "main_menu.bk2"] + PRESS_ANY, 0, 600):
+            return self.fail("the title did not start")
+        time.sleep(2)
+        m = self.log.mark()
+        title = lambda: any(self.log.found(p, m) for p in PRESS_ANY) or self.log.found("main_menu.bk2", 0)
+        for _ in range(10):
+            if title():
+                break
+            self.press("cross", 4000)
+            self.wait_any(["main_menu.bk2"] + PRESS_ANY, m, 8.0)
+        if not title():
+            return self.fail("no title screen")
+        self.note("title screen")
+        time.sleep(2)
+        if not self.cross_until(["main_menu.bk2"], 0, 6):
+            return self.fail("no main menu")
+        self.note("main menu")
+        time.sleep(2)
+        m = self.log.mark()
+        if not self.cross_until(OFFLINE, m, 6):
+            return self.fail("no offline notice after Continue")
+        time.sleep(2)
+        self.press("cross", 300)
+        self.send("automation inplay")
+        self.note("save continued offline; waiting to be in play")
+        m = self.log.mark()
+        if not self.wait_any(["dsport-route: start"], m, 600):
+            return self.fail("the route did not start (not in play?)")
+        self.note("route started")
+        cut = time.monotonic() + self.route_limit
+        levels = 0
+        while time.monotonic() < self.deadline:
+            if time.monotonic() > cut:
+                done = sum(1 for line in self.log.lines[m:] if "frames at " in line)
+                self.note(f"CUT: the route's {self.route_limit:.0f} s ran out after {done} frame windows (the game too slow for its waits); quitting")
+                self.send("note perf-route cut by time")
+                self.send("quit")
+                return 2
+            if self.log.found("dsport-route: done", m):
+                self.note("route done: quitting")
+                self.send("quit")
+                return 0
+            n = sum(1 for line in self.log.lines[m:] if "dsport-route: level" in line)
+            if n > levels:
+                levels = n
+                self.note(f"level {levels} begun")
+            if self.log.found("window closed by user", 0):
+                return self.fail("the window was closed")
+            time.sleep(1)
+        return self.fail("time out")
+
+    def fail(self, why):
+        self.note(f"FAILED: {why}; quitting")
+        self.send("note perf-route failed: " + why)
+        self.send("quit")
+        return 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("prepare")
+    pp.add_argument("--root", required=True)
+    pp.add_argument("--levels", default="1-1")
+    pp.add_argument("--minutes", type=float, default=8.0)
+    pp.add_argument("--shots", action="store_true")
+    pd = sub.add_parser("drive")
+    pd.add_argument("--root", required=True)
+    pd.add_argument("--log", required=True)
+    pd.add_argument("--control", required=True)
+    pd.add_argument("--timeout", type=float, default=3600)
+    pd.add_argument("--minutes", type=float, default=8.0)
+    pr = sub.add_parser("restore")
+    pr.add_argument("--root", required=True)
+    a = p.parse_args()
+    if a.cmd == "prepare":
+        prepare(a)
+    elif a.cmd == "restore":
+        restore(a)
+    else:
+        sys.exit(Driver(a).run())
+
+
+if __name__ == "__main__":
+    main()

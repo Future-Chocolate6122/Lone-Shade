@@ -1,0 +1,266 @@
+<#
+.SYNOPSIS
+Starts the game for a measured session and records how it was started.
+
+.DESCRIPTION
+Runs target\<profile>\dsport.exe with DS_GPU=1 (in a development checkout the GPU stays off
+without it) and any diagnosis variables given, then writes perf-run.json into the session's
+run folder (local-data\runs\<time>): the variables, arguments, build, PC settings, display
+settings and the PC's state when it started (free memory, page file, video memory in use,
+the largest other processes).
+
+By default it starts dsport.exe directly with a control file (`--control`) and asks the game
+for a `frametimes` line every -FrameWindow seconds, so the log has each window's frame-time
+statistics (mean, p50, p90, p99, max, the worst frames). With -ViaLauncher it starts
+regaliant-launcher.exe instead (the player's path; no frametimes lines then).
+
+scripts\perf-report.py reads the run folder afterwards.
+
+.EXAMPLE
+scripts\perf-run.ps1 -Label base
+.EXAMPLE
+scripts\perf-run.ps1 -Label vram-sim -Env @{ DS_NATIVE_VRAM_SIM = '6000'; DS_NATIVE_PRESSURE_VRAM_PCT = '85' }
+.EXAMPLE
+scripts\perf-run.ps1 -Label smoke -Seconds 120 -Silent
+.EXAMPLE
+scripts\perf-run.ps1 -SaveSnapshot recorrido1
+Copies the saves as they are now to local-data\perf-saves\recorrido1 (no game).
+.EXAMPLE
+scripts\perf-run.ps1 -Label base -Save recorrido1
+Puts that copy back as the saves before the game starts (the saves there before go to
+local-data\perf-saves\_before-<time> first), so every session starts from the same point
+although the game saves as it goes.
+.EXAMPLE
+scripts\perf-run.ps1 -Label ruta -Save recorrido1 -Route 1-1 -RouteMinutes 8
+The game plays the way in and the route itself (scripts\perf-route.py): the logos skipped,
+Cross through the menus, the save continued, then level 1-1 loaded and walked in a fixed
+pattern with a named frame window every 10 s; it quits at the route's end.
+#>
+param(
+    # A short name for the session (recorded; shown by perf-report.py).
+    [string]$Label = '',
+    # Free text: what this session tries (recorded).
+    [string]$Note = '',
+    # Extra environment variables for the game (DS_*, DS_NATIVE_*, ...).
+    [hashtable]$Env = @{},
+    # Cargo profile whose build runs: release (default), release-lto, release-pgo.
+    [string]$Profile = 'release',
+    # Seconds between frametimes requests (0: none).
+    [int]$FrameWindow = 10,
+    # Stop the game after this many seconds (dsport --seconds; 0: play until closed).
+    [int]$Seconds = 0,
+    # No sound (DS_SILENT=1).
+    [switch]$Silent,
+    # Start through regaliant-launcher.exe (no control file, no frametimes lines).
+    [switch]$ViaLauncher,
+    # More arguments for dsport.exe.
+    [string[]]$GameArgs = @(),
+    # Restore local-data\perf-saves\<name> as the saves before starting.
+    [string]$Save = '',
+    # Copy the saves to local-data\perf-saves\<name> and exit.
+    [string]$SaveSnapshot = '',
+    # Play a route by itself: the levels to load and walk, e.g. '1-1' or '1-1,2-1' (perf-route.py).
+    [string]$Route = '',
+    # The route's minutes of walking, over all its levels.
+    [double]$RouteMinutes = 8,
+    # Screenshots along the route (in the run folder).
+    [switch]$RouteShots
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$runs = Join-Path $root 'local-data\runs'
+$perfSaves = Join-Path $root 'local-data\perf-saves'
+$saveFolderFile = Join-Path $root 'local-data\save-folder.txt'
+$saves = if (Test-Path $saveFolderFile) { (Get-Content $saveFolderFile -TotalCount 1).Trim() } else { Join-Path $root 'local-data\saves' }
+
+function Copy-Tree($from, $to) {
+    # (robocopy /MIR: the destination becomes the source's copy; exit codes under 8 are success.)
+    & robocopy.exe $from $to /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy $from -> $to failed ($LASTEXITCODE)" }
+}
+
+if ($SaveSnapshot) {
+    if (Get-Process -Name dsport -ErrorAction SilentlyContinue) { throw 'the game is running: close it first' }
+    $dest = Join-Path $perfSaves $SaveSnapshot
+    Copy-Tree $saves $dest
+    Write-Host "perf-run: the saves ($saves) copied to $dest"
+    exit 0
+}
+if ($Save) {
+    $src = Join-Path $perfSaves $Save
+    if (-not (Test-Path $src)) { throw "$src not found (make it with -SaveSnapshot $Save)" }
+    if (Get-Process -Name dsport -ErrorAction SilentlyContinue) { throw 'the game is running: close it first' }
+    $keep = Join-Path $perfSaves ("_before-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    Copy-Tree $saves $keep
+    Copy-Tree $src $saves
+    Write-Host "perf-run: saves restored from $src (the previous ones kept in $keep)"
+}
+$bin = Join-Path $root "target\$Profile"
+$exe = Join-Path $bin ($(if ($ViaLauncher) { 'regaliant-launcher.exe' } else { 'dsport.exe' }))
+if (-not (Test-Path $exe)) { throw "$exe not found: build it first (scripts\cargo.ps1 build --profile $Profile)" }
+if (-not (Test-Path $runs)) { New-Item -ItemType Directory -Force $runs | Out-Null }
+
+$python = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
+$routeTool = Join-Path $PSScriptRoot 'perf-route.py'
+if ($Route) {
+    if ($ViaLauncher) { throw '-Route needs the control file: not with -ViaLauncher' }
+    if (-not $python) { throw '-Route needs python.exe on the PATH' }
+    # (The route's own named windows replace the timed ones: both would reset the same window.)
+    $FrameWindow = 0
+}
+
+$vars = [ordered]@{ DS_GPU = '1' }
+if ($Silent) { $vars['DS_SILENT'] = '1' }
+if ($Route) { $vars['DS_TEXT_HOOK'] = '86d2ee:r13+8*:r13+10*' }
+foreach ($k in ($Env.Keys | Sort-Object)) { $vars[[string]$k] = [string]$Env[$k] }
+
+function Get-PcState {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ path = $_.Name; allocated_mib = $_.AllocatedBaseSize; used_mib = $_.CurrentUsage; peak_mib = $_.PeakUsage } })
+    $auto = (Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile
+    $gpu = $null
+    $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+    if ($smi) {
+        $q = & $smi.Source --query-gpu=name,driver_version,memory.total,memory.used,pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+        if ($q) {
+            $f = $q -split ',\s*'
+            $gpu = [ordered]@{ name = $f[0]; driver = $f[1]; vram_total_mib = [int]$f[2]; vram_used_mib = [int]$f[3]; pcie = "gen$($f[4]) x$($f[5])" }
+        }
+    }
+    $top = @(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 12 | ForEach-Object { [ordered]@{ name = $_.ProcessName; working_set_mib = [int]($_.WorkingSet64 / 1MB) } })
+    [ordered]@{
+        time = (Get-Date).ToString('s')
+        ram_total_mib = [int]($os.TotalVisibleMemorySize / 1KB)
+        ram_free_mib = [int]($os.FreePhysicalMemory / 1KB)
+        commit_limit_mib = [int]($os.TotalVirtualMemorySize / 1KB)
+        commit_free_mib = [int]($os.FreeVirtualMemory / 1KB)
+        pagefile_automatic = $auto
+        pagefiles = $pf
+        gpu = $gpu
+        largest_processes = $top
+    }
+}
+
+function Get-Build {
+    $git = { param($a) (& git -C $root @a 2>$null) -join "`n" }
+    $item = Get-Item $exe
+    [ordered]@{
+        profile = $Profile
+        exe = $exe
+        exe_size = $item.Length
+        exe_time = $item.LastWriteTime.ToString('s')
+        branch = & $git @('rev-parse', '--abbrev-ref', 'HEAD')
+        commit = & $git @('rev-parse', '--short=12', 'HEAD')
+        dirty_files = @((& $git @('status', '--porcelain', '--untracked-files=no')) -split "`n" | Where-Object { $_ })
+    }
+}
+
+function Read-Settings($name) {
+    $p = Join-Path $root "local-data\$name"
+    # ([string]: Get-Content's lines carry PSPath and other properties ConvertTo-Json would write.)
+    if (Test-Path $p) { @(Get-Content $p | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { [string]$_ }) } else { @() }
+}
+
+$before = @{}
+Get-ChildItem $runs -Directory | ForEach-Object { $before[$_.Name] = $true }
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$control = Join-Path $runs "perf-control-$stamp.txt"
+
+$argv = @()
+if (-not $ViaLauncher) {
+    Set-Content -Path $control -Value '# perf-run.ps1 control file' -Encoding ascii
+    $argv += @('--control', $control)
+    if ($Seconds -gt 0) { $argv += @('--seconds', "$Seconds") }
+    $argv += $GameArgs
+}
+
+$meta = [ordered]@{
+    tool = 'perf-run.ps1'
+    label = $Label
+    note = $Note
+    save = $Save
+    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots } } else { $null })
+    started = (Get-Date).ToString('s')
+    via = $(if ($ViaLauncher) { 'launcher' } else { 'dsport' })
+    env = $vars
+    args = $argv
+    frame_window_s = $(if ($ViaLauncher) { 0 } else { $FrameWindow })
+    build = Get-Build
+    pcsettings = Read-Settings 'pcsettings.txt'
+    display = Read-Settings 'display.txt'
+    pc_at_start = Get-PcState
+}
+
+if ($Route) {
+    $prep = @('prepare', '--root', $root, '--levels', $Route, '--minutes', "$RouteMinutes")
+    if ($RouteShots) { $prep += '--shots' }
+    & $python $routeTool @prep
+    if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }
+}
+try {
+foreach ($k in $vars.Keys) { Set-Item -Path "Env:$k" -Value $vars[$k] }
+Write-Host "perf-run: $exe $($argv -join ' ')"
+Write-Host "perf-run: env $(($vars.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
+$proc = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $bin -PassThru
+# (Holding the handle keeps ExitCode readable once the process has exited.)
+$null = $proc.Handle
+
+# The session's run folder: the first new dated folder in local-data\runs.
+$runDir = $null
+$deadline = (Get-Date).AddSeconds(120)
+while (-not $runDir -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 500
+    $new = Get-ChildItem $runs -Directory | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -match '^\d{8}-\d{6}' } | Sort-Object Name
+    if ($new) { $runDir = $new[-1].FullName }
+}
+$metaPath = $null
+if ($runDir) {
+    $metaPath = Join-Path $runDir 'perf-run.json'
+    $meta['run_dir'] = $runDir
+    $meta | ConvertTo-Json -Depth 6 | Set-Content -Path $metaPath -Encoding utf8
+    Write-Host "perf-run: run folder $runDir"
+} else {
+    Write-Warning 'perf-run: no new run folder within 120 s; the metadata is written next to the runs instead'
+}
+
+$driver = $null
+if ($Route -and $runDir) {
+    $timeout = [int]($RouteMinutes * 60 * 4 + 1200)
+    $driver = Start-Process -FilePath $python -NoNewWindow -PassThru -ArgumentList @("`"$routeTool`"", 'drive', '--root', "`"$root`"", '--log', "`"$(Join-Path $runDir 'dsport.log')`"", '--control', "`"$control`"", '--timeout', "$timeout", '--minutes', "$RouteMinutes")
+    $null = $driver.Handle
+}
+
+# The frame-time windows (the game's process ends the loop).
+$windows = 0
+$next = (Get-Date).AddSeconds([Math]::Max($FrameWindow, 1))
+while (-not $proc.HasExited) {
+    Start-Sleep -Milliseconds 250
+    if (-not $ViaLauncher -and $FrameWindow -gt 0 -and (Get-Date) -ge $next) {
+        Add-Content -Path $control -Value 'frametimes' -Encoding ascii
+        $windows++
+        $next = $next.AddSeconds($FrameWindow)
+    }
+}
+if ($ViaLauncher) {
+    # The launcher stays open while the game runs: wait for the game too.
+    while (Get-Process -Name dsport -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }
+}
+
+} finally {
+    if ($Route) { & $python $routeTool restore --root $root }
+}
+if ($driver) {
+    $driver.WaitForExit(10000) | Out-Null
+    $meta['route_result'] = $(if ($driver.HasExited) { $driver.ExitCode } else { 'still running' })
+}
+$meta['ended'] = (Get-Date).ToString('s')
+$meta['exit_code'] = $proc.ExitCode
+$meta['frametimes_requests'] = $windows
+$meta['pc_at_end'] = Get-PcState
+if (-not $metaPath) { $metaPath = Join-Path $runs "perf-run-$stamp.json" }
+$meta | ConvertTo-Json -Depth 6 | Set-Content -Path $metaPath -Encoding utf8
+if ($runDir -and (Test-Path $control)) { Move-Item $control (Join-Path $runDir 'perf-control.txt') -Force }
+Write-Host "perf-run: game exited ($($proc.ExitCode)); metadata in $metaPath"
+if ($runDir) { Write-Host "perf-run: python scripts\perf-report.py `"$runDir`"" }
+exit $proc.ExitCode
