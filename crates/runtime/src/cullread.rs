@@ -118,7 +118,7 @@ pub extern "sysv64" fn read_wait(r10: u64) {
     // culls write over them.)
     if crate::native_rt::exec::alone() {
         note_array(r10);
-        let _ = crate::native_rt::exec::alone_wait_writes(&[(r10, ARRAY_BYTES)], std::time::Duration::from_secs(1));
+        let _ = crate::native_rt::exec::alone_wait_writes(crate::native_rt::exec::RW_COUNTS, &[(r10, ARRAY_BYTES)], std::time::Duration::from_secs(1));
         return;
     }
     if ARRAY.load(Ordering::Acquire) == 0 && ARRAY.compare_exchange(0, r10, Ordering::AcqRel, Ordering::Acquire).is_ok() {
@@ -328,7 +328,7 @@ pub fn over_arrays(arrays: &[(u64, u64)], a: u64, n: u64) -> bool {
 fn wait_masks(masks: &[(u64, u64)]) {
     // (The native renderer's alone mode: its executor's mask writes waited for until written back.)
     if crate::native_rt::exec::alone() {
-        let _ = crate::native_rt::exec::alone_wait_writes(masks, std::time::Duration::from_secs(1));
+        let _ = crate::native_rt::exec::alone_wait_writes(crate::native_rt::exec::RW_MASKS, masks, std::time::Duration::from_secs(1));
         return;
     }
     mask_env();
@@ -455,7 +455,7 @@ pub extern "sysv64" fn decal_mask_wait(regs: *const u64, _arg: u32) {
     if crate::native_rt::exec::alone() {
         if mode >= 1 {
             let t = std::time::Instant::now();
-            match crate::native_rt::exec::alone_wait_writes(&[(mask, bytes)], std::time::Duration::from_secs(1)) {
+            match crate::native_rt::exec::alone_wait_writes(crate::native_rt::exec::RW_DECALS, &[(mask, bytes)], std::time::Duration::from_secs(1)) {
                 Some(ok) => {
                     DECAL_WAITS[1].fetch_add(1, Ordering::Relaxed);
                     DECAL_WAITS[2].fetch_add(t.elapsed().as_micros() as u64, Ordering::Relaxed);

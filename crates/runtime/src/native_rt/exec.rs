@@ -6090,7 +6090,60 @@ fn read_skipped(ranges: &[(u64, u64)]) -> bool {
     true
 }
 
-pub fn alone_wait_writes(ranges: &[(u64, u64)], limit: Duration) -> Option<bool> {
+/// The kinds of the title's reads of GPU results (`alone_wait_writes`), for the chain map: the
+/// index culls' counts (`cullread::read_wait`), the view masks (`cullread::wait_masks`), the static
+/// decals' masks (`cullread`) and the readback helper's reads (`engine::rb_census_hook`).
+pub const RW_COUNTS: usize = 0;
+pub const RW_MASKS: usize = 1;
+pub const RW_DECALS: usize = 2;
+pub const RW_READBACK: usize = 3;
+const RW_NAMES: [&str; 4] = ["cull counts", "view masks", "decal masks", "readbacks"];
+/// Per kind: [reads, reads that waited, us waited, the longest wait's us] since the last window.
+static RW_STATS: [[AtomicU64; 4]; 4] = [const { [const { AtomicU64::new(0) }; 4] }; 4];
+
+/// `DS_NATIVE_CHAIN_MAP=1` (diagnosis, docs/perf/metodologia-rediseno.md): each window's line on
+/// the title's waits for GPU results by kind, a flip.
+fn chain_map_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_CHAIN_MAP").ok().as_deref() == Some("1"))
+}
+
+fn rw_note(kind: usize, waited_us: Option<u64>) {
+    let k = &RW_STATS[kind.min(3)];
+    k[0].fetch_add(1, Ordering::Relaxed);
+    if let Some(us) = waited_us {
+        k[1].fetch_add(1, Ordering::Relaxed);
+        k[2].fetch_add(us, Ordering::Relaxed);
+        k[3].fetch_max(us, Ordering::Relaxed);
+    }
+}
+
+/// The window's chain map line (`chain_map_on`): the title's reads of GPU results by kind over
+/// `flips`, emptied.
+fn chain_map_report(window: &str, flips: usize) {
+    if !chain_map_on() || flips == 0 {
+        return;
+    }
+    let f = flips as f64;
+    let parts: Vec<String> = (0..4)
+        .map(|i| {
+            let [n, w, us, max] = [0, 1, 2, 3].map(|j| RW_STATS[i][j].swap(0, Ordering::Relaxed));
+            format!("{} {:.1} reads ({:.2} waited, {:.2} ms, longest {:.2} ms)", RW_NAMES[i], n as f64 / f, w as f64 / f, us as f64 / 1e3 / f, max as f64 / 1e3)
+        })
+        .collect();
+    crate::info!("native exec: window \"{window}\": chain map over {flips} flips, the title's reads of GPU results a flip: {}", parts.join("; "));
+}
+
+pub fn alone_wait_writes(kind: usize, ranges: &[(u64, u64)], limit: Duration) -> Option<bool> {
+    let t = Instant::now();
+    let r = alone_wait_writes_inner(ranges, limit);
+    if chain_map_on() {
+        rw_note(kind, r.map(|_| t.elapsed().as_micros() as u64));
+    }
+    r
+}
+
+fn alone_wait_writes_inner(ranges: &[(u64, u64)], limit: Duration) -> Option<bool> {
     // (`DS_NATIVE_ALONE_READ_SKIP=<hex size>[/<hex size>]`, a test: reads of exactly those sizes
     // in all, from any of the title's readers, not waited for, as a read given up on.)
     if read_skipped(ranges) {
@@ -6337,6 +6390,7 @@ fn chain_report(window: &str) {
     crate::info!("native exec: window \"{window}\": the flips from the title's hand-over to the GPU's pass (the chain but for the first group's own GPU work) over {} flips: median {:.1} ms (90th percentile {:.1}, 10th {:.1}, most {:.1}); its parts' medians (90th): the walk {:.1} ({:.1}), the executor {:.1} ({:.1}), the GPU {:.1} ({:.1})", v.len(), a.0, a.1, a.2, a.3, w.0, w.1, x.0, x.1, g.0, g.1);
     crate::info!("native exec: window \"{window}\": the chain's walk part by the front's stages, medians (90th): the pre-walk {:.1} ({:.1}), the records' thread {:.1} ({:.1}), the walk itself {:.1} ({:.1})", pw.0, pw.1, rt.0, rt.1, ow.0, ow.1);
     crate::info!("native exec: window \"{window}\": the chain's GPU part, medians (90th): to the flip's submission {:.1} ({:.1}) (the recording worker and the submission thread), the GPU to the guest thread's sight of its pass {:.1} ({:.1}), the guest thread's actions before the commit {:.1} ({:.1}); the guest thread waited for the GPU at {} of {} flips (else it found the GPU past)", su.0, su.1, gp.0, gp.1, gt.0, gt.1, waited, v.len());
+    chain_map_report(window, v.len());
 }
 
 /// Alone mode's diagnosis: guest effects sent by the executor and made by the guest thread (the

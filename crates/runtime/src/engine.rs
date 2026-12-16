@@ -1686,7 +1686,7 @@ pub extern "sysv64" fn rb_census_hook(regs: *const u64, _arg: u32) {
     // console's GPU has done it by then.)
     if crate::native_rt::exec::alone() {
         if n > 0 {
-            let _ = crate::native_rt::exec::alone_wait_writes(&[(base + off, n)], std::time::Duration::from_secs(1));
+            let _ = crate::native_rt::exec::alone_wait_writes(crate::native_rt::exec::RW_READBACK, &[(base + off, n)], std::time::Duration::from_secs(1));
         }
         if !rb_census_on() {
             return;

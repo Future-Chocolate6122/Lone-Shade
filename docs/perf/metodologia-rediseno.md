@@ -36,8 +36,9 @@ camino crítico, no el trabajo de nadie.
 5. **Validación fija**: las dos rutas (vistas fijas y caminando), dos sesiones cada una, capturas
    comparadas con el control (`perf-report.py` con dos runs), detector del fallo de la niebla y
    pruebas (`cargo test -p dsport -p native`). Una mejora debe verse en las dos rutas.
-6. **Coordinarse con upstream**: el núcleo del ejecutor cambia en cada versión. El mapa y la cota
-   se cuentan a los autores antes de un cambio grande (lo publica el usuario o con su permiso).
+6. **Camino propio**: el proyecto sigue aparte del original (decisión del usuario, 2026-12-16). No se
+   coordina con upstream ni se fusionan sus versiones nuevas salvo que el usuario lo pida; la base
+   es la v0.2.3 ya fusionada.
 
 ## Paso 1: el mapa de la cadena
 
@@ -112,5 +113,5 @@ Cada uno: variable para apagarlo, prueba de su eslabón con el mapa y validació
 
 ## Paso 4: integración
 
-Lo que pasa la validación se deja por defecto con su variable de vuelta atrás, se documenta en
-`resultados.md` y se resume para upstream.
+Lo que pasa la validación se deja por defecto con su variable de vuelta atrás y se documenta en
+`resultados.md`.
