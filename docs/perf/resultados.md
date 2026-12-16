@@ -633,3 +633,21 @@ Dos prototipos para que ese cómputo termine antes, sin éxito:
 - Grabar primero el cómputo no cambia cuándo termina: la etiqueta que espera se escribe tarde en
   la parte gráfica, o el orden lo fija antes el recorrido o el lister. Sin verificar cuál.
 
+## Compilación optimizada (`release-lto`) frente a `release` (2026-12-16)
+
+El autor medía y publicaba con `release-lto` (LTO completo, un codegen unit) y PGO encima;
+nosotros medíamos con `release`. Ocho sesiones alternadas (`release`, `release-lto`, ...),
+`DS_NATIVE_TEX_LESS=1`, partida `prueba`:
+
+| Ruta | Pareja | `release` fps (frametimes) | `release-lto` | % en un vblank (rel / lto) |
+| --- | --- | --- | --- | --- |
+| 7 vistas | 1 (-225633 / -230333) | 37,4 | 36,9 | 49,5 / 48,9 |
+| 7 vistas | 2 (-230751 / -231223) | 37,4 | 36,8 | 48,3 / 49,2 |
+| Caminando 4 min | 1 (-231644 / -232356) | 41,8 | 41,3 | 59,1 / 58,5 |
+| Caminando 4 min | 2 (-233112 / -233828) | 41,2 | 40,6 | 59,1 / 58,3 |
+
+`release-lto` no gana; caminando pierde ~0,5 fps en las dos parejas. La cadena (12,6-12,9 ms) y la
+GPU hasta el juego (7,2-7,4 ms) no cambian. Hacer más rápido el código del port en la CPU no mueve
+los fps: confirma que el límite es la espera en serie dentro del fotograma, no el cálculo del
+port. Por lo mismo el PGO, que también acelera el código de la CPU, se aparca sin probar. La
+compilación de medición sigue siendo `release`.
