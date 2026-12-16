@@ -246,3 +246,25 @@ cadena, que es trabajo de arquitectura del renderizador nativo.
 Nota: con el límite de fps en "Uncapped" el juego se cerró en su propio código
 (`ACCESS_VIOLATION` en eboot+0x8ae390, run 20261216-110656) al cargar el nivel. No se usa para
 medir.
+
+## La cadena del port está en el camino crítico (2026-12-16)
+
+Latencia por fotograma desde que el juego entrega su último envío hasta que la GPU lo pasa (el
+informe "the flips from the title's hand-over", en cada ventana con nombre), run 20261216-084814:
+mediana de 13,0-17,6 ms. Por partes (medianas): walk 1,1-3,3 ms, ejecutor 3,3-4,1 ms, grabador e
+hilo de envío hasta la GPU 3,9-5,6 ms, GPU y aviso al hilo `native-guest` 4,6-4,8 ms.
+
+Prueba causal con `DS_NATIVE_GUEST_DELAY_US` (nuevo, diagnóstico): el hilo `native-guest` aplica
+los efectos tarde cuando tuvo que esperar a la GPU.
+
+| Run | Retardo | fps desde 150 s | Cadena, medianas por ventana |
+| --- | --- | --- | --- |
+| 20261216-112458 | 0 | 37,7 | 13,5-18,4 ms |
+| 20261216-113306 | 5 ms | 29,7 | 16,3-20,1 ms |
+
+Unos +3 ms de cadena cuestan unos +7 ms de fotograma: el juego espera dentro del fotograma
+etiquetas que vuelven por la cadena. Acortarla da fps.
+
+Descartado: liberar el búfer de pantalla del juego en cuanto su imagen está copiada, en vez de
+cuando deja de mostrarse (efecto de triple búfer; el juego solo registra 2). Con dos flips en cola
+dio 37,1 fps (20261216-114441) frente a 37,7: la espera de doble búfer no es el freno. Retirado.

@@ -6363,6 +6363,11 @@ fn guest_saw_lost(v: u64, how: &str) {
     }
 }
 
+fn guest_delay() -> Option<Duration> {
+    static D: OnceLock<Option<Duration>> = OnceLock::new();
+    *D.get_or_init(|| std::env::var("DS_NATIVE_GUEST_DELAY_US").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&u| u > 0).map(Duration::from_micros))
+}
+
 /// Alone mode's guest thread: each batch of effects made in order once the executor's timeline
 /// semaphore reaches its value.
 fn guest_send(dev: ash::Device, sem: ash::vk::Semaphore, v: u64, acts: Vec<GuestDone>, m: u64) {
@@ -6414,6 +6419,15 @@ fn guest_send(dev: ash::Device, sem: ash::vk::Semaphore, v: u64, acts: Vec<Guest
                         }
                     }
                     let waited = tw.elapsed();
+                    // (`DS_NATIVE_GUEST_DELAY_US=<us>`, diagnosis: each value's effects made that
+                    // much later, the chain lengthened on purpose: whether the title's frame
+                    // waits on it, docs/perf/resultados.md.)
+                    // (Only where it waited for the GPU, the pass just seen: values found past
+                    // already, a burst's, go at once, so the chain gains the delay once and the
+                    // effects' rate stays.)
+                    if let Some(d) = guest_delay().filter(|_| waited >= Duration::from_micros(20)) {
+                        std::thread::sleep(d);
+                    }
                     let seen = super::shadow::hand_clock_ns();
                     let ta = Instant::now();
                     let mut by_kind = [0u64; 10];
