@@ -46,6 +46,7 @@ HITCH_NATIVE = re.compile(
 MEMORY = re.compile(
     r"native exec: memory: (\d+) MiB of memory and (\d+) MiB of commit available; this process (\d+) MiB committed, (\d+) MiB resident \((\d+) page faults a second\); video memory \(the process\) (\d+) of budget (\d+) MiB"
 )
+CENSUS = re.compile(r"memory: private commit ([\d.]+) GiB, working set ([\d.]+) GiB \(Windows\); committed: guest range ([\d.]+) GiB, below it ([\d.]+), above it ([\d.]+) \(write-combined ([\d.]+) of those two\), mapped sections ([\d.]+), modules ([\d.]+)")
 SLABS = re.compile(r"the slabs' (\d+) MiB given out, (\d+) MiB free")
 NO_RANGE = re.compile(r"free bytes enough but no range (\d+)")
 PIPE_MADE = re.compile(r"native exec: a pipeline for \w+ made in ([\d.]+) ms")
@@ -94,6 +95,7 @@ def parse(run, t_from=0.0, t_to=float("inf")):
         "hitches": [],
         "hitch_native": {"compute_waited": 0, "compute_waited_ms": 0.0, "graphics_waited": 0, "graphics_waited_ms": 0.0, "frames_with_waits": 0},
         "memory": [],
+        "census": [],
         "upscaler": [],
         "sl_warnings": [],
         "pipelines_on_thread": [],
@@ -154,6 +156,11 @@ def parse(run, t_from=0.0, t_to=float("inf")):
             over = {int(a.split()[0]): int(a.split()[1]) for a in g[10].split(", ") if a}
             # (A route's windows are named, `dsport-frames: <name>`; perf-run's are numbered by flip.)
             r["frametimes"].append({"t": t, "name": g[0], "n": int(g[1]), "fps": float(g[2]), "mean": float(g[3]), "p50": float(g[4]), "p90": float(g[5]), "p99": float(g[6]), "max": float(g[7]), "by_vblanks": by, "worst": worst, "over": over})
+            continue
+        c = CENSUS.search(text) if m.group(2) == "mem-census" else None
+        if c:
+            v = [float(x) for x in c.groups()]
+            r["census"].append({"t": t, "commit": v[0], "ws": v[1], "guest": v[2], "below": v[3], "above": v[4], "wc": v[5], "mapped": v[6], "modules": v[7]})
             continue
         mm = MEMORY.search(text)
         if mm:
@@ -299,6 +306,9 @@ def summary(r):
             "slabs_free_peak_mib": max((x["slabs_free"] or 0) for x in mem),
             "timeline": [(round(x["t"]), x["ram_free"], x["commit_free"], x["faults_s"], x["vram"], x["vram_budget"], x["slabs_free"]) for x in mem],
         }
+        s["memory"]["census"] = [(round(c["t"]), c["commit"], c["guest"], round(c["below"] + c["above"] - c["wc"], 2), c["wc"]) for c in r["census"]]
+        if r["census"]:
+            s["memory"]["wc_peak_gib"] = max(c["wc"] for c in r["census"])
         for k in ("peak_faults", "min_ram_free", "min_commit_free", "vram_peak"):
             s["memory"][k]["t"] = round(s["memory"][k]["t"], 1)
 
@@ -376,6 +386,10 @@ def show(s):
         w(f"   VRAM pico: {vr['vram']} de {vr['vram_budget']} MiB de presupuesto a t={vr['t']} s; slabs {vr['slabs_given']} MiB dados, {vr['slabs_free']} MiB libres; slabs nuevos por 'free bytes enough but no range': {vr['slabs_no_range']}")
         if m["vram_over_budget_from_s"] is not None:
             w(f"   VRAM por encima del presupuesto desde t={m['vram_over_budget_from_s']} s")
+        if m.get("census"):
+            w("   censo del proceso (s: commit / rango del juego / resto del host / write-combined del driver, GiB):")
+            for t, com, g, rest, wc in m["census"]:
+                w(f"     {t:>5}: {com:>6.2f} / {g:>6.2f} / {rest:>6.2f} / {wc:>6.2f}")
         w("   evolución (s: RAM libre / commit libre / fallos/s / VRAM / presupuesto / slabs libres):")
         for t, ram, com, f, v, b, sf in m["timeline"]:
             w(f"     {t:>5}: {ram:>6} / {com:>6} / {f:>6} / {v:>5} / {b:>5} / {sf if sf is not None else '-':>5}")
@@ -423,6 +437,7 @@ def compare(a, b):
         ("pico fallos de página/s", ("memory", "peak_faults", "faults_s"), -1),
         ("commit del proceso (MiB)", ("memory", "proc_commit_peak_mib"), -1),
         ("VRAM pico (MiB)", ("memory", "vram_peak", "vram"), -1),
+        ("write-combined pico (GiB)", ("memory", "wc_peak_gib"), -1),
         ("presupuesto VRAM (MiB)", ("memory", "vram_peak", "vram_budget"), 0),
         ("slabs libres pico (MiB)", ("memory", "slabs_free_peak_mib"), -1),
         ("pipelines en el ejecutor", ("shaders", "made_on_executor"), -1),
