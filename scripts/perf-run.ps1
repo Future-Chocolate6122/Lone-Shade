@@ -71,6 +71,8 @@ param(
     # screenshot positions, a 600-frame window and (with -RouteShots) a screenshot each; the same
     # pictures every session.
     [switch]$RouteViews,
+    # With -RouteViews: every one of the level's views, not perf-route.py's pick of 7.
+    [switch]$RouteAllViews,
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
@@ -213,6 +215,7 @@ if ($Route) {
     if ($RouteShots) { $prep += '--shots' }
     if ($RouteGpuProfile) { $prep += '--gpuprofile' }
     if ($RouteViews) { $prep += '--views' }
+    if ($RouteAllViews) { $prep += '--all-views' }
     foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }

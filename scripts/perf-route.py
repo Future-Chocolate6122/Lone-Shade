@@ -44,6 +44,11 @@ SEGMENT = [
 
 # A view's frame window: its seconds after the camera settles (`--views`).
 VIEW_DWELL_S = 10.0
+# The views `--views` takes by default, by their number in the game's list for the level (all when
+# a level has none here): 1-1's heaviest (01, 06), middling (02, 10), light (08) and those the fog
+# fault was seen in (06, 13, 15); a session of ~6 minutes. Sessions of all 18 views apart differed
+# by 0.4 fps (runs 20261216-163201 and -164111).
+VIEWS_PICK = {(1, 1): [1, 2, 6, 8, 10, 13, 15]}
 
 
 def game_views(root, level):
@@ -68,7 +73,7 @@ def devlog(root):
     return Path(root) / "local-data" / "runtime" / "devlog"
 
 
-def views_script(root, levels, shots, gpuprofile=False):
+def views_script(root, levels, shots, gpuprofile=False, every=False):
     """The deterministic route: each level loaded, the free camera put at each of the game's own
     screenshot positions in turn (`SetCameraPos`), a window of VIEW_DWELL_S seconds there once the
     area has streamed in, and a screenshot of each view: the same pictures every session, no
@@ -87,7 +92,9 @@ def views_script(root, levels, shots, gpuprofile=False):
     total = 0
     for w, l in levels:
         tag = f"{w}-{l}"
-        views = game_views(root, (w, l))
+        views = list(enumerate(game_views(root, (w, l)), 1))
+        if not every and (w, l) in VIEWS_PICK:
+            views = [v for v in views if v[0] in VIEWS_PICK[(w, l)]]
         out += [
             f'print "dsport-route: level {tag}"',
             'print "dsport-frames: reset"',
@@ -97,7 +104,7 @@ def views_script(root, levels, shots, gpuprofile=False):
             "waitForResourceLoading",
             "wait 2.0",
         ]
-        for n, cam in enumerate(views, 1):
+        for k, (n, cam) in enumerate(views, 1):
             out += [
                 f"+SetCameraPos {cam}",
                 "wait 1.0",
@@ -107,7 +114,7 @@ def views_script(root, levels, shots, gpuprofile=False):
                 f"wait {VIEW_DWELL_S:.1f}",
                 f'print "dsport-frames: {tag} v{n:02d}"',
             ]
-            if gpuprofile and n == (len(views) + 1) // 2:
+            if gpuprofile and k == (len(views) + 1) // 2:
                 out.append(ctl("native gpuprofile"))
             if shots:
                 out += [f'print "dsport-shot: view_{w}_{l}_{n:02d}"', "wait 0.5"]
@@ -172,7 +179,7 @@ def prepare(a):
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
     if a.views:
-        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile)
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views)
     else:
         text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
@@ -333,6 +340,7 @@ def main():
     pp.add_argument("--shots", action="store_true")
     pp.add_argument("--gpuprofile", action="store_true")
     pp.add_argument("--views", action="store_true", help="the game's own screenshot positions, a fixed camera each, instead of walking")
+    pp.add_argument("--all-views", action="store_true", help="with --views: every position, not VIEWS_PICK's")
     pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)
