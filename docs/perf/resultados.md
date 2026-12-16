@@ -279,3 +279,21 @@ estudio, descartados como freno: el trabajador de grabación (`DS_NATIVE_EXEC_RE
 run 20261216-121124): el juego 53 %, esperas 13 %, el port 31 %. Gathers
 (`DS_NATIVE_WB_OWNERS=1`, run 20261216-121904): 3.148 páginas por fotograma, 1.611 de ellas en
 zonas que lee el front-end del port. Hoja de ruta en `hoja-de-ruta.md`.
+
+## Proyecto 2 (gathers más finos): cerrado sin cambios (2026-12-16)
+
+El port ya retiene páginas fuera de los gathers (`native_rt::hold`, NATIVE-DESIGN 7l): unas 36.000
+páginas retenidas en 1-1 (run 20261216-121904), 1,16 ms de GPU menos por fotograma según las notas
+de los autores. Lo que sigue copiándose, 3.148 páginas por fotograma, por la primera regla que
+impide retenerlas:
+
+- 1.611 en un MiB que lee el front-end del port. No se pueden retener: el front-end no pasa por la
+  protección de páginas y leería datos viejos sin aviso (`clear_watch_read`). Afinar a página
+  (663 leídas de verdad, 949 no) arriesga fallos visuales silenciosos por ~0,6 ms de GPU.
+- 1.120 fuera de los rangos aprendidos o aprendidas poco. Relajar el aprendizaje es seguro (el
+  juego que toca una página retenida la libera por fallo), pero aprender en cada fotograma costaba
+  ~0,45 ms de CPU del ejecutor según los autores; ganancia ~0,3-0,5 ms de GPU.
+- ~400 necesarias (asignador no GPU, array del culling, sin armar).
+
+Techo seguro: 1-2 % de fps, por debajo del ruido de medida. No se implementa. Lo grande que queda
+en los gathers, lo que lee el front-end, es terreno del proyecto 1.
