@@ -575,3 +575,30 @@ densas. No se deja apagado por defecto (DECISIONES.md); queda como opción con `
 
 Lección de método: las vistas fijas dan sesiones repetibles (±0,4 fps), pero no representan el
 juego. Una mejora debe verse en las dos rutas.
+
+## Rediseño, paso 1: el mapa de la cadena, primeros eslabones (2026-12-16)
+
+Metodología en `metodologia-rediseno.md`.
+
+- **E4, de la GPU a `native-guest`** (traza de Nsight -171455: el fin del último trabajo de la GPU
+  frente al retorno de cada espera de `native-guest` que bloqueó): mediana 39 µs, p90 56, p99 98;
+  ~45 esperas por fotograma. Despreciable.
+- **E5, los efectos de `native-guest`**: 0,1-0,3 ms por fotograma (informe de la cadena).
+- **E6a, lecturas de resultados de la GPU que el port hace esperar** (`DS_NATIVE_CHAIN_MAP=1`, nuevo,
+  run -184255): máscaras del frustum 125-317 lecturas por fotograma, 0,01-0,05 de ellas esperan,
+  0,00 ms; máscaras de calcomanías 20-80, ninguna espera; readbacks 4, ninguna; conteos del culling
+  0 (upstream los quitó). Descartado.
+- **Línea temporal de un fotograma de v10** (`DS_NATIVE_SUBMIT_TIMELINE=8050`, run -184916): el juego
+  entrega la primera parte en 2,5 ms, se para 14,3 ms y entrega la segunda 0,13 ms después de que la
+  GPU termine la última cola de la primera parte (0x48). En ese fotograma el ejecutor tardó 9,7 ms
+  (un `Op::End` de 8,9 ms) con un envío del fotograma anterior antes de grabar la primera parte.
+- **La espera del ejecutor al lister en cada flip** (`self.k.sync()` para copiar sus contadores):
+  quitarla no cambia los fps (vistas 36,2 frente a 36,5 con la espera, runs -185731 y -190210;
+  caminando 41,1, run -190625). En la partida esa espera es de 0,4-2 ms por fotograma; los ~10 ms
+  que motivaron la prueba eran líneas del arranque. Revertido.
+
+Lección de método: el mapa se hace con estadísticas de muchos fotogramas, no con un fotograma o una
+línea suelta. Siguiente: la línea temporal agregada sobre ~100 fotogramas (`native timeline <n>`):
+cuánto se para el juego entre partes, qué cola de la GPU termina justo antes de que siga, y qué
+hacía el ejecutor mientras.
+

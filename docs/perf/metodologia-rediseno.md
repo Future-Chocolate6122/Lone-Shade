@@ -33,10 +33,13 @@ camino crítico, no el trabajo de nadie.
 3. **Cota antes de construir.** Con el mapa y las pendientes se calcula cuánto daría quitar del
    todo cada latencia. Si la suma de todo no lleva a 60 fps, se sabe antes de invertir semanas.
 4. **Un prototipo por eslabón, desactivable** con una variable `DS_*`, de menor a mayor riesgo.
-5. **Validación fija**: las dos rutas (vistas fijas y caminando), dos sesiones cada una, capturas
+5. **Estadísticas, no ejemplos**: cada eslabón se mide sobre cientos de fotogramas de la partida
+   (no del arranque). Una línea suelta del log o un fotograma sirven para formular una hipótesis,
+   no para actuar.
+6. **Validación fija**: las dos rutas (vistas fijas y caminando), dos sesiones cada una, capturas
    comparadas con el control (`perf-report.py` con dos runs), detector del fallo de la niebla y
    pruebas (`cargo test -p dsport -p native`). Una mejora debe verse en las dos rutas.
-6. **Camino propio**: el proyecto sigue aparte del original (decisión del usuario, 2026-12-16). No se
+7. **Camino propio**: el proyecto sigue aparte del original (decisión del usuario, 2026-12-16). No se
    coordina con upstream ni se fusionan sus versiones nuevas salvo que el usuario lo pida; la base
    es la v0.2.3 ya fusionada.
 
