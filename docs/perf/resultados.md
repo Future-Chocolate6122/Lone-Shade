@@ -325,3 +325,44 @@ distorsionarlo: hace falta Nsight Systems (trazas de GPU por orden con poco cost
 Si se confirma, el proyecto 1 tal como estaba planteado no es el cuello principal, y la palanca es
 que la GPU procese menos órdenes: juntar más dispatches pequeños (las "runs" del port) y barreras
 más ligeras (proyecto 3).
+
+## El coste por orden, descartado (2026-12-16)
+
+Nsight Systems no pudo trazar Vulkan: necesita registrar su capa en el registro del sistema, con
+permiso de administrador (ver DECISIONES.md). La hipótesis se probó por otros medios.
+
+**Banco de dispatches** (`dsport --dispatch-bench`, sin el juego, esta GPU): 256 dispatches de un
+grupo de un kernel de ~10 µs.
+
+| Caso | GPU | Por dispatch |
+| --- | --- | --- |
+| Seguidos, sin barreras | 62 µs | 0,2 µs |
+| Con una barrera completa entre cada dos | 3.144 µs | 12,3 µs |
+| Uno solo | | 10,1 µs |
+
+Lanzar un dispatch casi no cuesta. Una barrera obliga a esperar al anterior y añade ~2 µs.
+
+**Recorridos de 4 minutos en 1-1** (texturas reducidas; fps desde 150 s; control 36,8 y 37,1):
+
+| Variante | Run | fps |
+| --- | --- | --- |
+| Sin las barreras del juego (`DS_NATIVE_DROP_TITLE_BARRIERS=1`, diagnóstico) | 20261216-142944 | 37,3 |
+| `DS_NATIVE_LANES=1` sola (sin efecto: necesita la cola de cómputo) | 20261216-143938 | 37,1 |
+| Lanes con todas las colas de cómputo (`+ DS_NATIVE_SHARE_COMPUTE=1`) | 20261216-144807 | 23,3, cortado |
+| Lanes solo con la cola 0x50 (`DS_NATIVE_LANES_QUEUES=50`) | 20261216-145728 | 30,1, cortado |
+
+- Sin las barreras del juego (52 % del total) las escrituras del CP dejan de compartirlas y piden
+  cada una la suya: el total sube ~50 %. Ni la bajada de unas ni la subida de otras mueve los fps.
+  Las barreras no limitan.
+- Las lanes, tal como están, empeoran: cada cambio de cola es un envío y una espera entre colas.
+- El perfil de GPU por programa (run 20261216-104216, `gpu-profile-10814.tsv`) no es una nube de
+  órdenes pequeñas: los ~11,6 ms por fotograma del juego son shaders pesados. Los diez programas
+  más caros suman ~4,4 ms por fotograma; los primeros son dispatches indirectos de la cola gráfica
+  de 0,3-1,1 ms cada uno (`b65ee39a31c6fa92` 1,1 ms, `61c638df4c69edb5` 0,63) y de la cola 0x50
+  (`cb83739fea041817` 0,66 ms, 10.260 grupos).
+
+Conclusión: el tiempo de GPU es trabajo de shaders traducidos y la latencia de la cadena, no coste
+fijo por orden ni barreras. La palanca de GPU que queda es la calidad de los shaders más caros
+(proyecto 4); su perfil fino pide Nsight Graphics, aunque los programas de 0,3 ms o más se miden
+bien con el perfil propio del port (una marca de tiempo por orden distorsiona poco a esa escala).
+

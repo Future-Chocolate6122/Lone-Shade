@@ -5206,6 +5206,14 @@ fn tsharp_base(t: u64) -> Option<u64> {
 /// `DS_NATIVE_LANES=1` (with `DS_NATIVE_SHARE_COMPUTE=1`): the executor's lanes (`Exec::set_lane`):
 /// the compute queues' ops on the compute-family queue. Their first form is serial (each change of
 /// lane waits for the other lane's work), to try the second queue's recording and submission.
+/// `DS_NATIVE_DROP_TITLE_BARRIERS=1` (diagnosis, unsafe: wrong pictures likely): the title's own
+/// barriers (`Op::Barrier`) recorded as nothing, so the GPU's work between them may overlap: how much
+/// of the GPU's time the serialization they impose costs, as an upper bound.
+fn drop_title_barriers() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_DROP_TITLE_BARRIERS").ok().as_deref() == Some("1"))
+}
+
 fn lanes_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS_NATIVE_LANES").ok().as_deref() == Some("1"))
@@ -19877,7 +19885,9 @@ impl Run {
                 Ok(())
             }
             Op::Barrier => {
-                self.k.go(|l| l.ex.order_why(4));
+                if !drop_title_barriers() {
+                    self.k.go(|l| l.ex.order_why(4));
+                }
                 Ok(())
             }
             Op::Draw(d) => {

@@ -60,13 +60,15 @@ dos sesiones por variante.
    el front-end y cuáles solo la GPU, y ampliar las reglas de retención. Ganancia esperada de
    1-2 ms de GPU por fotograma, y menos latencia. Riesgo medio: un dato que falta en la CPU se ve
    como geometría o texturas erróneas.
-3. **Barreras más ligeras.** Traducir las barreras del juego a dependencias de etapa precisas
+3. **Barreras más ligeras.** Descartado (2026-12-16): quitar las barreras del juego no movió los
+   fps, y una barrera cuesta ~2 µs en esta GPU (`resultados.md`). Planteamiento original: Traducir las barreras del juego a dependencias de etapa precisas
    (cómputo con cómputo, gráfico con gráfico) en vez de ALL_COMMANDS con ALL_COMMANDS, y juntar las
    del port. Ganancia acotada: 1-2 ms como mucho.
 4. **Calidad de los shaders traducidos.** El trabajo del juego son 11,7 ms de GPU. Perfilar con
    Nsight Graphics los programas más caros de la primera parte y mejorar su traducción en
    `crates/rdna`. Ganancia desconocida hasta perfilar.
-5. **Solapar colas.** Ejecutar en paralelo la cola de cómputo del juego (0x50) y la gráfica. Hoy
+5. **Solapar colas.** Las lanes que ya trae el port empeoran (23-30 fps frente a 37,
+   2026-12-16). Planteamiento original: Ejecutar en paralelo la cola de cómputo del juego (0x50) y la gráfica. Hoy
    las "lanes" son en serie. Ganancia desconocida; riesgo alto de romper la sincronización.
 
 Para llegar a 16,7 ms hacen falta, a la vez, ~6-10 ms menos por fotograma. Ninguno de los proyectos
