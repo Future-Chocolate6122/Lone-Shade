@@ -43,8 +43,17 @@ Conclusiones:
 
 `FATAL ACCESS_VIOLATION` en el hilo `native-list`, dentro del driver de NVIDIA (`nvoglv64`), al
 crear una textura nueva por `native::gpu::or_system` (`Exec::make_image_as` <-
-`Reg::new_image`). Lectura de la dirección 0xf0: un puntero nulo dentro del driver. Pasó con la
-VRAM por encima del presupuesto, en la ruta que recurre a memoria de sistema.
+`Reg::new_image`). Lectura de la dirección 0xf0: un puntero nulo dentro del driver.
+
+El desensamblado del mismo binario (commit 76bb1294) sitúa el fallo en la primera llamada de
+`or_system`. `or_system` empieza en 0x140D19E70, y la vuelta del fallo (+0x105, 0x140D19F75) sigue
+a la primera `call rax` (0x140D19F73), que es `vkAllocateMemory` de una reserva dedicada de la
+imagen en VRAM. Así que no es el reintento en memoria de sistema: el driver se cae al reservar
+VRAM normal con el proceso por encima del presupuesto. `driver_call` solo cuenta las llamadas,
+no las protege.
+
+Ha pasado una vez en tres sesiones largas, así que no hay forma de comprobar un parche. Lo que lo
+evita es lo mismo que el resto: no pasarse del presupuesto de VRAM.
 
 ## Memoria del proceso en el hundimiento
 
