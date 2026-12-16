@@ -396,13 +396,24 @@ en las RTX 50 porque con los drivers 621.24/621.35 el primer túnel salía negro
 
 Sin ganancia: dentro del ruido de los controles (36,8-38,8). No se cambia.
 
-## Qué queda después de todo esto (2026-12-16)
+## Qué queda después de todo esto (2026-12-16, revisado)
 
-Nada de lo que cambia el trabajo de la GPU mueve los fps en 1-1: ni la resolución (853x480 a
-1708x960), ni las sombras, ni las barreras, ni los modos de traducción, ni solapar colas. Lo único
-que los movió fue retrasar al hilo que entrega al juego los resultados de la GPU (+5 ms: de 37,7 a
-29,7 fps). Inferido: el límite es la latencia de la cadena juego → port → GPU → juego, que el juego
-recorre varias veces por fotograma esperando etiquetas, no la capacidad de la GPU. Encaja con el
-techo de 35-45 fps de los autores en una RTX 4090, mucho más rápida. La palanca vuelve a ser el
-proyecto 1 (sacar de la CPU del port lo que el juego espera) y acortar cada vuelta de la cadena.
+Ninguna prueba demuestra un único cuello. El ruido de medida es de ±2 fps, unos ±1,5 ms por
+fotograma a 37 fps, así que cada "sin efecto" solo acota ese cambio a menos de ~1,5 ms.
 
+- Medido: el fotograma es una cadena en serie. El juego envía la primera parte, espera a que la GPU
+  la ejecute y entrega la segunda 0,2 ms después (run 20261216-120450). La GPU está ocupada ~18 ms
+  por fotograma y parada ~6 ms (perfil por segmentos).
+- Medido: retrasar la entrega al juego de los resultados de la GPU cuesta fps (+5 ms: de 37,7 a
+  29,7). La entrega está en el camino crítico.
+- Medido: menos trabajo de GPU ayuda poco. Con 4 veces menos píxeles, ~3 ms; las sombras, las
+  barreras, los modos de traducción y las colas, menos de ~1,5 ms cada uno o nada.
+- Medido: trocear los envíos acortó la parte de la cadena previa al envío en 1-3 ms sin ganar fps.
+- Medido: el front-end casi nunca espera datos de la GPU (183 esperas frente a 18 millones de
+  lecturas sin espera en el pre-walk; 20 drains por sesión). Esto debilita el proyecto 1 tal como
+  se planteó.
+
+Inferido: el tiempo de un fotograma es la suma en serie del trabajo de GPU (~18 ms) y de los
+huecos en que la GPU espera al port (~6 ms). Ninguna mitad basta sola para llegar a 16,7 ms. Falta
+medir de qué está hecho cada hueco, con una traza de Nsight Systems (pide registrar su capa de
+Vulkan una vez con permiso de administrador).
