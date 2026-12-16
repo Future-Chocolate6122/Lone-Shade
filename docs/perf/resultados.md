@@ -529,3 +529,14 @@ del ancho de banda) y en la vista más lenta está más parada. Tampoco el coste
 ocupa más la GPU. Ningún hilo del port está al 100 % (el recorrido, 61 %). Inferido: el fotograma es
 una cadena de esperas entre los trabajos del juego, el port y la GPU, ninguno saturado.
 
+**Retrasar 2 ms la entrega de resultados de la GPU al juego** (`DS_NATIVE_GUEST_DELAY_US=2000`, run
+20261216-172114, frente a -170509): v02, v08, v10 y v15 tardan 2,2-2,8 ms más por fotograma (v08 de
+48,7 a 42,9 fps; en un vblank del 46 % al 37 % en la sesión); v13 0,9 ms; v01 y v06, nada. En las
+vistas medias y rápidas esa vuelta marca el ritmo, ~1 vez por fotograma. En las pesadas no, y
+ningún hilo está saturado en v06 (el recorrido 61 %, los del juego 16-25 %; traza -165457): allí el
+fotograma es una cadena de esperas sin un eslabón dominante.
+
+Siguiente palanca: menos vueltas de GPU a juego por fotograma. Upstream ganó un 9 % apagando una
+(`cullZeroIndexIndirectCalls`). Hay que catalogar qué esperas hace el juego por fotograma, de qué
+sistema son y si una opción del juego las evita.
+
