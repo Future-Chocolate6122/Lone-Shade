@@ -42,8 +42,80 @@ SEGMENT = [
 ]
 
 
+# A view's frame window: its seconds after the camera settles (`--views`).
+VIEW_DWELL_S = 10.0
+
+
+def game_views(root, level):
+    """The game's own screenshot positions for `level` (misc/automation/demonssoulsscreenshots.txt
+    in the game folder that local-data/game.txt names): the six camera words of each, in order."""
+    game = Path((Path(root) / "local-data" / "game.txt").read_text(encoding="utf-8").strip())
+    text = (game / "misc" / "automation" / "demonssoulsscreenshots.txt").read_text(encoding="utf-8", errors="replace")
+    views = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("*callmacro doArea"):
+            continue
+        tail = line.split('"')[-1].split()
+        if len(tail) >= 8 and (tail[0], tail[1]) == tuple(str(x) for x in level):
+            words = [w for w in tail[2:] if "=" in w]
+            if len(words) == 6:
+                views.append(" ".join(words))
+    return views
+
+
 def devlog(root):
     return Path(root) / "local-data" / "runtime" / "devlog"
+
+
+def views_script(root, levels, shots, gpuprofile=False):
+    """The deterministic route: each level loaded, the free camera put at each of the game's own
+    screenshot positions in turn (`SetCameraPos`), a window of VIEW_DWELL_S seconds there once the
+    area has streamed in, and a screenshot of each view: the same pictures every session, no
+    walking into enemies."""
+    ctl = lambda c: f'print "dsport-control: {c}"'
+    out = [
+        "// A measured route of fixed views (written by scripts/perf-route.py for this session only)",
+        "wait 1800.0",
+        "waitForLevelLoading",
+        "waitForResourceLoading",
+        'print "dsport-route: start"',
+        "+cp11_characters_playerNoDead 1",
+        "+cp11_characters_playerNoDamage 1",
+        "+cp11_characters_playerNoHit 1",
+    ]
+    total = 0
+    for w, l in levels:
+        tag = f"{w}-{l}"
+        views = game_views(root, (w, l))
+        out += [
+            f'print "dsport-route: level {tag}"',
+            'print "dsport-frames: reset"',
+            f"+cp11_loadLevel {w} {l}",
+            "wait 5.0",
+            "waitForLevelLoading",
+            "waitForResourceLoading",
+            "wait 2.0",
+        ]
+        for n, cam in enumerate(views, 1):
+            out += [
+                f"+SetCameraPos {cam}",
+                "wait 1.0",
+                "waitForResourceLoading",
+                "wait 3.0",
+                'print "dsport-frames: reset"',
+                f"wait {VIEW_DWELL_S:.1f}",
+                f'print "dsport-frames: {tag} v{n:02d}"',
+            ]
+            if gpuprofile and n == (len(views) + 1) // 2:
+                out.append(ctl("native gpuprofile"))
+            if shots:
+                out += [f'print "dsport-shot: view_{w}_{l}_{n:02d}"', "wait 0.5"]
+        # (The gameplay camera back: the debug camera stays on through level loads.)
+        out += ["+ToggleDebugCamera", "wait 0.5"]
+        total += len(views)
+    out.append('print "dsport-route: done"')
+    return "\n".join(out) + "\n", total
 
 
 def route_script(levels, minutes, shots, gpuprofile=False, controls=()):
@@ -99,10 +171,13 @@ def prepare(a):
         shutil.copy2(args, keep)
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
-    text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
+    if a.views:
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile)
+    else:
+        text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
     args.write_text(f"+cp11_debug_skipSplashScreens=1 +automate_loadfile=#/{SCRIPT_NAME} +automate_go\n", encoding="ascii")
-    print(f"perf-route: {segments} segments of 10 s over {a.levels}; script {d / SCRIPT_NAME}")
+    print(f"perf-route: {segments} {'views' if a.views else 'segments of 10 s'} over {a.levels}; script {d / SCRIPT_NAME}")
     print(f"DS_TEXT_HOOK={TEXT_HOOK}")
 
 
@@ -257,6 +332,7 @@ def main():
     pp.add_argument("--minutes", type=float, default=8.0)
     pp.add_argument("--shots", action="store_true")
     pp.add_argument("--gpuprofile", action="store_true")
+    pp.add_argument("--views", action="store_true", help="the game's own screenshot positions, a fixed camera each, instead of walking")
     pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)

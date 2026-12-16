@@ -67,13 +67,20 @@ param(
     [switch]$RouteShots,
     # A GPU profile of one flip at each level's middle (`native gpuprofile`).
     [switch]$RouteGpuProfile,
+    # The route as fixed views instead of a walk: the free camera at each of the game's own
+    # screenshot positions, a 600-frame window and (with -RouteShots) a screenshot each; the same
+    # pictures every session.
+    [switch]$RouteViews,
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
     # Run the game under Nsight Systems and trace '<delay>:<duration>' seconds from its start
     # (Vulkan calls and each command buffer's GPU time; the game goes on afterwards). The report
     # goes to the run folder. nsys.exe: $env:NSYS_EXE, else the newest under Program Files.
-    [string]$Nsys = ''
+    [string]$Nsys = '',
+    # PC settings for this session only, e.g. @{ Setting_PC_UpscaleMode = '4' } (DLSS Ultra
+    # Performance): local-data\pcsettings.txt changed before the game starts and put back after.
+    [hashtable]$PcSettings = @{}
 )
 
 $ErrorActionPreference = 'Stop'
@@ -189,7 +196,7 @@ $meta = [ordered]@{
     label = $Label
     note = $Note
     save = $Save
-    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots } } else { $null })
+    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots; views = [bool]$RouteViews } } else { $null })
     started = (Get-Date).ToString('s')
     via = $(if ($ViaLauncher) { 'launcher' } else { 'dsport' })
     env = $vars
@@ -205,6 +212,7 @@ if ($Route) {
     $prep = @('prepare', '--root', $root, '--levels', $Route, '--minutes', "$RouteMinutes")
     if ($RouteShots) { $prep += '--shots' }
     if ($RouteGpuProfile) { $prep += '--gpuprofile' }
+    if ($RouteViews) { $prep += '--views' }
     foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }
@@ -218,6 +226,19 @@ if ($inherited.Count) {
     Write-Warning "perf-run: DS_* variables inherited from this window (the game takes them too): $(($inherited.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
 }
 $meta['env_inherited'] = $inherited
+$pcPath = Join-Path $root 'local-data\pcsettings.txt'
+$pcBefore = $null
+if ($PcSettings.Count) {
+    $pcBefore = if (Test-Path $pcPath) { [IO.File]::ReadAllText($pcPath) } else { '' }
+    $lines = @($pcBefore -split "`r?`n" | Where-Object { $_ -ne '' })
+    foreach ($k in $PcSettings.Keys) {
+        $set = "$k = $($PcSettings[$k])"
+        $i = [Array]::FindIndex([string[]]$lines, [Predicate[string]]{ param($l) $l -match "^\s*$([regex]::Escape($k))\s*=" })
+        if ($i -ge 0) { $lines[$i] = $set } else { $lines += $set }
+    }
+    [IO.File]::WriteAllText($pcPath, ($lines -join "`r`n") + "`r`n")
+}
+$meta['pcsettings'] = Read-Settings 'pcsettings.txt'
 $previous = @{}
 foreach ($k in $vars.Keys) { $previous[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
 try {
@@ -231,8 +252,11 @@ if ($Nsys) {
     if (-not $nsysExe -or -not (Test-Path $nsysExe)) { throw '-Nsys: nsys.exe not found (set NSYS_EXE)' }
     $nsysOut = Join-Path $runs "nsys-$stamp"
     $launch = $nsysExe
-    $launchArgs = @('profile', '-o', "`"$nsysOut`"", '--trace=vulkan', '--vulkan-gpu-workload=individual', '--kill=false', '--sample=none', '--cpuctxsw=none', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv
-    $meta['nsys'] = [ordered]@{ exe = $nsysExe; delay_s = $delay; duration_s = $span }
+    # (As administrator: also the CPU's samples and thread switches, and Windows' GPU queues.)
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $what = if ($admin) { @('--trace=vulkan,wddm', '--sample=process-tree', '--cpuctxsw=process-tree', '--backtrace=none') } else { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none') }
+    $launchArgs = @('profile', '-o', "`"$nsysOut`"") + $what + @('--vulkan-gpu-workload=individual', '--kill=false', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv
+    $meta['nsys'] = [ordered]@{ exe = $nsysExe; delay_s = $delay; duration_s = $span; args = $what }
 }
 $proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $bin -PassThru
 # (Holding the handle keeps ExitCode readable once the process has exited.)
@@ -281,6 +305,7 @@ if ($ViaLauncher) {
 
 } finally {
     foreach ($k in $previous.Keys) { [Environment]::SetEnvironmentVariable($k, $previous[$k], 'Process') }
+    if ($null -ne $pcBefore) { [IO.File]::WriteAllText($pcPath, $pcBefore) }
     if ($Route) { & $python $routeTool restore --root $root }
 }
 if ($driver) {

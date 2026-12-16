@@ -26,6 +26,7 @@ What it reads from dsport.log (the times are the log's, ms since the start):
 import json
 import math
 import re
+import statistics
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -47,6 +48,10 @@ MEMORY = re.compile(
     r"native exec: memory: (\d+) MiB of memory and (\d+) MiB of commit available; this process (\d+) MiB committed, (\d+) MiB resident \((\d+) page faults a second\); video memory \(the process\) (\d+) of budget (\d+) MiB"
 )
 CENSUS = re.compile(r"memory: private commit ([\d.]+) GiB, working set ([\d.]+) GiB \(Windows\); committed: guest range ([\d.]+) GiB, below it ([\d.]+), above it ([\d.]+) \(write-combined ([\d.]+) of those two\), mapped sections ([\d.]+), modules ([\d.]+)")
+# The chain's latency by named window (native exec's window lines): the flips from the title's
+# hand-over to the GPU's pass, and its parts' medians.
+CHAIN = re.compile(r'window "(.+?)": the flips from the title\'s hand-over to the GPU\'s pass .*? over (\d+) flips: median ([\d.]+) ms \(90th percentile ([\d.]+).*?the walk ([\d.]+) \([\d.]+\), the executor ([\d.]+) \([\d.]+\), the GPU ([\d.]+)')
+CHAIN_GPU = re.compile(r'window "(.+?)": the chain\'s GPU part, medians \(90th\): to the flip\'s submission ([\d.]+) .*?the GPU to the guest thread\'s sight of its pass ([\d.]+)')
 SLABS = re.compile(r"the slabs' (\d+) MiB given out, (\d+) MiB free")
 NO_RANGE = re.compile(r"free bytes enough but no range (\d+)")
 PIPE_MADE = re.compile(r"native exec: a pipeline for \w+ made in ([\d.]+) ms")
@@ -87,6 +92,7 @@ def parse(run, t_from=0.0, t_to=float("inf")):
     log = (run / "dsport.log").read_text(encoding="utf-8", errors="replace").splitlines()
     r = {
         "run": run.name,
+        "dir": run,
         "range": (t_from, t_to),
         "meta": None,
         "duration_s": 0.0,
@@ -103,6 +109,7 @@ def parse(run, t_from=0.0, t_to=float("inf")):
         "warnings": Counter(),
         "errors": Counter(),
         "first_seen": {},
+        "chain": {},
     }
     meta = run / "perf-run.json"
     if meta.is_file():
@@ -141,6 +148,15 @@ def parse(run, t_from=0.0, t_to=float("inf")):
                     hn["graphics_waited_ms"] += float(n.group(8))
                     hn["frames_with_waits"] += 1 if cw or gw else 0
             continue
+        if text.startswith("native exec: window "):
+            ch = CHAIN.search(text)
+            if ch:
+                r["chain"].setdefault(ch.group(1), {}).update({"flips": int(ch.group(2)), "median": float(ch.group(3)), "p90": float(ch.group(4)), "walk": float(ch.group(5)), "executor": float(ch.group(6)), "gpu": float(ch.group(7))})
+                continue
+            cg = CHAIN_GPU.search(text)
+            if cg:
+                r["chain"].setdefault(cg.group(1), {}).update({"to_submission": float(cg.group(2)), "gpu_to_guest": float(cg.group(3))})
+                continue
         p = PICTURES.search(text)
         if p:
             r["pictures"].append((t, int(p.group(1))))
@@ -199,6 +215,20 @@ def fps_windows(r):
     return [(a[0], b[0], b[1] - a[1], (b[1] - a[1]) / (b[0] - a[0])) for a, b in zip(p, p[1:]) if b[0] > a[0]]
 
 
+def color_fault(png):
+    """The share of a screenshot's pixels in strong green, cyan or yellow (hue ~55-200 degrees,
+    saturated, not dark): the fog fault paints the distance so; clean pictures of 1-1 measure
+    0.1-0.5 %, the fault's 5-26 % (runs of 2026-12-16)."""
+    from PIL import Image
+    im = Image.open(png).convert("HSV").resize((384, 216))
+    px = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    return sum(1 for h, sat, v in px if 38 <= h <= 140 and sat > 110 and v > 90) / (384 * 216)
+
+
+# A screenshot past this share is reported as a visual fault.
+COLOR_FAULT = 0.03
+
+
 def summary(r):
     s = {"run": r["run"], "duration_s": round(r["duration_s"], 1)}
     if r["range"] != (0.0, float("inf")):
@@ -242,6 +272,8 @@ def summary(r):
             by.update(w["by_vblanks"])
         # (An interval counts as round(ms / 16.7) vblanks, so the step holds +-half a vblank;
         # 9 is "9 or more".)
+        # The goal's indicator: the share of frames shown at one vblank (60 fps's step).
+        fr["one_vblank_pct"] = round(100 * by.get(1, 0) / max(1, sum(by.values())), 1)
         steps = sorted(k for k, c in by.items() for _ in range(c))
         k99 = pct(steps, 99.0)
         if k99:
@@ -333,6 +365,22 @@ def summary(r):
         "hitches_led_by_shaders": sum(c for k, c in by_longest.items() if k in ("pipeline wait", "pipeline", "translation")),
     }
 
+    # The chain's latency: each field's median over the named windows (each window's own medians).
+    ch = [c for c in r["chain"].values() if "median" in c]
+    if ch:
+        med = lambda k: round(statistics.median(c[k] for c in ch if k in c), 1) if any(k in c for c in ch) else None
+        s["chain"] = {"windows": len(ch), **{k: med(k) for k in ("median", "p90", "walk", "executor", "gpu", "to_submission", "gpu_to_guest")}}
+
+    # The screenshots' visual check (the fog fault's colours), where Pillow is installed.
+    shots = sorted(r["dir"].glob("*.png"))
+    if shots:
+        try:
+            v = [(p.stem.replace("-native", ""), round(100 * color_fault(p), 1)) for p in shots]
+            bad = [(n, x) for n, x in v if x >= 100 * COLOR_FAULT]
+            s["shots"] = {"count": len(v), "faults": bad, "fault_count": len(bad)}
+        except ImportError:
+            s["shots"] = {"count": len(shots), "faults": None}
+
     s["route"] = r["route"][-1].split("  ", 1)[-1] if r["route"] else None
     s["warnings"] = [(c, round(r["first_seen"][k], 1), k) for k, c in r["warnings"].most_common(15)]
     s["errors"] = [(c, round(r["first_seen"][k], 1), k) for k, c in r["errors"].most_common(15)]
@@ -370,6 +418,13 @@ def show(s):
                 w(f"     {name:<14} {t:>5} {n:>6} {f:>7.2f} {p99:>7.1f} {mx:>7.1f}")
     elif "lows_note" in fr:
         w(f"   {fr['lows_note']}: 1% <= {fr.get('low_1pct_fps_at_most')} fps, 0,1% <= {fr.get('low_0_1pct_fps_at_most')} fps")
+    w("-- indicadores")
+    if "one_vblank_pct" in fr:
+        w(f"   fotogramas en un vblank (16,7 ms, el objetivo): {fr['one_vblank_pct']} %")
+    c = s.get("chain")
+    if c:
+        w(f"   cadena (entrega del juego -> paso de la GPU), mediana de {c['windows']} tramos: {c['median']} ms (p90 {c['p90']}); "
+          f"recorrido {c['walk']}, ejecutor {c['executor']}, GPU {c['gpu']} (hasta el envío {c['to_submission']}, GPU hasta que lo ve el juego {c['gpu_to_guest']})")
     h = s["hitches"]
     w("-- tirones")
     w(f"   {h['count']} tirones, {h['ms_total']} ms en total ({h['ms_over_median']} ms sobre la mediana); {h['over_250ms']} de más de 250 ms")
@@ -400,6 +455,14 @@ def show(s):
     if u["sl_warnings"]:
         w("   sl.log avisos: " + "; ".join(f"{c}x {k}" for k, c in u["sl_warnings"]))
     sh = s["shaders"]
+    cap = s.get("shots")
+    if cap:
+        w("-- capturas")
+        if cap["faults"] is None:
+            w(f"   {cap['count']} capturas; sin comprobar (falta Pillow)")
+        else:
+            w(f"   {cap['count']} capturas, {cap['fault_count']} con manchas de color (fallo de la niebla, >= {100 * COLOR_FAULT:g} % de píxeles)"
+              + (": " + ", ".join(f"{n} {x} %" for n, x in cap["faults"]) if cap["faults"] else ""))
     w("-- shaders")
     w(f"   {sh['made_on_executor']} pipelines hechos en el hilo del ejecutor ({sh['made_on_executor_ms']} ms); {sh['waited_for_workers']} esperas a los hechos de antemano ({sh['waited_for_workers_ms']} ms)")
     w(f"   tirones encabezados por shaders: {sh['hitches_led_by_shaders']}; tirones con esperas de pipelines: {sh['hitch_frames_with_pipeline_waits']} (compute {sh['hitch_waits']['compute']} / {sh['hitch_waits']['compute_ms']} ms, gráficos {sh['hitch_waits']['graphics']} / {sh['hitch_waits']['graphics_ms']} ms)")
@@ -424,6 +487,10 @@ def compare(a, b):
         ("fps media", ("frame_rate", "mean_fps"), 1),
         ("fps media (frametimes)", ("frame_rate", "mean_fps_frametimes"), 1),
         ("fps peor ventana", ("frame_rate", "window_fps_min"), 1),
+        ("fotogramas en un vblank (%)", ("frame_rate", "one_vblank_pct"), 1),
+        ("cadena, mediana (ms)", ("chain", "median"), -1),
+        ("cadena: hasta el envío (ms)", ("chain", "to_submission"), -1),
+        ("cadena: GPU hasta el juego (ms)", ("chain", "gpu_to_guest"), -1),
         ("1% bajo, ventana mediana (fps)", ("frame_rate", "low_1pct_fps_median_window"), 1),
         ("1% bajo, peor ventana (fps)", ("frame_rate", "low_1pct_fps_worst_window"), 1),
         ("1% bajo de la sesión (vblanks)", ("frame_rate", "low_1pct_vblanks"), -1),
@@ -442,6 +509,7 @@ def compare(a, b):
         ("slabs libres pico (MiB)", ("memory", "slabs_free_peak_mib"), -1),
         ("pipelines en el ejecutor", ("shaders", "made_on_executor"), -1),
         ("fallos de reescalador", None, -1),
+        ("capturas con manchas de color", ("shots", "fault_count"), -1),
         ("duración (s)", ("duration_s",), 0),
     ]
     out = [f"{'':28} {a['run'] + (' ' + a['label'] if a.get('label') else ''):>24} {b['run'] + (' ' + b['label'] if b.get('label') else ''):>24}   cambio"]
