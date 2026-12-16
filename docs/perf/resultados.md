@@ -417,3 +417,29 @@ Inferido: el tiempo de un fotograma es la suma en serie del trabajo de GPU (~18 
 huecos en que la GPU espera al port (~6 ms). Ninguna mitad basta sola para llegar a 16,7 ms. Falta
 medir de qué está hecho cada hueco, con una traza de Nsight Systems (pide registrar su capa de
 Vulkan una vez con permiso de administrador).
+
+## Traza de Nsight Systems: GPU ocupada ~82 %, huecos cortos esperando al port (2026-12-16)
+
+Nsight Systems 2026.6.1 instalado; su capa de Vulkan se registró con una ejecución como
+administrador. `perf-run.ps1 -Nsys 140:10` (run 20261216-160151, tramos 1-1 03 y 04, 31,5 fps
+bajo la traza frente a ~35-36 sin ella; el tiempo de GPU de cada command buffer, ~100 por
+fotograma) y `scripts/nsys-vk.py`:
+
+| Medida | Valor |
+| --- | --- |
+| Fotograma (presents), mediana | 29,4 ms |
+| GPU ocupada por fotograma, mediana | 25,7 ms (81,9 % del tiempo) |
+| GPU parada esperando un envío del port | 4,5 ms por fotograma (mediana; media 5,7) |
+| GPU parada con el trabajo ya enviado (semáforos) | ~0 |
+
+Los huecos son muchos y cortos: ~10 por fotograma de 0,1-1 ms (1,1 s de los 1,8 s parados en
+10 s). El hueco mayor de un fotograma tiene una mediana de 0,9 ms. La GPU vacía cada envío antes de
+que llegue el siguiente. Las esperas largas (34 de más de 5 ms) son tirones.
+
+Respuesta a "¿es la cadena el cuello?": no sola. La GPU trabaja ~4/5 del fotograma y espera al
+port ~1/5. Aunque el port no dejara ningún hueco, el fotograma seguiría en el trabajo de GPU:
+~25 ms bajo la traza, ~20 ms sin ella (perfil propio: ~18 ms), unos 48-50 fps. Para 60 fps hay que
+quitar también trabajo de GPU, ~4-5 ms. Del lado del port caben unos 3,8 ms de GPU (gathers 2,0,
+subidas 1,2, guarda 0,6) y los ~4,5 ms de huecos; del lado del juego, sus shaders (~11,7 ms) y
+el reescalador (2,3 ms).
+

@@ -69,7 +69,11 @@ param(
     [switch]$RouteGpuProfile,
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
-    [string[]]$RouteControl = @()
+    [string[]]$RouteControl = @(),
+    # Run the game under Nsight Systems and trace '<delay>:<duration>' seconds from its start
+    # (Vulkan calls and each command buffer's GPU time; the game goes on afterwards). The report
+    # goes to the run folder. nsys.exe: $env:NSYS_EXE, else the newest under Program Files.
+    [string]$Nsys = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -220,7 +224,17 @@ try {
 foreach ($k in $vars.Keys) { Set-Item -Path "Env:$k" -Value $vars[$k] }
 Write-Host "perf-run: $exe $($argv -join ' ')"
 Write-Host "perf-run: env $(($vars.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
-$proc = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $bin -PassThru
+$launch, $launchArgs = $exe, $argv
+if ($Nsys) {
+    $delay, $span = $Nsys -split ':'
+    $nsysExe = if ($env:NSYS_EXE) { $env:NSYS_EXE } else { Get-ChildItem "$env:ProgramFiles\NVIDIA Corporation" -Directory -Filter 'Nsight Systems*' | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { Join-Path $_.FullName 'target-windows-x64\nsys.exe' } }
+    if (-not $nsysExe -or -not (Test-Path $nsysExe)) { throw '-Nsys: nsys.exe not found (set NSYS_EXE)' }
+    $nsysOut = Join-Path $runs "nsys-$stamp"
+    $launch = $nsysExe
+    $launchArgs = @('profile', '-o', "`"$nsysOut`"", '--trace=vulkan', '--vulkan-gpu-workload=individual', '--kill=false', '--sample=none', '--cpuctxsw=none', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv
+    $meta['nsys'] = [ordered]@{ exe = $nsysExe; delay_s = $delay; duration_s = $span }
+}
+$proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $bin -PassThru
 # (Holding the handle keeps ExitCode readable once the process has exited.)
 $null = $proc.Handle
 
@@ -280,6 +294,7 @@ $meta['pc_at_end'] = Get-PcState
 if (-not $metaPath) { $metaPath = Join-Path $runs "perf-run-$stamp.json" }
 $meta | ConvertTo-Json -Depth 6 | Set-Content -Path $metaPath -Encoding utf8
 if ($runDir -and (Test-Path $control)) { Move-Item $control (Join-Path $runDir 'perf-control.txt') -Force }
+if ($Nsys -and $runDir) { Get-ChildItem $runs -Filter "nsys-$stamp.*" | Move-Item -Destination $runDir -Force }
 Write-Host "perf-run: game exited ($($proc.ExitCode)); metadata in $metaPath"
 if ($runDir) { Write-Host "perf-run: python scripts\perf-report.py `"$runDir`"" }
 exit $proc.ExitCode
