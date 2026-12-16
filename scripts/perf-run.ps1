@@ -198,6 +198,17 @@ if ($Route) {
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }
 }
+# (The variables are set in this PowerShell's own environment, which the game inherits: those
+# there before are put back at the end, so a second session in the same window does not take this
+# one's. DS_* variables already there and not given here are recorded and reported.)
+$inherited = [ordered]@{}
+Get-ChildItem Env: | Where-Object { $_.Name -like 'DS_*' -and -not $vars.Contains($_.Name) } | Sort-Object Name | ForEach-Object { $inherited[$_.Name] = $_.Value }
+if ($inherited.Count) {
+    Write-Warning "perf-run: DS_* variables inherited from this window (the game takes them too): $(($inherited.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
+}
+$meta['env_inherited'] = $inherited
+$previous = @{}
+foreach ($k in $vars.Keys) { $previous[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
 try {
 foreach ($k in $vars.Keys) { Set-Item -Path "Env:$k" -Value $vars[$k] }
 Write-Host "perf-run: $exe $($argv -join ' ')"
@@ -248,6 +259,7 @@ if ($ViaLauncher) {
 }
 
 } finally {
+    foreach ($k in $previous.Keys) { [Environment]::SetEnvironmentVariable($k, $previous[$k], 'Process') }
     if ($Route) { & $python $routeTool restore --root $root }
 }
 if ($driver) {
