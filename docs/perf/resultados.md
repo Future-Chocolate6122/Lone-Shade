@@ -540,3 +540,38 @@ Siguiente palanca: menos vueltas de GPU a juego por fotograma. Upstream ganó un
 (`cullZeroIndexIndirectCalls`). Hay que catalogar qué esperas hace el juego por fotograma, de qué
 sistema son y si una opción del juego las evita.
 
+## Fase 1c: el culling de índices en la GPU, apagado (+5 %) (2026-12-16)
+
+El juego lee sin esperas resultados que su GPU calcula dentro del fotograma (`cullread.rs`): los
+conteos del culling de índices (quitados por upstream con `cullZeroIndexIndirectCalls`) y las máscaras
+del frustum culling, que el port hace esperar. Se buscaron opciones del juego de culling y cómputo
+asíncrono en su ejecutable: el nombre y la `lea` que lo carga, seguida de la llamada al constructor
+de `ConVar` (herramienta local en `local-data\tools\convar_find.py`; reproduce las direcciones de las
+opciones que upstream ya tenía). `DS_CONVARS=nombre=valor` las fija para una sesión.
+
+Valores del juego: `doIndexBufferCulling` sí, `doSunShadowIndexBufferCulling` no,
+`forceUseLastIndexBufferCullingResults` no, `threadedCulling`, `groupCulling`,
+`r_EnableOptimizedFrustumCulling` y las oclusiones sí.
+
+7 vistas, fps medios (en un vblank):
+
+| Variante | Run | fps | Vistas mejor que el control |
+| --- | --- | --- | --- |
+| Control | 20261216-170509 | 36,1 (46 %) | |
+| `doIndexBufferCulling=0` | -173152 | 37,9 (51 %) | 7 de 7 |
+| `doIndexBufferCulling=0`, repetición | (siguiente) | 37,9 (50 %) | 6 de 7 |
+| `forceUseLastIndexBufferCullingResults=1` | | 36,7 (48 %) | |
+| `doIndexBufferCulling=0`, `groupCulling=0` | | 37,6 (51 %) | |
+
+Las capturas de las 7 vistas difieren un 0,0-0,3 % de los píxeles, como dos sesiones iguales: el
+culling solo quita triángulos que no se ven. Una tercera sesión con el cambio por defecto: 38,0 fps
+(51 %). Sin el cómputo asíncrono de teselación, agua y viento: 37,6, sin cambio (el juego ya los trae
+apagados).
+
+Pero caminando (con personajes y combate) no gana: con el culling del juego 40,2 y 41,8 fps (65 y
+61 % en un vblank; runs -162419, -180851), sin él 40,2 y 40,8 (58 y 60 %; -175635, -181602). Las vistas
+son tomas lejanas sin personajes; cerca del jugador el culling quita muchos triángulos de mallas
+densas. No se deja apagado por defecto (DECISIONES.md); queda como opción con `DS_CONVARS`.
+
+Lección de método: las vistas fijas dan sesiones repetibles (±0,4 fps), pero no representan el
+juego. Una mejora debe verse en las dos rutas.

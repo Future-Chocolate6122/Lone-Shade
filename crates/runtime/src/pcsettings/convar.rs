@@ -103,6 +103,12 @@ pub const VARS: &[Var] = &[
     v("r_enableLightOcclusionCulling", 0x24534f9, 0x2f19900, Kind::Bool),
     v("r_enableVirtualGeometryOcclusion", 0x244121e, 0x2f2dae8, Kind::Bool),
     v("r_tessellationEnableObjectOcclusion", 0x24961f6, 0x2f2af08, Kind::Bool),
+    // The async compute switches and the frame wait, for diagnosis (`DS_CONVARS`): the port runs
+    // the title's compute queues in turn with graphics, each change a submission.
+    v("r_ForceGpuWaitForPrevFrame", 0x2424351, 0x2f32070, Kind::Bool),
+    v("r_tessellationEnableAsyncCompute", 0x2436dc4, 0x2f2ae18, Kind::Bool),
+    v("r_waterEnableAsyncCompute", 0x24a9608, 0x2f29988, Kind::Bool),
+    v("r_windSimAsync", 0x2407e6d, 0x2f245f8, Kind::Bool),
 ];
 
 const VALUE: u64 = 0x68;
