@@ -268,3 +268,14 @@ etiquetas que vuelven por la cadena. Acortarla da fps.
 Descartado: liberar el búfer de pantalla del juego en cuanto su imagen está copiada, en vez de
 cuando deja de mostrarse (efecto de triple búfer; el juego solo registra 2). Con dos flips en cola
 dio 37,1 fps (20261216-114441) frente a 37,7: la espera de doble búfer no es el freno. Retirado.
+
+## La segunda parte del fotograma espera a la GPU (2026-12-16)
+
+`DS_NATIVE_SUBMIT_TIMELINE=9500` (run 20261216-120450): en los tres fotogramas registrados el
+juego envía su primera parte en ~2,5 ms, se para 13-16 ms y entrega la segunda parte en bloque
+0,2 ms después de que la GPU termine un envío concreto de la primera. Otros diagnósticos de ese
+estudio, descartados como freno: el trabajador de grabación (`DS_NATIVE_EXEC_REC_WORKER=0`:
+35,4 fps, run 20261216-115603). Origen de las barreras completas (`DS_NATIVE_BARRIER_SITES=1`,
+run 20261216-121124): el juego 53 %, esperas 13 %, el port 31 %. Gathers
+(`DS_NATIVE_WB_OWNERS=1`, run 20261216-121904): 3.148 páginas por fotograma, 1.611 de ellas en
+zonas que lee el front-end del port. Hoja de ruta en `hoja-de-ruta.md`.
