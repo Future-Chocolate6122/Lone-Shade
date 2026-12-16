@@ -75,3 +75,39 @@ En el pico de ~25 GB comprometidos: ~13 GiB son del rango del juego (su propia m
 
 Pendiente: saber con `DS_MEM_TOP=1` qué reservas son y si esa memoria está residente o solo
 comprometida.
+
+## Slabs de imágenes con huecos que no se devuelven
+
+Código: `crates/native/src/exec/images.rs` (`ImageArena::place`, `give_back`) y la política de
+presión en `crates/runtime/src/native_rt/exec.rs` (`slab_drain_first`, `Reg::evict_slabs`).
+
+- Las imágenes de menos de 32 MiB van en slabs de 256 MiB. Un slab solo se libera cuando queda
+  vacío del todo (`give_back`); un hueco dentro de un slab ocupado no devuelve VRAM.
+- Bajo presión, con huecos de un slab o más, las rondas de desalojo no devuelven texturas
+  (`drain_first`) y en su lugar vacían un solo slab cada vez, como mucho 64 MiB y 64 imágenes
+  por ronda, y solo imágenes sin usar en los últimos 30 fotogramas.
+
+Lo que pasó en base2 (20261216-080746), por las notas de slabs nuevos y las líneas de memoria:
+
+| t | Slabs de VRAM | Huecos | Qué pasa |
+| --- | --- | --- | --- |
+| 180 s | 16 | ~300 MiB, uno en vaciado | la VRAM pasa el presupuesto (8.780 de 7.097 MiB) |
+| 209 s | 17 | < 1,1 MiB en cada uno | todos llenos |
+| ~240 s | 17 | 2.077 MiB | "Texture Detail's Automatic: Reduced": todas las texturas devueltas y rehechas sin su nivel superior |
+| 241-903 s | 17 | 2.550 MiB | VRAM fija en 7.879 de ~7.060 MiB; un solo vaciado en todo ese tiempo |
+
+Conclusión (inferida de los registros, sin el reparto por slab tras el cambio): la reducción
+automática de texturas, que debería devolver VRAM, deja ~2,5 GB de huecos repartidos entre slabs
+que conservan otras imágenes en uso. La VRAM no baja y, a 2,5 fps con todo lo visible en uso
+dentro de 30 fotogramas, el vaciado se queda sin imágenes que mover. En base1 la VRAM quedó solo
++100-230 MiB por encima y el desalojo siguió girando: 6.572 texturas devueltas, 1.788 rehechas
+antes de 60 fotogramas, 19,8 GB rehechos.
+
+Para comprobarlo y arreglarlo:
+
+1. Registrar el reparto por slab después del cambio de calidad de texturas (qué imágenes, y de
+   qué tipo, mantienen ocupado cada slab).
+2. Si son imágenes que escribe la GPU (render targets) mezcladas con texturas: separarlas en
+   slabs propios, para que rehacer las texturas vacíe slabs enteros.
+3. Alternativa: al rehacer todas las texturas, vaciar y liberar los slabs de texturas antes de
+   colocar las nuevas.
