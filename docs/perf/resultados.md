@@ -197,3 +197,52 @@ El primer intento (20261216-095322) no separaba nada: el registro crea todas las
   modo de 2,5 fps. Es una sola sesión: indicio, no medida firme.
 - No cambia el exceso de antes de la reducción (pico de 8.759 MiB a los ~130 s), que es cuando
   cae DLSS. DLSS no vuelve aunque la VRAM baje ("the title's TAA from now on").
+
+## Qué limita los fps cuando la memoria ya no es el problema (2026-12-16)
+
+Todos los runs con `DS_NATIVE_TEX_LESS=1` (VRAM holgada), recorrido automático en 1-1.
+
+### La resolución no cambia los fps
+
+| DLSS | Render | Run | fps desde 150 s | p99 mediano | GPU 3D (Windows) |
+| --- | --- | --- | --- | --- | --- |
+| Calidad | 1708x960 | 20261216-084814 | 41,6 | 33,8 ms | 81 % |
+| Rendimiento | 1280x720 | 20261216-105119 | 39,2 | 66,5 ms | 77 % |
+| Rendimiento Ultra | 853x480 | 20261216-105905 | 42,5 | 66,5 ms | 75 % |
+
+Una sesión por modo; la variación entre sesiones es de unos ±3 fps. El límite no es trabajo de
+GPU que crezca con los píxeles. Los fotogramas caen en la rejilla de 60 Hz (por ejemplo, 209 a
+16,7 ms y 390 a 33,3 ms en 600): casi todos se pasan un poco de 16,7 ms.
+
+### Ninguna etapa está saturada
+
+Informe del ejecutor en la ventana "1-1 20" (27,6 ms de media por fotograma):
+
+- walk 12,1 ms por fotograma (44,5 envíos del juego), lister ocupado 11,8 ms y parado 15,8,
+  ejecutor ocupado 9,0 ms y parado 15,0; el ejecutor espera a la GPU 0,0 ms.
+- CPU por hilo: unos 4,5 núcleos en total de 16; ejecutor ~40 %, list y walk ~30 %, los 13
+  hilos de trabajo del juego ~19 % cada uno.
+- La cola de flips del juego nunca pasa de 1: el juego no espera para presentar.
+
+Perfil de GPU de dos fotogramas (`native gpuprofile`, run 20261216-104216): 24,7 de 62,4 ms con la
+GPU esperando el siguiente command buffer; el resto, dispatches 17,7, draws 5,4, barreras 3,9
+(1.163), reescalador 3,7, write-back gathers 3,2, subidas 2,6.
+
+Perfil de los hilos del juego (`DS_PROFILE_GUEST=1`, run 20261216-111002): 2,78 núcleos, y el
+53,9 % en `jobidle::take_hook`, es decir, trabajos que se cogen y se devuelven porque su
+condición no se cumple todavía. Según `jobidle.rs`, parte de esas condiciones son etiquetas que
+escribe la GPU; con y sin los hilos dormidos el ritmo medido allí fue el mismo (40,2 por
+segundo).
+
+### Conclusión
+
+El techo de ~40 fps en 1-1 coincide con el que documentan los autores en `docs/known-issues.md`
+("about 35 to 45 fps at 1440p" en los sitios más cargados) en un Ryzen 9 5900X con RTX 4090.
+No depende de la GPU ni de la resolución. Lo más probable (inferido) es la latencia de la cadena
+del port: el juego espera etiquetas de la GPU dentro del fotograma, y cada orden recorre en serie
+walk, lister, ejecutor y GPU antes de que la etiqueta vuelva. Llegar a 60 exige acortar esa
+cadena, que es trabajo de arquitectura del renderizador nativo.
+
+Nota: con el límite de fps en "Uncapped" el juego se cerró en su propio código
+(`ACCESS_VIOLATION` en eboot+0x8ae390, run 20261216-110656) al cargar el nivel. No se usa para
+medir.

@@ -46,7 +46,7 @@ def devlog(root):
     return Path(root) / "local-data" / "runtime" / "devlog"
 
 
-def route_script(levels, minutes, shots):
+def route_script(levels, minutes, shots, gpuprofile=False, controls=()):
     ctl = lambda c: f'print "dsport-control: {c}"'
     out = [
         "// A measured route (written by scripts/perf-route.py for this session only)",
@@ -78,6 +78,12 @@ def route_script(levels, minutes, shots):
             for secs, line in SEGMENT:
                 out += [ctl(line), f"wait {secs:.1f}"]
             out.append(f'print "dsport-frames: {tag} {n:02d}"')
+            # (A GPU profile of a flip at each level's middle: `native gpuprofile`, every command
+            # timed on the GPU, logged by kind and program.)
+            if gpuprofile and n == per_level // 2:
+                out.append(ctl("native gpuprofile"))
+            # (`--ctl <segment>:<command>`: a control command after that segment of each level.)
+            out += [ctl(c) for k, c in controls if k == n]
             if shots and n % 6 == 1:
                 out += [f'print "dsport-shot: route_{w}_{l}_{n:02d}"', "wait 0.5", 'print "dsport-frames: reset"']
     out.append('print "dsport-route: done"')
@@ -92,7 +98,8 @@ def prepare(a):
     if args.exists() and not keep.exists():
         shutil.copy2(args, keep)
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
-    text, segments = route_script(levels, a.minutes, a.shots)
+    controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
+    text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
     args.write_text(f"+cp11_debug_skipSplashScreens=1 +automate_loadfile=#/{SCRIPT_NAME} +automate_go\n", encoding="ascii")
     print(f"perf-route: {segments} segments of 10 s over {a.levels}; script {d / SCRIPT_NAME}")
@@ -249,6 +256,8 @@ def main():
     pp.add_argument("--levels", default="1-1")
     pp.add_argument("--minutes", type=float, default=8.0)
     pp.add_argument("--shots", action="store_true")
+    pp.add_argument("--gpuprofile", action="store_true")
+    pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)
     pd.add_argument("--log", required=True)

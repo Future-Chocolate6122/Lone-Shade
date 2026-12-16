@@ -64,7 +64,12 @@ param(
     # The route's minutes of walking, over all its levels.
     [double]$RouteMinutes = 8,
     # Screenshots along the route (in the run folder).
-    [switch]$RouteShots
+    [switch]$RouteShots,
+    # A GPU profile of one flip at each level's middle (`native gpuprofile`).
+    [switch]$RouteGpuProfile,
+    # Control commands along the route: '<segment>:<command>' after that segment of each level,
+    # e.g. '6:profile reset','18:profile report'.
+    [string[]]$RouteControl = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -195,6 +200,8 @@ $meta = [ordered]@{
 if ($Route) {
     $prep = @('prepare', '--root', $root, '--levels', $Route, '--minutes', "$RouteMinutes")
     if ($RouteShots) { $prep += '--shots' }
+    if ($RouteGpuProfile) { $prep += '--gpuprofile' }
+    foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }
 }
