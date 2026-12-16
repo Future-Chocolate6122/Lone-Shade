@@ -73,8 +73,26 @@ En el pico de ~25 GB comprometidos: ~13 GiB son del rango del juego (su propia m
 ~8,7-9,3 GiB son write-combined y ~2,5 GiB son el resto del port. Con un límite de commit de
 34,4 GB (31,9 de RAM + 2,5 de paginación), por eso el commit libre bajaba a 385 MiB.
 
-Pendiente: saber con `DS_MEM_TOP=1` qué reservas son y si esa memoria está residente o solo
-comprometida.
+### Qué es esa memoria write-combined (`DS_MEM_TOP=1`)
+
+Runs 20261216-082614 y 20261216-083839. Son unas 600 reservas fuera del rango del juego,
+muchas de exactamente 64 o 256 MiB, con protección 0x404 (write-combined de lectura y escritura)
+y en direcciones por encima de 0x8010_0000_0000, donde mapea el driver. Las reservas propias del
+port (búferes mapeados, bloques de páginas, importaciones) suman mucho menos y salen aparte en
+la línea de memoria. Así que es memoria del driver de NVIDIA que acompaña a la memoria de vídeo.
+
+`DS_MEM_TOP=1` ahora mide también cuánta está residente (`QueryWorkingSetEx`, página a página):
+
+| t | Write-combined comprometida | Residente | Solo comprometida |
+| --- | --- | --- | --- |
+| 120 s | 7,25 GiB | 0,98 GiB | 6,27 GiB |
+| 240 s | 9,11 GiB | 2,85 GiB | 6,26 GiB |
+| 361 s | 9,11 GiB | 2,51 GiB | 6,60 GiB |
+
+- Unos 6,3 GiB solo ocupan commit, no RAM. Son los que agotan el límite de commit (34,4 GB con
+  2,5 GB de paginación). Un archivo de paginación más grande los cubriría sin gastar RAM.
+- La parte residente (2,5-2,9 GiB) es del orden de lo que la VRAM se pasa del presupuesto
+  (8.982 de 7.075 MiB en ese run): encaja con VRAM desalojada a memoria de sistema (inferido).
 
 ## Slabs de imágenes con huecos que no se devuelven
 

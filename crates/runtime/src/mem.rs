@@ -1327,6 +1327,9 @@ pub fn commit_census() -> String {
     // their allocation base: (committed bytes, regions, the protections seen).)
     let top_wanted = env_is("DS_MEM_TOP", "1");
     let mut by_base: std::collections::HashMap<u64, (u64, u32, u32)> = std::collections::HashMap::new();
+    // (With it, the write-combined regions, for how much of them is resident: committed alone, it
+    // takes the PC's commit; resident, its memory too.)
+    let mut wc_spans: Vec<(u64, u64)> = Vec::new();
     let mut a: u64 = 0x1_0000;
     let top: u64 = 0x7FFF_FFFE_0000;
     while a < top {
@@ -1345,6 +1348,9 @@ pub fn commit_census() -> String {
             }
             if info.Type == MEM_PRIVATE && !(GUEST_BASE..GUEST_END).contains(&start) && info.Protect & 0x400 != 0 {
                 wc += size;
+                if top_wanted {
+                    wc_spans.push((start, size));
+                }
             }
             match info.Type {
                 MEM_PRIVATE if (GUEST_BASE..GUEST_END).contains(&start) => guest += size,
@@ -1366,7 +1372,7 @@ pub fn commit_census() -> String {
         let n = v.len();
         let shown: Vec<String> = v.iter().take(16).map(|(b, (c, r, p))| format!("{b:#x} {:.0} MiB ({r} regions, protect {p:#x})", *c as f64 / (1u64 << 20) as f64)).collect();
         let small: u64 = v.iter().filter(|(_, (c, _, _))| *c < (16 << 20)).map(|(_, (c, _, _))| *c).sum();
-        format!("; largest of {n} allocations outside the guest range: {}; those under 16 MiB {:.2} GiB together", shown.join(", "), gib(small))
+        format!("; write-combined resident {:.2} GiB; largest of {n} allocations outside the guest range: {}; those under 16 MiB {:.2} GiB together", gib(resident_bytes(&wc_spans)), shown.join(", "), gib(small))
     } else {
         String::new()
     };
@@ -1382,6 +1388,40 @@ pub fn commit_census() -> String {
         gib(image),
         t0.elapsed().as_millis()
     )
+}
+
+/// The resident bytes of the regions `spans` (start, bytes), page by page (QueryWorkingSetEx, in
+/// batches of 64Ki pages; `commit_census` with `DS_MEM_TOP=1`).
+fn resident_bytes(spans: &[(u64, u64)]) -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const PAGE: u64 = 0x1000;
+    let mut resident = 0u64;
+    let mut batch: Vec<PSAPI_WORKING_SET_EX_INFORMATION> = Vec::with_capacity(1 << 16);
+    let mut flush = |batch: &mut Vec<PSAPI_WORKING_SET_EX_INFORMATION>| {
+        if batch.is_empty() {
+            return;
+        }
+        let ok = unsafe { QueryWorkingSetEx(GetCurrentProcess(), batch.as_mut_ptr() as *mut core::ffi::c_void, (batch.len() * std::mem::size_of::<PSAPI_WORKING_SET_EX_INFORMATION>()) as u32) };
+        if ok != 0 {
+            resident += batch.iter().filter(|e| unsafe { e.VirtualAttributes.Flags } & 1 != 0).count() as u64 * PAGE;
+        }
+        batch.clear();
+    };
+    for &(start, size) in spans {
+        let mut p = start;
+        while p < start + size {
+            let mut e: PSAPI_WORKING_SET_EX_INFORMATION = unsafe { std::mem::zeroed() };
+            e.VirtualAddress = p as *mut core::ffi::c_void;
+            batch.push(e);
+            if batch.len() == 1 << 16 {
+                flush(&mut batch);
+            }
+            p += PAGE;
+        }
+    }
+    flush(&mut batch);
+    resident
 }
 
 /// `commit_census` every two minutes (a thread of its own; nothing else waits for it).
