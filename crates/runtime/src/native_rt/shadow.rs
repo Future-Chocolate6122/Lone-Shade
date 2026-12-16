@@ -4781,6 +4781,20 @@ fn walk_core_on() -> bool {
     })
 }
 
+/// `DS_NATIVE_WALK_DELAY_US=<us>` (diagnosis): the walk's thread spins that long before each
+/// submission it walks, as a slower walk would: whether the walk sets the frame rate (the GPU
+/// waited for a submission while it ran, run 20261216-165457).
+fn walk_delay() {
+    static US: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let us = *US.get_or_init(|| std::env::var("DS_NATIVE_WALK_DELAY_US").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    if us > 0 {
+        let t = Instant::now();
+        while t.elapsed() < std::time::Duration::from_micros(us) {
+            std::hint::spin_loop();
+        }
+    }
+}
+
 pub fn submit(queue: u32, buffers: &[(u64, u32)]) {
     if walk_thread() {
         let tx = WALK_TX.get_or_init(|| {
@@ -4802,6 +4816,7 @@ pub fn submit(queue: u32, buffers: &[(u64, u32)]) {
                         CUR_H.store(h, std::sync::atomic::Ordering::Release);
                         CUR_HAND_NS.store(at, std::sync::atomic::Ordering::Release);
                         CUR_WALK_Q.store(q, std::sync::atomic::Ordering::Relaxed);
+                        walk_delay();
                         submit_now(q, &b);
                         WALKED.fetch_add(1, std::sync::atomic::Ordering::Release);
                         progress_notify();

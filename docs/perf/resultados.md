@@ -489,6 +489,43 @@ tarde el front-end del port, que los recorre en un solo hilo. Funciones del reco
 registros: `record::Writer::write_all` 14 %, `shadow::read` 12 %, `pre_record_rec` 10 %,
 `take_runs_of` 9 %.
 
-Inferido: la fase 1 empieza por el front-end (el hilo del recorrido y sus registros), no por la
-entrega de etiquetas. Falta la prueba causal: retrasar el recorrido y ver si caen los fps.
+Inferido entonces: la fase 1 empezaría por el front-end. La prueba causal lo descarta (abajo).
+
+## Fase 1a: retrasar el recorrido no cambia los fps (2026-12-16)
+
+`DS_NATIVE_WALK_DELAY_US=50` (diagnóstico nuevo: el hilo `native-walk` espera activamente 50 µs antes
+de cada envío, ~2 ms más por fotograma): 7 vistas, runs 20261216-170509 (control) y -170940.
+
+| Vista | Control | Retraso | En un vblank |
+| --- | --- | --- | --- |
+| v01 | 30,8 | 30,9 | 16 / 13 % |
+| v02 | 38,4 | 37,7 | 51 / 50 % |
+| v06 | 24,6 | 24,4 | 0 / 0 % |
+| v08 | 48,7 | 48,7 | 81 / 82 % |
+| v10 | 41,2 | 39,8 | 60 / 58 % |
+| v13 | 42,3 | 44,1 | 69 / 71 % |
+| v15 | 38,0 | 37,2 | 47 / 47 % |
+
+Sin cambio fuera del ruido (±0,75 fps por vista). El recorrido no marca los fps en estas vistas: la
+traza con muestreo de CPU exageraba su peso (frena la CPU un 20 %).
+
+Lo que sí distingue a las vistas lentas: los draws. v06 lleva 18.880 draws por fotograma (6.137 unidos
+al anterior), v10 unos 5.600. v06 es la que menos gana con menos píxeles (+2,7 fps). Hipótesis
+(inferida): coste fijo de la GPU por draw (cambios de estado, pipelines); el banco de dispatches no
+lo cubría. Se comprueba con las métricas de GPU de Nsight (actividad de los SM frente a GPU ocupada).
+
+**Métricas de GPU** (Nsight como administrador, sin muestreo de CPU, run 20261216-171455; medias por
+vista):
+
+| Métrica | v06 (22 fps) | v08 (42 fps) | v10 (35 fps) |
+| --- | --- | --- | --- |
+| Motor gráfico activo | 58 % | 74 % | 73 % |
+| SM activos | 48 % | 59 % | 59 % |
+| Emisión de instrucciones de los SM | 17 % | 24 % | 22 % |
+| Lectura de VRAM | 5 % | 7 % | 6 % |
+
+La GPU no se satura en ninguna vista (emite instrucciones menos de un 25 % del tiempo, usa un 5-7 %
+del ancho de banda) y en la vista más lenta está más parada. Tampoco el coste por draw: la v06 no
+ocupa más la GPU. Ningún hilo del port está al 100 % (el recorrido, 61 %). Inferido: el fotograma es
+una cadena de esperas entre los trabajos del juego, el port y la GPU, ninguno saturado.
 

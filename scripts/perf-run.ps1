@@ -82,7 +82,11 @@ param(
     [string]$Nsys = '',
     # PC settings for this session only, e.g. @{ Setting_PC_UpscaleMode = '4' } (DLSS Ultra
     # Performance): local-data\pcsettings.txt changed before the game starts and put back after.
-    [hashtable]$PcSettings = @{}
+    [hashtable]$PcSettings = @{},
+    # With -Nsys as administrator: the CPU's samples and thread switches and Windows' GPU queues
+    # too (they slow the game's CPU side: v06 from 24.7 to 19.7 fps). Without it, as
+    # administrator: the GPU's metrics (its units' activity) instead.
+    [switch]$NsysCpu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -255,9 +259,10 @@ if ($Nsys) {
     if (-not $nsysExe -or -not (Test-Path $nsysExe)) { throw '-Nsys: nsys.exe not found (set NSYS_EXE)' }
     $nsysOut = Join-Path $runs "nsys-$stamp"
     $launch = $nsysExe
-    # (As administrator: also the CPU's samples and thread switches, and Windows' GPU queues.)
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $what = if ($admin) { @('--trace=vulkan,wddm', '--sample=process-tree', '--cpuctxsw=process-tree', '--backtrace=none') } else { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none') }
+    $what = if ($admin -and $NsysCpu) { @('--trace=vulkan,wddm', '--sample=process-tree', '--cpuctxsw=process-tree', '--backtrace=none') }
+            elseif ($admin) { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none', '--gpu-metrics-devices=0', '--gpu-metrics-frequency=10000') }
+            else { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none') }
     $launchArgs = @('profile', '-o', "`"$nsysOut`"") + $what + @('--vulkan-gpu-workload=individual', '--kill=false', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv
     $meta['nsys'] = [ordered]@{ exe = $nsysExe; delay_s = $delay; duration_s = $span; args = $what }
 }
