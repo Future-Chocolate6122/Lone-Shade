@@ -443,3 +443,52 @@ quitar también trabajo de GPU, ~4-5 ms. Del lado del port caben unos 3,8 ms de 
 subidas 1,2, guarda 0,6) y los ~4,5 ms de huecos; del lado del juego, sus shaders (~11,7 ms) y
 el reescalador (2,3 ms).
 
+## Fase 0 con la v0.2.3 (2026-12-16)
+
+**Upstream v0.2.3 fusionado** en `perf/herramientas` (sin conflictos; pruebas: 137 + 5 ignoradas y
+50). Trae `cullZeroIndexIndirectCalls` apagado (los trabajos del juego dejan de esperar en cada
+fotograma unos conteos de la GPU: una vuelta de la cadena menos) y el tramo "hasta el envío" de la
+cadena pasa de ~5 ms a 0,1 ms. Ruta caminando, 4 min: 40,2 fps y 65 % de fotogramas en un vblank
+(antes 37-39 fps y 47-50 %; run 20261216-162419).
+
+**Ruta de vistas fijas** (`perf-run.ps1 -Route 1-1 -RouteViews`): la cámara libre en las posiciones
+del guion de capturas del juego, 600 fotogramas y una captura por vista. Dos sesiones de las 18
+vistas: 40,0 y 40,4 fps, 64,0 y 64,4 % en un vblank (runs 20261216-163201 y -164111); por vista,
+±0,75 fps. Caminando, ±2 fps. Las vistas difieren mucho entre sí (v06 24 fps con 0 % en un vblank,
+v08 48-49 fps con 88-92 %). Por defecto se toman 7 (01, 02, 06, 08, 10, 13, 15), ~6 min por sesión.
+
+**Fallo de la niebla**: en la primera sesión de vistas, las capturas 06, 13 y 15 tienen manchas
+verdes, cian y amarillas en la distancia (19-26 % de píxeles en 06 y 15); en la segunda, ninguna.
+No cambia los fps (v06: 24,2 frente a 24,7). `perf-report.py` lo detecta en las capturas (píxeles
+de tono verde-amarillo saturados; limpias 0,1-0,5 %, con fallo 5-26 %). Upstream lo da por conocido
+en la 0.2.3.
+
+**Techo con la GPU descargada** (DLSS Ultra Rendimiento, `-PcSettings`, run 20261216-165018) frente
+a Calidad (run -164111), por vista:
+
+| Vista | Calidad | Ultra Rendimiento | En un vblank |
+| --- | --- | --- | --- |
+| v01 | 31,3 | 35,4 | 4 → 36 % |
+| v02 | 39,2 | 45,9 | 51 → 74 % |
+| v06 | 24,7 | 27,4 | 0 → 1 % |
+| v08 | 49,4 | 55,1 | 92 → 94 % |
+| v10 | 40,3 | 50,6 | 71 → 82 % |
+| v13 | 45,9 | 54,3 | 87 → 90 % |
+| v15 | 37,8 | 38,8 | 42 → 63 % |
+
+Con la 0.2.3 los píxeles sí pesan (+1 a +10 fps), pero en las vistas lentas (v06, v15, v01) la GPU
+descargada apenas cambia nada: su límite está en otra parte.
+
+**Quién llega tarde en los huecos de la GPU** (Nsight como administrador, muestreo de CPU y cambios
+de contexto, vista 06, run 20261216-165457, `nsys-vk.py --cpu`; el muestreo frena el juego de 24,7 a
+19,7 fps y exagera la parte de CPU). La GPU está parada el 40 % esperando un envío; mientras, el
+hilo `native-walk` trabaja el 89 % de ese tiempo (61 % de media), los dos `native-records` el
+100 %, `native-list` el 52 % y el ejecutor solo el 35 %. El juego ya ha enviado sus comandos: llega
+tarde el front-end del port, que los recorre en un solo hilo. Funciones del recorrido:
+`Front::draw_end_inner` 26 %, `Front::take` 20 %, `shadow::list_stage` 9 %; de los hilos de
+registros: `record::Writer::write_all` 14 %, `shadow::read` 12 %, `pre_record_rec` 10 %,
+`take_runs_of` 9 %.
+
+Inferido: la fase 1 empieza por el front-end (el hilo del recorrido y sus registros), no por la
+entrega de etiquetas. Falta la prueba causal: retrasar el recorrido y ver si caen los fps.
+

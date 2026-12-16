@@ -12,9 +12,17 @@ Each gap between workloads is put down to what the next workload waited for:
 Frames are the presents (vkQueuePresentKHR). Also each thread's time in the Vulkan calls that
 block (waits, submits, presents).
 
-    python scripts/nsys-vk.py <run folder, .nsys-rep or .sqlite> [--gap-us 20]
+    python scripts/nsys-vk.py <run folder, .nsys-rep or .sqlite> [--gap-us 20] [--cpu]
+
+--cpu (a trace taken as administrator: CPU samples and thread switches): the port's threads
+running while the GPU waited for a submission, and their busiest functions, named through
+Windows' dbghelp and the build's PDB (the build must be the one traced).
 """
 import argparse
+import ctypes
+import ctypes.wintypes
+import random
+import re
 import bisect
 import collections
 import os
@@ -48,6 +56,105 @@ def sqlite_of(path):
     return out
 
 
+class Symbols:
+    """dsport.exe's functions by address, through Windows' dbghelp and the build's PDB (nsys leaves
+    the samples of a Rust build unnamed). Its load address is found as the one that puts nearly all
+    sampled addresses inside a function."""
+
+    def __init__(self, exe):
+        wt = ctypes.wintypes
+        self.dbg = d = ctypes.WinDLL("dbghelp.dll")
+
+        class SymbolInfo(ctypes.Structure):
+            _fields_ = [("SizeOfStruct", wt.ULONG), ("TypeIndex", wt.ULONG), ("Reserved", ctypes.c_uint64 * 2), ("Index", wt.ULONG),
+                        ("Size", wt.ULONG), ("ModBase", ctypes.c_uint64), ("Flags", wt.ULONG), ("Value", ctypes.c_uint64),
+                        ("Address", ctypes.c_uint64), ("Register", wt.ULONG), ("Scope", wt.ULONG), ("Tag", wt.ULONG),
+                        ("NameLen", wt.ULONG), ("MaxNameLen", wt.ULONG), ("Name", ctypes.c_char * 2000)]
+        self.SymbolInfo = SymbolInfo
+        d.SymInitialize.argtypes = [wt.HANDLE, ctypes.c_char_p, wt.BOOL]
+        d.SymLoadModuleEx.restype = ctypes.c_uint64
+        d.SymLoadModuleEx.argtypes = [wt.HANDLE, wt.HANDLE, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint64, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+        d.SymFromAddr.argtypes = [wt.HANDLE, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(SymbolInfo)]
+        self.h = wt.HANDLE(0x5D5)
+        self.pref = 0x140000000
+        self.cache = {}
+        d.SymSetOptions(0x2)  # undecorated names
+        if not d.SymInitialize(self.h, os.path.dirname(exe).encode(), False) or not d.SymLoadModuleEx(self.h, None, exe.encode(), None, self.pref, 0, None, 0):
+            raise OSError(f"dbghelp could not load {exe}")
+
+    def at(self, rva):
+        """(name, offset in it, its size), or (None, None, 0)."""
+        if rva not in self.cache:
+            si = self.SymbolInfo()
+            si.SizeOfStruct, si.MaxNameLen = 88, 1999
+            off = ctypes.c_uint64()
+            ok = self.dbg.SymFromAddr(self.h, self.pref + rva, ctypes.byref(off), ctypes.byref(si))
+            self.cache[rva] = (si.Name.decode("utf-8", "replace"), off.value, si.Size) if ok else (None, None, 0)
+        return self.cache[rva]
+
+    def base_for(self, ips):
+        random.seed(1)
+        smp = random.sample(ips, min(300, len(ips)))
+        lo = min(ips)
+        inside = lambda r: bool(r[0]) and r[2] > 0 and r[1] < r[2]
+        return max((sum(inside(self.at(ip - b)) for ip in smp), b) for b in range((lo - 0x800000) & ~0xFFFF, lo, 0x10000))[1]
+
+
+def short(name):
+    """A Rust function's name without its generic arguments and closure tails."""
+    for _ in range(3):
+        name = re.sub(r"<[^<>]*>", "", name)
+    return re.sub(r"::closure\$\d+.*", "::closure", name)
+
+
+def cpu_report(db, s, names, gaps, exe):
+    """Each port thread's time running during the GPU's gaps for a submission (from the thread
+    switches), and its busiest functions (from the CPU samples)."""
+    group = lambda tid: re.sub(r"(CPU)?\d*#*$", "", names.get(tid, str(tid))).strip()
+    span0, span1 = gaps[0][0], gaps[-1][1]
+    run, opened = collections.defaultdict(list), {}
+    for st, inn, tid in db.execute("select start, isSchedIn, globalTid from SCHED_EVENTS where start between ? and ? order by start", (span0, span1)):
+        if inn:
+            opened[tid] = st
+        elif tid in opened:
+            run[tid].append((opened.pop(tid), st))
+    starts = [g[0] for g in gaps]
+    G = sum(b - a for a, b in gaps)
+    in_gap, total = collections.Counter(), collections.Counter()
+    for tid, iv in run.items():
+        g = group(tid)
+        for a, b in iv:
+            total[g] += b - a
+            i = max(0, bisect.bisect_right(starts, a) - 1)
+            while i < len(gaps) and gaps[i][0] < b:
+                o = min(b, gaps[i][1]) - max(a, gaps[i][0])
+                if o > 0:
+                    in_gap[g] += o
+                i += 1
+    print(f"\nthreads running while the GPU waited for a submission ({G / 1e6:.0f} ms), % of that time (overall % of a core):")
+    for g, v in in_gap.most_common(14):
+        print(f"  {100 * v / G:6.1f} %  ({100 * total[g] / (span1 - span0):5.1f} %)  {g}")
+
+    mods = {v: k for k, v in s.items()}
+    dsp = next((k for k, v in s.items() if v.lower().endswith("dsport.exe")), None)
+    if dsp is None:
+        return
+    tid_of = dict(db.execute("select id, globalTid from COMPOSITE_EVENTS"))
+    rows = db.execute("select id, module, originalIP from SAMPLING_CALLCHAINS where stackDepth = 0").fetchall()
+    sy = Symbols(exe)
+    base = sy.base_for([ip for _, m, ip in rows if m == dsp])
+    per, alln = collections.defaultdict(collections.Counter), collections.Counter()
+    for i, m, ip in rows:
+        th = group(tid_of.get(i))
+        alln[th] += 1
+        per[th][short(sy.at(ip - base)[0] or "?") if m == dsp else os.path.basename(s.get(m, "?"))] += 1
+    print(f"\nbusiest functions by port thread (CPU samples; dsport.exe loaded at {base:#x}):")
+    for th in [g for g, _ in in_gap.most_common(10) if g.startswith("native")]:
+        print(f"  {th} ({alln[th]} samples):")
+        for k, v in per[th].most_common(8):
+            print(f"    {100 * v / alln[th]:5.1f} %  {k[:110]}")
+
+
 def pct(v, p):
     v = sorted(v)
     return v[min(len(v) - 1, int(p / 100 * len(v)))] if v else 0
@@ -57,6 +164,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('path')
     ap.add_argument('--gap-us', type=float, default=20, help='gaps shorter than this count as busy')
+    ap.add_argument('--cpu', action='store_true', help='threads and functions in the gaps (a trace taken as administrator)')
+    ap.add_argument('--exe', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'target', 'release', 'dsport.exe'))
     a = ap.parse_args()
     db = sqlite3.connect(sqlite_of(a.path))
     s = dict(db.execute('select id, value from StringIds'))
@@ -136,6 +245,10 @@ def main():
                 print(f'  GPU idle a frame waiting for {c}: median {statistics.median(v):.1f} ms, mean {statistics.mean(v):.1f}')
         bz = [(f[0] - sum(f[1].values())) / 1e6 for f in frames]
         print(f'  GPU busy a frame: median {statistics.median(bz):.1f} ms, mean {statistics.mean(bz):.1f}')
+
+    if a.cpu:
+        sub_gaps = [(g0, g1) for g0, g1, c in gaps if c == 'submission']
+        cpu_report(db, s, names, sub_gaps, a.exe)
 
     print('\nblocking Vulkan calls by thread (ms a second):')
     rows = []
