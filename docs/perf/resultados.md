@@ -297,3 +297,31 @@ impide retenerlas:
 
 Techo seguro: 1-2 % de fps, por debajo del ruido de medida. No se implementa. Lo grande que queda
 en los gathers, lo que lee el front-end, es terreno del proyecto 1.
+
+## Proyecto 1, paso 1: qué no mueve los fps (2026-12-16)
+
+Recorridos de 4 minutos en 1-1 con texturas reducidas; fps desde 150 s:
+
+| Variante | Run | fps |
+| --- | --- | --- |
+| Control | 20261216-123558 | 36,8 |
+| Envío a la GPU cada 64 draws/dispatches (prototipo `DS_NATIVE_FLUSH_EVERY`) | 20261216-124410 | 36,8 |
+| Envío cada 256 | 20261216-125225 | 37,9 |
+| Sombras a 25 m (`Setting_PC_ShadowDistance = 3`) | 20261216-130108 | 38,5 |
+
+- Trocear los envíos acorta la cadena del flip (mediana 13,7-14,9 ms frente a 14,4-17,6) pero no da
+  fps: el juego espera a que la GPU ejecute todo lo que va delante de su etiqueta, no a que el
+  trabajo le llegue. Prototipo retirado.
+- Ni las sombras ni la resolución cambian los fps, y la GPU sigue al 73-78 % (Windows).
+- Drains (la GPU vaciada para que el port lea lo que escribió): 20 en toda una sesión, no cuentan.
+
+Hipótesis (inferida, sin confirmar): el tiempo de GPU es sobre todo coste fijo por orden, no trabajo
+de shaders. Cada fotograma lleva ~4.400 dispatches, ~3.800 draws, 620 barreras completas y ~46
+envíos. En el perfil de GPU muchos dispatches salen a 2-7 µs cada uno (`70a0b2657f6ae89e` 298 por
+0,50 ms, `0000001000000001` 35 por 0,09 ms); a esa escala 4.400 dispatches ya son 9-13 ms. El perfil
+propio del port añade una marca de tiempo por orden y no sirve para medir ese coste sin
+distorsionarlo: hace falta Nsight Systems (trazas de GPU por orden con poco coste).
+
+Si se confirma, el proyecto 1 tal como estaba planteado no es el cuello principal, y la palanca es
+que la GPU procese menos órdenes: juntar más dispatches pequeños (las "runs" del port) y barreras
+más ligeras (proyecto 3).
