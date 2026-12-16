@@ -103,6 +103,8 @@ def views_script(root, levels, shots, gpuprofile=False, every=False):
             "waitForLevelLoading",
             "waitForResourceLoading",
             "wait 2.0",
+            # (The title's console variables in the log: their values in this session.)
+            ctl("convars"),
         ]
         for k, (n, cam) in enumerate(views, 1):
             out += [

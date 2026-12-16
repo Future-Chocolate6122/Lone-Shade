@@ -498,6 +498,16 @@ pub fn apply() {
             crate::gpu::vk::window::set_window_mode(m.min(2));
         }
     }
+    // `DS_CONVARS=<name>=<value>[,...]` (diagnosis): console variables set as the `convar` control
+    // command sets them, after the settings' own (over them).
+    if let Ok(list) = std::env::var("DS_CONVARS") {
+        for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+            let r = item.split_once('=').ok_or_else(|| format!("'{item}' is not name=value")).and_then(|(n, v)| convar::set_for_test(n.trim(), v.trim()));
+            if let Err(e) = r {
+                crate::warn!("pc settings: DS_CONVARS: {e}");
+            }
+        }
+    }
 }
 
 /// Motion Blur Fix (`MouseMotionBlur`): 0 Game's Blur (the game's own Motion Blur; "Off" until

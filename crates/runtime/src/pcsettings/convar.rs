@@ -91,6 +91,18 @@ pub const VARS: &[Var] = &[
     // eboot+0x95ec9a and +0x95ed37).
     v("particleRibbonTessDensity", 0x242dc91, 0x2f26fa8, Kind::Float),
     v("particleRibbonTessLimit", 0x23ebafa, 0x2f270a8, Kind::Int),
+    // The culling switches, for diagnosis (`DS_CONVARS`): which of the title's in-frame waits for
+    // GPU culling results each one removes (bool ConVars, found by their name's lea and the
+    // constructor call after it).
+    v("doIndexBufferCulling", 0x24a093d, 0x2f32cc0, Kind::Bool),
+    v("doSunShadowIndexBufferCulling", 0x23d9927, 0x2f32db0, Kind::Bool),
+    v("forceUseLastIndexBufferCullingResults", 0x23ebbd9, 0x2f32ea0, Kind::Bool),
+    v("threadedCulling", 0x24d8f8c, 0x2f32620, Kind::Bool),
+    v("groupCulling", 0x23d991a, 0x2f32530, Kind::Bool),
+    v("r_EnableOptimizedFrustumCulling", 0x2482d72, 0x2f1cec0, Kind::Bool),
+    v("r_enableLightOcclusionCulling", 0x24534f9, 0x2f19900, Kind::Bool),
+    v("r_enableVirtualGeometryOcclusion", 0x244121e, 0x2f2dae8, Kind::Bool),
+    v("r_tessellationEnableObjectOcclusion", 0x24961f6, 0x2f2af08, Kind::Bool),
 ];
 
 const VALUE: u64 = 0x68;

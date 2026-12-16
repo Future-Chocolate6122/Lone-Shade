@@ -225,6 +225,16 @@ def color_fault(png):
     return sum(1 for h, sat, v in px if 38 <= h <= 140 and sat > 110 and v > 90) / (384 * 216)
 
 
+def picture_diff(a, b):
+    """Two screenshots of the same view compared: the share of pixels whose brightness differs by
+    more than 32 of 255 (downscaled to 480x270: animation, particles and TAA's jitter stay small)."""
+    from PIL import Image, ImageChops
+    x, y = (Image.open(p).convert("L").resize((480, 270)) for p in (a, b))
+    d = ImageChops.difference(x, y)
+    px = d.get_flattened_data() if hasattr(d, "get_flattened_data") else d.getdata()
+    return sum(1 for v in px if v > 32) / (480 * 270)
+
+
 # A screenshot past this share is reported as a visual fault.
 COLOR_FAULT = 0.03
 
@@ -475,6 +485,16 @@ def show(s):
     return "\n".join(out)
 
 
+def compare_shots(ra, rb):
+    """The screenshots two runs share by name, each pair's differing share (`picture_diff`)."""
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        return []
+    names = sorted(set(p.name for p in ra.glob("*.png")) & set(p.name for p in rb.glob("*.png")))
+    return [(n.replace("-native.png", ""), round(100 * picture_diff(ra / n, rb / n), 1)) for n in names]
+
+
 def compare(a, b):
     def g(s, *path):
         for p in path:
@@ -553,6 +573,9 @@ def main(argv):
         print(show(sums[0]))
     else:
         print(compare(*sums))
+        pairs = compare_shots(find_run(args[0]), find_run(args[1]))
+        if pairs:
+            print("capturas de la misma vista, % de píxeles que difieren: " + ", ".join(f"{n} {x}" for n, x in pairs))
 
 
 if __name__ == "__main__":
