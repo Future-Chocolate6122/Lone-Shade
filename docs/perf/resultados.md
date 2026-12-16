@@ -366,3 +366,43 @@ fijo por orden ni barreras. La palanca de GPU que queda es la calidad de los sha
 (proyecto 4); su perfil fino pide Nsight Graphics, aunque los programas de 0,3 ms o más se miden
 bien con el perfil propio del port (una marca de tiempo por orden distorsiona poco a esa escala).
 
+## Proyecto 4, paso 1: los programas más caros y su traducción (2026-12-16)
+
+Perfil de GPU de un fotograma a mitad de 1-1 con el volcado de módulos
+(`DS_NATIVE_SPV_DUMP=<dir>`, que ahora escribe también un `.prog` con el hash del programa y su
+desensamblado; run 20261216-151307, 2.010 programas de cómputo volcados en `local-data\spv`).
+Dispatches 8,75 ms, draws 2,72 ms. Los más caros:
+
+| Programa | Cola | ms | Instrucciones | Palabras SPIR-V |
+| --- | --- | --- | --- | --- |
+| `b65ee39a31c6fa92` | gráfica, indirecto | 0,87 | 1.318 | 129.658 |
+| `cb83739fea041817` | 0x50, 10.260 grupos | 0,64 | 3.122 | 160.547 |
+| `61c638df4c69edb5` | gráfica, indirecto | 0,64 | 814 | 75.495 |
+| `7761ec896045ec47` | 0x30, indirecto | 0,48 | 1.273 | 146.421 |
+| `52d0f685f98e5777` | 0x48, 6.420 grupos | 0,39 | 875 | 86.710 |
+
+La traducción da ~60-110 palabras de SPIR-V por instrucción, y ~4.000 fijas (un programa de 7
+instrucciones ocupa 4.020).
+
+Esta tarjeta (10de:2d04) toma los modos de traducción portables: los modos por carril se apagaron
+en las RTX 50 porque con los drivers 621.24/621.35 el primer túnel salía negro (`gpu.rs`,
+`lanes_seen_right`). Forzarlos (`DS_NATIVE_PORTABLE=0`, driver 617.42):
+
+| Variante | Run | fps |
+| --- | --- | --- |
+| Modos por carril, primera sesión (compila todo de nuevo, parones de hasta 5 s) | 20261216-152210 | 34,9, cortado |
+| Modos por carril, caché caliente | 20261216-153218 | 38,5 |
+| Modos portables, con el volcado (referencia) | 20261216-151307 | 38,8 |
+
+Sin ganancia: dentro del ruido de los controles (36,8-38,8). No se cambia.
+
+## Qué queda después de todo esto (2026-12-16)
+
+Nada de lo que cambia el trabajo de la GPU mueve los fps en 1-1: ni la resolución (853x480 a
+1708x960), ni las sombras, ni las barreras, ni los modos de traducción, ni solapar colas. Lo único
+que los movió fue retrasar al hilo que entrega al juego los resultados de la GPU (+5 ms: de 37,7 a
+29,7 fps). Inferido: el límite es la latencia de la cadena juego → port → GPU → juego, que el juego
+recorre varias veces por fotograma esperando etiquetas, no la capacidad de la GPU. Encaja con el
+techo de 35-45 fps de los autores en una RTX 4090, mucho más rápida. La palanca vuelve a ser el
+proyecto 1 (sacar de la CPU del port lo que el juego espera) y acortar cada vuelta de la cadena.
+

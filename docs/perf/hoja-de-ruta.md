@@ -65,7 +65,9 @@ dos sesiones por variante.
    las barreras del juego a dependencias de etapa precisas (cómputo con cómputo, gráfico con
    gráfico) en vez de ALL_COMMANDS con ALL_COMMANDS, y juntar las del port. Ganancia acotada:
    1-2 ms como mucho.
-4. **Calidad de los shaders traducidos.** El trabajo del juego son 11,7 ms de GPU. Perfilar con
+4. **Calidad de los shaders traducidos.** Medido (2026-12-16): los modos por carril, que dan
+   otra traducción, no mueven los fps; nada que cambie el trabajo de la GPU los mueve. Baja de
+   prioridad. Planteamiento original: el trabajo del juego son 11,7 ms de GPU. Perfilar con
    Nsight Graphics los programas más caros de la primera parte y mejorar su traducción en
    `crates/rdna`. Ganancia desconocida hasta perfilar.
 5. **Solapar colas.** Las lanes que ya trae el port empeoran (23-30 fps frente a 37,
