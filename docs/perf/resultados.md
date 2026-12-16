@@ -602,3 +602,34 @@ línea suelta. Siguiente: la línea temporal agregada sobre ~100 fotogramas (`na
 cuánto se para el juego entre partes, qué cola de la GPU termina justo antes de que siga, y qué
 hacía el ejecutor mientras.
 
+## Rediseño, paso 1b: la parada del juego entre las dos partes del fotograma (2026-12-16)
+
+`scripts/timeline-stats.py` sobre la línea temporal de 60 fotogramas en v02, v06 y v10
+(`-RouteControl '2:native timeline 60',...`; run 20261216-192725), 177 fotogramas, medianas:
+
+| Medida | ms |
+| --- | --- |
+| Fotograma | 24,3 (p90 42,0) |
+| El juego parado entre la primera y la segunda parte | 13,1 (p90 20,7) |
+| Desde la entrega del envío que espera hasta que el ejecutor lo graba | 4,8 |
+| Desde que se graba hasta que la GPU lo termina | 8,8 |
+| De su fin en la GPU a que el juego sigue | 0,2 |
+
+En 145 de 177 fotogramas el juego sigue tras el fin de un envío de la cola 0x48 (19 palabras en la
+primera parte). Las colas de cómputo 0x20-0x48 solo esperan una etiqueta que escribe la parte
+gráfica del mismo fotograma (`0x1041757e00`, un contador); en la GPU terminan detrás de varios
+envíos gráficos, porque el port lo graba todo en una cola de Vulkan en el orden de entrega.
+
+Dos prototipos para que ese cómputo termine antes, sin éxito:
+
+| Variante | Run | fps (7 vistas) | Parada | Grabado → fin en GPU |
+| --- | --- | --- | --- | --- |
+| Control (con la línea temporal) | -192725 | 36,5 | 13,1 | 8,8 |
+| Lanes con 0x20-0x48 en una cola de cómputo (`DS_NATIVE_LANES_QUEUES=20,28,30,38,40,48`) | -193314 | 4,0 | 147,6 | 139,7 |
+| Cómputo grabado primero (`DS_NATIVE_COMPUTE_FIRST`, revertido) | -195118 | 34,3 | 13,3 | 8,8 |
+
+- Las lanes del port retrasan ~140 ms el fin de los envíos de la segunda cola: su fin solo se
+  anuncia cuando la primera cola alcanza un punto que lo engloba (`flush`, `submit_join`).
+- Grabar primero el cómputo no cambia cuándo termina: la etiqueta que espera se escribe tarde en
+  la parte gráfica, o el orden lo fija antes el recorrido o el lister. Sin verificar cuál.
+
