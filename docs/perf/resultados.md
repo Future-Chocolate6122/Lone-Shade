@@ -129,3 +129,28 @@ Para comprobarlo y arreglarlo:
    slabs propios, para que rehacer las texturas vacíe slabs enteros.
 3. Alternativa: al rehacer todas las texturas, vaciar y liberar los slabs de texturas antes de
    colocar las nuevas.
+
+## Pruebas de presión de VRAM (2026-12-16)
+
+Mismo recorrido de 8 minutos en 1-1 que la línea base, una variable cada vez.
+
+| | Línea base (2 runs) | `DS_NATIVE_TEX_LESS=1` (20261216-084814) | `DS_NATIVE_PRESSURE_VRAM_PCT=80` (20261216-091738) |
+| --- | --- | --- | --- |
+| Tramos completados | 19 de 48, y otro cerrado | 48 de 48 | 13 de 48 (cortado) |
+| fps media | 29,7 / 10,3 | 41,6 | 12,2 |
+| p99 por tramo, mediana | 50 / 400 ms | 33,8 ms | 67 ms |
+| VRAM pico / presupuesto | 8.974 / 8.780 de ~7.080 MiB | 5.611 de 7.056 MiB | 8.740 de 7.075 MiB |
+| Write-combined pico | 9,3 / 9,2 GiB | 6,1 GiB | 9,4 GiB |
+| Commit del proceso, pico | 25,6 GB | 22,9 GB | 25,8 GB |
+| DLSS | cae (205 s / 178 s) | no cae | cae (108 s) |
+| Texturas | Full, luego Reduced a mitad | reducidas desde el arranque | Full, luego Reduced a mitad |
+
+- Con las texturas reducidas desde el arranque el juego no se hunde: VRAM 1,5 GB bajo el
+  presupuesto todo el recorrido y DLSS activo. Encaja con la causa de los slabs: lo que hunde es
+  rehacer todas las texturas a mitad de partida, no solo cuánta VRAM piden.
+- Desalojar antes (80 % en vez de 90 %) no cambia nada por sí solo.
+- Aun así, 41,6 fps de media no llegan a 60: queda trabajo aparte de la memoria.
+- Una sesión por variante: es un indicio fuerte, no una medida firme.
+
+Nota: el primer intento de `PRESSURE_VRAM_PCT=80` (20261216-090143) heredó
+`DS_NATIVE_TEX_LESS=1` por un fallo de `perf-run.ps1`, ya corregido; no cuenta.
