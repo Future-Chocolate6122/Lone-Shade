@@ -20618,6 +20618,7 @@ impl Run {
                     if image_census_on() && self.flips >= self.stats.last_image_census + 400 {
                         self.stats.last_image_census = self.flips;
                         crate::info!("native exec: the images by kind at flip {}: {}", self.flips, self.k.sync().img.census_line(30));
+                        crate::info!("native exec: the image slabs at flip {}: {}", self.flips, self.k.sync().img.slab_census_line(30));
                         // (The mirror's pages inside the images' guest spans, held twice: MiB by
                         // the image's kind (a texture, the GPU's) and by the walk's last touch of
                         // the page, in its last 2 flips, 120, longer, never.)

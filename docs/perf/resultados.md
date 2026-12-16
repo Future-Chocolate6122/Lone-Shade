@@ -154,3 +154,22 @@ Mismo recorrido de 8 minutos en 1-1 que la línea base, una variable cada vez.
 
 Nota: el primer intento de `PRESSURE_VRAM_PCT=80` (20261216-090143) heredó
 `DS_NATIVE_TEX_LESS=1` por un fallo de `perf-run.ps1`, ya corregido; no cuenta.
+
+## Quién retiene cada slab (`DS_NATIVE_IMAGE_CENSUS=1`, run 20261216-093602)
+
+El censo de imágenes escribe ahora también una línea por slab: MiB de texturas, MiB de imágenes
+que escribe la GPU y, de ellas, las fijas (las que `evict_slabs` no puede mover).
+
+| Flip | Slabs | Vaciables | Ejemplo (texturas/GPU/fijas, MiB) |
+| --- | --- | --- | --- |
+| 4000 (98 s) | 12 | 3 | 1: 228/28/28, 5: 221/35/35, 7: 255/1/1 |
+| 4800 (119 s) | 13 | 2 | 0: 207/10/10, 2: 137/65/65, 3: 21/221/221 |
+| — (142 s) | — | — | Texture Detail's Automatic pasa a Reduced (VRAM 8.394 de 7.075 MiB) |
+| 5200 (226 s) | 16 | 0 | 4: 19/2/2, 7: 11/1/1, 13: 15/2/2, 16: 11/245/245 |
+| 6400 (717 s) | 16 | 0 | 4: 9/2/2, 7: 7/1/1, 11: 0/0/0, 12: 0/0/0 |
+
+Confirmado: después de rehacer las texturas casi todos los slabs quedan con pocas texturas y unos
+pocos MiB de imágenes de la GPU en uso, que impiden vaciarlos. Las imágenes que escribe la GPU
+(render targets) se colocan en los mismos slabs que las texturas y los fijan. Arreglo propuesto:
+slabs separados para las imágenes de la GPU, de modo que al rehacer las texturas sus slabs
+queden vacíos y se liberen.

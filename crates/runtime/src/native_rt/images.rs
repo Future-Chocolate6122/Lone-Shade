@@ -3490,6 +3490,30 @@ impl Reg {
     /// the GPU (targets, stores, depth fed) or textures (filled from guest memory), those of the
     /// latter unused for `keep` flips, in slabs or memory of their own, by format, and the
     /// largest.
+/// The image slabs by what holds them (`DS_NATIVE_IMAGE_CENSUS=1`, with the images' census): for
+    /// each slab its bytes of textures, of the GPU's images and, of those, the ones `evict_slabs`
+    /// may not move (in use within `keep` flips, kept content that cannot be paged out, unfilled
+    /// or a stencil's), MiB; then how many slabs hold none of the last, the ones a drain can empty.
+    pub fn slab_census_line(&self, keep: u64) -> String {
+        let now = self.now;
+        let mib = |b: u64| b as f64 / (1u64 << 20) as f64;
+        let stencils: HashSet<ImageKey> = self.stencil_of.values().copied().collect();
+        // (Per slab: textures, the GPU's, of which pinned, bytes.)
+        let mut per: std::collections::BTreeMap<u32, (u64, u64, u64)> = std::collections::BTreeMap::new();
+        for (k, img) in &self.images {
+            let gw = self.gpu_written(k);
+            let pinned = self.unfilled.contains_key(k) || stencils.contains(k) || (gw && (self.last_use(k) + keep >= now || (self.keeps_content(k) && !self.pageable(k))));
+            for (slab, _, size) in img.n.slab_ranges() {
+                let e = per.entry(slab).or_insert((0, 0, 0));
+                if gw { e.1 += size } else { e.0 += size }
+                if pinned { e.2 += size }
+            }
+        }
+        let free = per.values().filter(|e| e.2 == 0).count();
+        let list: Vec<String> = per.iter().map(|(s, (t, g, p))| format!("{s}: {:.0}/{:.0}/{:.0}", mib(*t), mib(*g), mib(*p))).collect();
+        format!("{} slabs with images, {free} of them with nothing pinned (drainable); by slab (textures/GPU's/pinned, MiB): {}", per.len(), list.join(", "))
+    }
+
     pub fn census_line(&self, keep: u64) -> String {
         let now = self.now;
         let mib = |b: u64| b as f64 / (1u64 << 20) as f64;
