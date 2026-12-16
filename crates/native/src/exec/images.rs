@@ -151,9 +151,22 @@ fn slabs_on() -> bool {
 /// bytes given out.
 struct Slab {
     mt: u32,
+    /// The slab's class (`slab_class`): true for the GPU's images (render targets, storage, depth),
+    /// false for textures. Each class has slabs of its own.
+    gpu: bool,
     mem: vk::DeviceMemory,
     free: std::collections::BTreeMap<u64, u64>,
     used: u64,
+}
+
+/// Whether textures and the GPU's images get slabs of their own (`DS_NATIVE_SLAB_CLASSES=0`: one
+/// kind of slab for both, as before 2026-12-16). Mixed, a few MiB of render targets in use kept
+/// every slab of textures from being drained once Texture Detail made the textures again: 16
+/// slabs, 2.5 GB of holes, video memory over its budget for the rest of the session (run
+/// 20261216-093602, docs/perf/resultados.md).
+fn slab_classes() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_SLAB_CLASSES").ok().as_deref() != Some("0"))
 }
 
 /// The smallest free range of `free` (offset to length) that `need` bytes at `align` fit in:
@@ -800,6 +813,8 @@ pub struct ImageArena {
     /// around `make_image` for its dummies, kept for the run: one in a slab kept that slab from
     /// emptying, its draining stuck there, run -203956).
     pub own_next: bool,
+    /// The image made next is a texture (`Exec::make_texture`): placed in the textures' slabs.
+    pub texture_next: bool,
     /// The texture made next is held without its top level where it can be (`make_texture`'s
     /// `less`), and the textures so held so far and the bytes their top levels would take.
     top_left_next: bool,
@@ -931,14 +946,15 @@ impl ImageArena {
     /// it fits), a new slab when none has one: the slab, the offset and its memory. When the
     /// driver refuses a new slab for want of video memory, in a slab of type `sys` instead (system
     /// memory's, `Gpu::system_memory_type`), those with room first.
-    fn place(&mut self, d: &ash::Device, mt: u32, sys: Option<u32>, need: u64, align: u64) -> Result<(u32, u64, vk::DeviceMemory), String> {
+    fn place(&mut self, d: &ash::Device, mt: u32, sys: Option<u32>, need: u64, align: u64, gpu: bool) -> Result<(u32, u64, vk::DeviceMemory), String> {
+        let gpu = gpu && slab_classes();
         // (The fullest slab with room first, its smallest fitting range: the emptier slabs then
         // empty as their images are given back, and are freed, `give_back`. By the smallest range
         // alone, a nearly empty slab with a range that fitted kept taking new images.)
         let mut best: Option<(usize, (u64, u64, u64), (std::cmp::Reverse<u64>, u64))> = None;
         for (i, s) in self.slabs.iter().enumerate() {
             let Some(s) = s else { continue };
-            if s.mt != mt || SLAB - s.used < need || self.draining == Some(i as u32) {
+            if s.mt != mt || s.gpu != gpu || SLAB - s.used < need || self.draining == Some(i as u32) {
                 continue;
             }
             if let Some(f) = fit(&s.free, need, align) {
@@ -951,7 +967,7 @@ impl ImageArena {
         let (i, range) = match best.map(|b| (b.0, b.1)) {
             Some(b) => b,
             None => {
-                self.note_new_slab(mt, need, align);
+                self.note_new_slab(mt, need, align, gpu);
                 let helper = self.helper.get_or_insert_with(|| SlabHelper::start(d.clone()));
                 let ahead = helper.ready.lock().unwrap_or_else(|e| e.into_inner()).remove(&mt);
                 let mem = match ahead {
@@ -965,7 +981,7 @@ impl ImageArena {
                             m
                         }
                         Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY) if sys.is_some_and(|t| t != mt) => {
-                            let r = self.place(d, sys.unwrap_or(mt), None, need, align);
+                            let r = self.place(d, sys.unwrap_or(mt), None, need, align, gpu);
                             crate::gpu::note_refused(crate::gpu::Refused::Slab, need, r.is_ok());
                             return r;
                         }
@@ -987,7 +1003,7 @@ impl ImageArena {
                 } else {
                     self.sys_slab_bytes += SLAB;
                 }
-                let s = Slab { mt, mem, free: std::collections::BTreeMap::from([(0, SLAB)]), used: 0 };
+                let s = Slab { mt, gpu, mem, free: std::collections::BTreeMap::from([(0, SLAB)]), used: 0 };
                 let i = match self.slabs.iter().position(|s| s.is_none()) {
                     Some(i) => {
                         self.slabs[i] = Some(s);
@@ -1010,8 +1026,8 @@ impl ImageArena {
 
     /// Why a new slab of memory type `mt` is made for `need` bytes at `align` (`slab_why`), the
     /// first 24 described: the slabs held then (used, free and largest free range, MiB).
-    fn note_new_slab(&mut self, mt: u32, need: u64, align: u64) {
-        let same = || self.slabs.iter().enumerate().filter_map(|(i, s)| s.as_ref().filter(|s| s.mt == mt).map(|s| (i as u32, s)));
+    fn note_new_slab(&mut self, mt: u32, need: u64, align: u64, gpu: bool) {
+        let same = || self.slabs.iter().enumerate().filter_map(|(i, s)| s.as_ref().filter(|s| s.mt == mt && s.gpu == gpu).map(|s| (i as u32, s)));
         let drained_fits = same().any(|(i, s)| self.draining == Some(i) && fit(&s.free, need, align).is_some());
         let free: u64 = same().filter(|(i, _)| self.draining != Some(*i)).map(|(_, s)| SLAB - s.used).sum();
         let why = if same().next().is_none() {
@@ -1174,7 +1190,16 @@ impl Exec {
     /// the title has not streamed in take none. With `less` too (`tex_less`), its top level
     /// never bound and its views sampling from the second, where its top level lies below its
     /// mip tail. Else `make_image`'s.
-    pub fn make_texture(&mut self, d: &ImageDesc, sparse: bool, less: bool) -> Result<NImage, String> {
+    /// `gpu`: the image is the GPU's (a render target, storage, depth), placed in slabs apart from
+    /// the textures' (`slab_classes`).
+    pub fn make_texture(&mut self, d: &ImageDesc, sparse: bool, less: bool, gpu: bool) -> Result<NImage, String> {
+        self.images.texture_next = !gpu;
+        let r = self.make_texture_inner(d, sparse, less);
+        self.images.texture_next = false;
+        r
+    }
+
+    fn make_texture_inner(&mut self, d: &ImageDesc, sparse: bool, less: bool) -> Result<NImage, String> {
         if sparse && self.gpu.sparse_image && super::submit_thread_on() {
             self.images.top_left_next = less && self.gpu.min_lod;
             let r = self.make_image_as(d, true);
@@ -1301,7 +1326,7 @@ impl Exec {
             let sys = self.gpu.system_memory_type(req.memory_type_bits);
             let need = req.size;
             if slabs_on() && need < OWN_MIN && !must_alone && !self.images.own_next {
-                let (i, at, memory) = self.images.place(&self.gpu.device, mt, sys, need, req.alignment)?;
+                let (i, at, memory) = self.images.place(&self.gpu.device, mt, sys, need, req.alignment, !self.images.texture_next)?;
                 if let Err(e) = vkr(unsafe { self.gpu.device.bind_image_memory(image, memory, at) }, "bind image") {
                     self.images.give_back((i, at, need));
                     return Err(e);
@@ -1433,7 +1458,7 @@ impl Exec {
             let each = c.image_mip_tail_size.next_multiple_of(page);
             let need = each * n;
             let tp = std::time::Instant::now();
-            let placed = if need <= SLAB { self.images.place(&self.gpu.device, mt, sp.sys, need, page) } else { Err(format!("a mip tail of {need} bytes")) };
+            let placed = if need <= SLAB { self.images.place(&self.gpu.device, mt, sp.sys, need, page, false) } else { Err(format!("a mip tail of {need} bytes")) };
             self.stats.sparse_ns[2] += tp.elapsed().as_nanos() as u64;
             let (slab, at, mem) = match placed {
                 Ok(x) => x,
@@ -1487,7 +1512,7 @@ impl Exec {
                 j += 1;
             }
             let tp = std::time::Instant::now();
-            let placed = self.images.place(&self.gpu.device, sp.mt, sp.sys, need, sp.page);
+            let placed = self.images.place(&self.gpu.device, sp.mt, sp.sys, need, sp.page, false);
             self.stats.sparse_ns[2] += tp.elapsed().as_nanos() as u64;
             let (slab, at, mem) = match placed {
                 Ok(x) => x,

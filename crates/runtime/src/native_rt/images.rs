@@ -1828,7 +1828,9 @@ impl Reg {
             && self.page_for(key).is_none();
         let less = can && ::native::exec::tex_less() && ex.gpu.min_lod && block_format(key.format) && key.width >= 512 && key.height >= 512 && key.levels >= 2;
         let sparse = can && self.tex_raw(key).and_then(|r| super::tex::Plan::of(key, &Tsharp::decode(&r)).ok()).is_some_and(|p| less || !super::tex::whole_mapped(key.base, &p));
-        ex.make_texture(d, sparse, less)
+        // (The GPU's images apart from textures, in slabs of their own: `for_gpu`, the registry's
+        // own split, not `make_texture`'s, which makes every new image.)
+        ex.make_texture(d, sparse, less, self.for_gpu(key))
     }
 
     /// An image of `key` (`d`) over main's memory of it (`Images::share_source`), main's

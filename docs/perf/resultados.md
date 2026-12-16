@@ -173,3 +173,27 @@ pocos MiB de imágenes de la GPU en uso, que impiden vaciarlos. Las imágenes qu
 (render targets) se colocan en los mismos slabs que las texturas y los fijan. Arreglo propuesto:
 slabs separados para las imágenes de la GPU, de modo que al rehacer las texturas sus slabs
 queden vacíos y se liberen.
+
+## Slabs separados para las imágenes de la GPU (2026-12-16)
+
+`crates/native/src/exec/images.rs`: cada slab tiene una clase (texturas o imágenes de la GPU) y
+`place` solo coloca una imagen en slabs de su clase. La clase la da el registro (`for_gpu`) al
+crear la imagen. `DS_NATIVE_SLAB_CLASSES=0` vuelve a los slabs mezclados.
+
+El primer intento (20261216-095322) no separaba nada: el registro crea todas las imágenes con
+`make_texture`, y la clase salía de ahí. El segundo (20261216-101229) toma la clase de
+`for_gpu`:
+
+| | base1 / base2 | Slabs separados (20261216-101229) |
+| --- | --- | --- |
+| Slabs tras la reducción de texturas | 16-17, ninguno vaciable | texturas (4, 6: 255/0/0) y GPU (0, 2, 3, 5, 15, 16) aparte |
+| VRAM tras la reducción | 7.181-7.309 / 7.879 de ~7.080 MiB | 6.050-6.434 de ~7.080 MiB |
+| Huecos en los slabs | ~2.000 / ~2.550 MiB | ~840-1.130 MiB |
+| fps desde 250 s | 33,9 / 2,5 | 33,1 |
+| Tramos completados | 19 + cierre / 19 de 48 | 43 de 48 |
+| DLSS | cae a los 205 / 178 s | cae a los 88 s |
+
+- Tras la reducción de texturas la VRAM vuelve bajo el presupuesto y el juego no se queda en el
+  modo de 2,5 fps. Es una sola sesión: indicio, no medida firme.
+- No cambia el exceso de antes de la reducción (pico de 8.759 MiB a los ~130 s), que es cuando
+  cae DLSS. DLSS no vuelve aunque la VRAM baje ("the title's TAA from now on").
