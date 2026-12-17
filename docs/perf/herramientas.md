@@ -51,8 +51,20 @@ consumían ~2 s de CPU por segundo al final del run). Instalarlo descarga crates
 ## Prioridad 3: fotogramas concretos y código del juego
 
 **NVIDIA Nsight Graphics.** Captura y GPU Trace de un fotograma de Vulkan, con el perfilador de
-shaders. El runtime ya prepara etiquetas para él (`DS_NATIVE_LABELS=all`). Será útil cuando la
-GPU sea el límite, y hoy no lo es.
+shaders. El runtime ya prepara etiquetas para él (`DS_NATIVE_LABELS=all`). Instalado el
+2026-12-17 (2026.4.1, del instalador firmado de NVIDIA). Desde `perf-run.ps1`:
+`-Ngfx '<retardo_ms>:<fotogramas>[:noshader]'` lanza el juego con GPU Trace y deja la traza
+(`.ngfx-gputrace`) y sus tablas exportadas (`BASE\GPUTRACE_FRAME.xls`: métricas de cada unidad
+de la GPU, PCIe incluido) en la carpeta `ngfx` del run. Al acabar la traza, Nsight cierra el
+juego. Lo que hizo falta para que funcione:
+- La primera ejecución pregunta si se envían datos de uso a NVIDIA (se contestó que no, en
+  Tools > Options se cambia); hasta contestarlo, la línea de comandos se queda esperando.
+- `ngfx.exe` arranca en su propia carpeta y sin `--platform` (Qt la toma como el nombre de su
+  propio complemento de plataforma y se cierra con 0xC0000409).
+- El perfilador de shaders en tiempo real reserva un búfer de 4.000 MB: con los ~19 GB de commit
+  del juego agotó el commit del PC (41 MiB libres) y el juego se paró (run 20261217-152054). Sin
+  él (`:noshader`) la traza sale bien (run 20261217-152447, 144 MB). Para usarlo hace falta más
+  commit: el archivo de paginación (pide al usuario).
 
 **RenderDoc.** Captura de fotogramas para depurar fallos visuales: qué dibujo escribe qué píxel,
 con qué texturas y con qué estado. Puede chocar con las capas de Streamline/DLSS, así que mejor

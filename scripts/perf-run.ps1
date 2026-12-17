@@ -89,7 +89,12 @@ param(
     [switch]$NsysCpu,
     # With -NsysCpu: the samples' call stacks, `auto` (by frame pointers on Windows: a build made
     # with -Cforce-frame-pointers, the profile release-fp) or `none`.
-    [string]$NsysBacktrace = 'none'
+    [string]$NsysBacktrace = 'none',
+    # Run the game under Nsight Graphics' GPU Trace Profiler and trace '<delay_ms>:<frames>' (a
+    # trace of that many frames starting that long after the game's start), with the real-time
+    # shader profiler (each shader's cost by line). The trace (.ngfx-gputrace) goes to the run
+    # folder. ngfx.exe: $env:NGFX_EXE, else the newest under Program Files.
+    [string]$Ngfx = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -269,7 +274,30 @@ if ($Nsys) {
     $launchArgs = @('profile', '-o', "`"$nsysOut`"") + $what + @('--vulkan-gpu-workload=individual', '--kill=false', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv
     $meta['nsys'] = [ordered]@{ exe = $nsysExe; delay_s = $delay; duration_s = $span; args = $what }
 }
-$proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $bin -PassThru
+if ($Ngfx) {
+    if ($Nsys) { throw '-Ngfx and -Nsys: one at a time' }
+    $delayMs, $frames, $ngfxMode = $Ngfx -split ':'
+    if (-not $frames) { $frames = '1' }
+    # ('<delay_ms>:<frames>:noshader' leaves out the real-time shader profiler: its sample buffer
+    # (4000 MB) on top of the game's ~19 GB of commit ran the PC's commit out, 2026-12-17.)
+    $shaderProfiler = $(if ($ngfxMode -eq 'noshader') { @() } else { @('--real-time-shader-profiler') })
+    $ngfxExe = if ($env:NGFX_EXE) { $env:NGFX_EXE } else { Get-ChildItem "$env:ProgramFiles\NVIDIA Corporation" -Directory -Filter 'Nsight Graphics*' | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { Join-Path $_.FullName 'host\windows-desktop-nomad-x64\ngfx.exe' } }
+    if (-not $ngfxExe -or -not (Test-Path $ngfxExe)) { throw '-Ngfx: ngfx.exe not found (set NGFX_EXE)' }
+    $ngfxOut = Join-Path $runs "ngfx-$stamp"
+    New-Item -ItemType Directory -Force $ngfxOut | Out-Null
+    # (The game is launched by Nsight's own service: the variables go by --env, not by inheritance.)
+    $envArg = ($vars.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '; '
+    $launch = $ngfxExe
+    # (No --platform: Qt takes it as its own platform plugin's name and ngfx fails to start.)
+    $launchArgs = @('--activity', '"GPU Trace Profiler"', '--exe', "`"$exe`"", '--dir', "`"$bin`"",
+        '--args', "`"$($argv -join ' ')`"", '--env', "`"$envArg;`"", '--output-dir', "`"$ngfxOut`"", '--no-timeout',
+        '--start-after-ms', $delayMs, '--limit-to-frames', $frames, '--max-duration-ms', '5000', '--auto-export') + $shaderProfiler
+    $meta['ngfx'] = [ordered]@{ exe = $ngfxExe; delay_ms = $delayMs; frames = $frames; out = $ngfxOut }
+}
+# (ngfx.exe starts in its own folder: elsewhere its Qt platform plugin fails to load and it waits
+# on an error box; the game's folder goes by --dir.)
+$launchDir = if ($Ngfx) { Split-Path -Parent $ngfxExe } else { $bin }
+$proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $launchDir -PassThru
 # (Holding the handle keeps ExitCode readable once the process has exited.)
 $null = $proc.Handle
 
@@ -309,8 +337,9 @@ while (-not $proc.HasExited) {
         $next = $next.AddSeconds($FrameWindow)
     }
 }
-if ($ViaLauncher) {
-    # The launcher stays open while the game runs: wait for the game too.
+if ($ViaLauncher -or $Ngfx) {
+    # The launcher (or Nsight Graphics, once its trace is written) may end while the game runs:
+    # wait for the game too.
     while (Get-Process -Name dsport -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }
 }
 
@@ -331,6 +360,7 @@ if (-not $metaPath) { $metaPath = Join-Path $runs "perf-run-$stamp.json" }
 $meta | ConvertTo-Json -Depth 6 | Set-Content -Path $metaPath -Encoding utf8
 if ($runDir -and (Test-Path $control)) { Move-Item $control (Join-Path $runDir 'perf-control.txt') -Force }
 if ($Nsys -and $runDir) { Get-ChildItem $runs -Filter "nsys-$stamp.*" | Move-Item -Destination $runDir -Force }
+if ($Ngfx -and $runDir -and (Test-Path $ngfxOut)) { Move-Item $ngfxOut (Join-Path $runDir 'ngfx') -Force }
 Write-Host "perf-run: game exited ($($proc.ExitCode)); metadata in $metaPath"
 if ($runDir) { Write-Host "perf-run: python scripts\perf-report.py `"$runDir`"" }
 exit $proc.ExitCode
