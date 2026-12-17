@@ -1595,3 +1595,78 @@ nunca. Aun midiendo los registros por su lugar en el flip, caminando solo el 9 %
 flip anterior (35 % en las vistas). Que el 45-67 % de los registros aparezca en algún sitio del
 flip anterior apunta a otra cosa: el mismo programa con los mismos datos repetido dentro del
 fotograma (no medido aquí), no recorridos que se repitan de un fotograma a otro.
+
+## Plan 2, tarea 3 (caché: no): recorrido y lister a la vez (2026-12-17, descartado)
+
+Pregunta: el plan 1 vio que un recorrido un 11 % más rápido no acorta el fotograma porque la
+espera pasa al lister. ¿Lo acorta abaratar los dos a la vez?
+
+Prototipos (todos a la vez en la prueba, binario `ce5d3bbf` + parche):
+
+- Recorrido: el parche del plan 1 (`DS_NATIVE_LEAN_DRAW=1`, `DS_NATIVE_WALK_SUMS=1`,
+  `DS_NATIVE_WALK_PREFETCH=1`), rehecho a mano sobre `walk_list` (la tarea 2 había añadido las
+  marcas `PreCmd::Chunk`).
+- Lister (`DS_NATIVE_LIST_REUSE=1`): reutilizar búferes en vez de reservarlos. Dónde se reserva se
+  sacó de las pilas de la traza -004843 (perfil `release-fp`): el asignador es el 6,7 % de las
+  muestras del lister, repartido entre muchos sitios, ninguno de más del 0,6 %. Se atacaron los
+  que son búferes por envío o por orden: las listas de órdenes diferidas (`DList`, que el hilo de
+  grabación devuelve vacías con su capacidad en lugar de crecer de cero en cada envío), las
+  copias y rangos de cada dispatch y sus rangos escritos (`dispatch_stretch`, `dispatch_run`), el
+  vector de efectos de cada punto de guest (`guest_point_in`) y la clave de pipeline gráfica
+  (escrita encima en lugar de clonar el estado de píxel). Las liberaciones de lo que reserva el
+  recorrido (las órdenes que el lister suelta) no se tocaron: no son reservas del lister.
+
+Tests con el prototipo: `-p dsport` 139 pasan, 0 fallan, 5 ignorados; `-p native` 50 pasan.
+
+Vistas fijas, parejas alternadas control / prueba (`DS_NATIVE_TEX_LESS=1` en las dos, línea
+temporal en las vistas 2 y 6). ms por fotograma: media de las 7 ventanas (4.200 fotogramas).
+Recorrido y órdenes: media de las ventanas de vista (`the walk ... ms a flip`). Lister: media de
+sus líneas `busy ... ms` dentro de las ventanas (6-8 por sesión). Presión: segundos con la presión
+de memoria encendida y líneas de drenaje de slab.
+
+| Pareja | Control / prueba | ms por fotograma | En un vblank | 3+ vblanks | Recorrido (órdenes) | Lister | `p2_walk_ms` | Presión (drenajes) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | -203130 / -203709 | 25,23 / 25,27 | 55,8 / 55,8 % | 270 / 275 | 12,09 (7,20) / 10,80 (6,01) | 12,69 / 14,11 | 10,67 / 8,34 | 141 s (25) / 133 s (22) |
+| 2 | -204115 / -204545 | 25,69 / 26,19 | 54,5 / 53,0 % | 318 / 348 | 12,20 (7,21) / 11,23 (6,26) | 11,57 / 14,52 | 10,13 / 9,91 | 138 s (31) / 123 s (27) |
+| 3 (no vale) | -204955 / -205430 | 25,94 / 27,63 | 53,7 / 48,9 % | 330 / 492 | 12,07 (7,13) / 12,61 (7,83) | 13,78 / 12,95 | | 168 s (36) / 147 s (27) |
+| 4 (repite la 3) | -213004 / -213445 | 25,49 / 25,76 | 54,7 / 55,3 % | 262 / 338 | 12,10 (7,13) / 10,91 (6,06) | 13,43 / 13,17 | 10,75 / 10,16 | 143 s (25) / 120 s (27) |
+
+La prueba -205430 salió lenta entera: su recorrido, con los prototipos puestos, fue más lento que
+el del control (12,61 frente a 10,8-11,2 ms de las otras pruebas), como la sesión lenta del plan 1
+(-091609). Se repitió la pareja (la 4). Todas las sesiones tuvieron presión parecida (120-168 s,
+22-36 drenajes): las parejas son comparables en eso. DLSS en todas, ningún
+`VK_ERROR_DEVICE_LOST`.
+
+- Con las parejas 1, 2 y 4: el recorrido baja un 9,5 % (12,13 a 10,98 ms por fotograma) y sus
+  órdenes un 15 % (7,18 a 6,11), como en el plan 1; `p2_walk_ms` de 10,52 a 9,47 de media.
+- El lister no baja: 12,56 frente a 13,93 ms (dos parejas suben, una baja; con tan pocas líneas
+  por sesión la medida es ruidosa, ±1 ms entre controles). El recorte de reservas, si gana algo,
+  queda por debajo de ese ruido (cota: los sitios atacados suman ~3 % de las muestras del lister, ~0,4 ms).
+- El fotograma no mejora: +0,04, +0,50 y +0,27 ms en la prueba (25,47 frente a 25,74 de media).
+  La GPU parada por fotograma tampoco (`gpu_idle_ms` 15,81 frente a 16,65) ni el trabajo de GPU
+  (`gpu_busy_cal_ms` 22,23 frente a 21,96). Falla la condición (a).
+- Capturas por parejas (`perf-report.py <control> <prueba>`): 0,0-0,7 % de píxeles distintos por
+  vista, como entre controles; ninguna mancha.
+
+Caminando (`-RouteMinutes 4`), dos parejas (ms por fotograma de las ventanas de la ruta, ~14.800
+fotogramas):
+
+| Pareja | Control / prueba | ms por fotograma | En un vblank | 3+ vblanks (≥ ~42 ms) | Recorrido (órdenes) | Lister | Presión (drenajes) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | -210010 / -210714 | 23,75 / 24,02 | 63,1 / 60,8 % | 604 / 570 | 8,14 (5,14) / 8,17 (4,91) | 10,02 / 10,09 | 325 s (91) / 349 s (98) |
+| 2 | -211422 / -212137 | 24,50 / 23,47 | 60,0 / 63,7 % | 761 / 517 | 8,15 (5,12) / 7,78 (4,65) | 10,16 / 9,62 | 359 s (99) / 243 s (68) |
+
+La pareja 1 tiene presión comparable y sale +0,27 ms peor; la 2 sale -1,03 ms mejor, pero su
+prueba tuvo un tercio menos de presión (243 frente a 359 s), que por sí sola explica fotogramas
+de 3+ vblanks menos (tarea 1). Caminando el recorrido apenas baja (8,14 a 8,17 y 8,15 a 7,78 ms):
+allí cuesta menos por fotograma y los prototipos ganan poco. No empeora de forma clara, pero
+tampoco hay ganancia que compense la (a).
+
+Conclusión: descartado y revertido; parche en
+`local-data/patches/plan2-tarea3-recorrido-y-lister.patch` (las cuatro variables). Abaratar el
+recorrido un 10 % y quitar reservas del lister no acorta el fotograma: el lister no baja de forma
+medible y el fotograma sigue igual dentro del ruido. Las reservas del lister están repartidas en
+muchos sitios pequeños (ninguno pasa del 0,6 % de sus muestras), así que quitarlas no da el recorte
+que pedía la tarea. Para acortar el lister haría falta quitarle trabajo, no reservas: lo que más
+pesa en su perfil (-004843) es `Lister::draw` (66 %) con `redo_tsharps` (12 %), `Exec::place`
+(6 %) e `images::Reg::prepare` (5,5 %).
