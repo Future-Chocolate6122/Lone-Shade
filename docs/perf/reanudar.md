@@ -1,46 +1,53 @@
 # Reanudar el trabajo de rendimiento
 
-Estado al pausar (2026-12-16, ~20:00). Rama `perf/herramientas` en `C:\dev\Regaliant\src`, sin
+Estado al parar (2026-12-17, ~02:30). Rama `perf/herramientas` en `C:\dev\Regaliant\src`, sin
 subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio camino.
 
 ## Antes de empezar
 
 1. Abrir la app de Claude como administrador si hacen falta trazas de Nsight con muestreo de CPU
-   o métricas de GPU (`whoami /groups` debe dar nivel alto).
-2. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario de la pausa
-   coincide con el commit actual.
-3. Leer `CLAUDE.md` (tareas) y `docs/perf/metodologia-rediseno.md` (método).
+   (`whoami /groups` debe dar nivel alto).
+2. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el
+   commit actual.
+3. Leer `CLAUDE.md` (tareas), `docs/perf/metodologia-rediseno.md` (método) y el final de
+   `docs/perf/resultados.md` (paso 1c, paso 2, walkcore).
 
 ## Dónde estamos
 
-- Métrica objetivo: % de fotogramas en un vblank (16,7 ms). Hoy ~47 % en las 7 vistas fijas y
-  ~60-65 % caminando; ~36-37 fps en vistas, ~40-41 caminando.
-- El cuello medido: en cada fotograma el juego se para ~13 ms entre su primera y segunda parte,
-  esperando que la GPU termine sus colas de cómputo pequeñas (0x20-0x48, casi siempre 0x48). De
-  esos 13 ms: ~4,8 hasta que el ejecutor graba ese envío y ~8,8 hasta que la GPU lo termina,
-  detrás del trabajo gráfico (`resultados.md`, paso 1b).
-- Descartado con medidas: GPU saturada, coste por orden, barreras, recorrido del port, entrega
-  GPU → juego (E4-E5), lecturas que el port hace esperar (E6a), la espera al lister por flip, las
-  lanes del port tal como están, grabar primero el cómputo.
+- 7 vistas: ~37-38 fps, ~49-50 % de fotogramas en un vblank (con el recorrido en núcleo propio,
+  por defecto desde el commit f824424b). Caminando: ~42-43 fps, ~57-61 %.
+- El fotograma (~24 ms en las vistas) = trabajo de GPU (~18,6 ms, pendiente 0,75) + huecos de la
+  GPU (~6 ms: ~3,6 esperando al recorrido, ~2,3 entre envíos ya hechos).
+- El juego espera a que la GPU termine el fotograma anterior antes de la segunda parte (la parada
+  de ~13 ms). Reanuda 0,2 ms después del fin de la cola 0x48, pero no por una etiqueta en memoria
+  (la etiqueta de fin de fotograma escrita antes no cambia nada) ni por esperas del sistema
+  emulado (censo vacío) ni por lecturas vigiladas (E6a). No se sabe qué condición comprueba.
+- Pendientes por eslabón: recorrido ~0,47 (~10,8 ms por fotograma), lister ~0,37 (~12 ms),
+  ejecutor ≤0,24, entrega al juego ~1,1-1,4. El coste de CPU de recorrido y lister está repartido.
+- Descartado con medidas: LTO, PGO (aparcado), fines de envío gráficos sin recogida, etiqueta
+  temprana, núcleo propio + juego fuera de él, y todo lo de `resultados.md`.
 
-## Siguiente paso
+## Siguientes pasos posibles
 
-Averiguar, sobre muchos fotogramas, en qué punto de la parte gráfica se escribe la etiqueta
-`0x1041757e00` que esperan las colas de cómputo y cuánto trabajo gráfico hay grabado antes de
-ella. Con eso:
-
-- si la etiqueta se escribe al principio: el cómputo puede ir antes; ver por qué el orden de
-  grabación no cambió con `DS_NATIVE_COMPUTE_FIRST` (recorrido, lister o grabador);
-- si se escribe al final: la dependencia es real y el camino es acortar la parte gráfica previa
-  (trabajo de GPU) o los 4,8 ms del port hasta grabar.
+- Decisiones del usuario: DLSS Rendimiento/Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms
+  por fotograma) y texturas reducidas de inicio en tarjetas de 8 GB.
+- Identificar la condición de la parada: muestrear el código del juego en los hilos de trabajo
+  durante la parada (direcciones `eboot+...`; desensamblar con `llvm-objdump` de
+  `local-data\tools`, código = desplazamiento del archivo − 0xff50). Nada de eso va a Git.
+- Acortar recorrido y lister (cota realista 1-2 ms): reservas de memoria del lister (~10 %).
 
 ## Cómo medir
 
 - Vistas fijas (repetibles, ~6 min): `scripts\perf-run.ps1 -Label X -Save prueba -Route 1-1
   -RouteViews -RouteShots -Silent -Env @{ DS_NATIVE_TEX_LESS = '1' }`.
 - Caminando: `-Route 1-1 -RouteMinutes 4` en lugar de `-RouteViews`.
-- Comparar: `python scripts\perf-report.py <run A> <run B>` (fps, % en un vblank, cadena, capturas).
-- Línea temporal agregada: `-RouteControl '2:native timeline 60','6:native timeline 60',
-  '10:native timeline 60'` y `python scripts\timeline-stats.py <run>`.
-- Nsight: `-Nsys '<retardo>:<duración>'` (métricas de GPU como administrador; `-NsysCpu` para
-  muestreo de CPU) y `python scripts\nsys-vk.py <run> [--cpu]`.
+- Comparar: `python scripts\perf-report.py <run A> <run B>`.
+- Línea temporal: `-RouteControl '2:native timeline 60','6:native timeline 60',
+  '10:native timeline 60'` y `python scripts\timeline-stats.py <run>` (GPU por fotograma y huecos
+  por causa).
+- Pendiente de un eslabón: `-RouteControl '1:native set slowlist 1'` (o `slowexec`, `slowwalk`)
+  con `DS_NATIVE_SLOW_*_NS`; recorrido con `DS_NATIVE_WALK_DELAY_US`.
+- Nsight: `-Nsys '<retardo>:<duración>' -NsysCpu`; con pilas, compilar `release-fp`
+  (`CARGO_ENCODED_RUSTFLAGS=-Cforce-frame-pointers=yes`, `--target x86_64-pc-windows-msvc`,
+  copiar a `target\release-fp`) y `-Profile release-fp -NsysBacktrace auto`; luego
+  `python scripts\nsys-vk.py <run> --cpu --exe target\release-fp\dsport.exe --inclusive native-walk`.
