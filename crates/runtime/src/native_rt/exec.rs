@@ -2508,8 +2508,30 @@ static CLEAR_HELD_READS: AtomicU64 = AtomicU64::new(0);
 /// `gpu_private_watch`: the held clears' pages the CPU touched (any thread, ours too).
 static CLEAR_TOUCHED: AtomicU64 = AtomicU64::new(0);
 
-/// `DS_NATIVE_WB_OWNERS=1` (the holds' census): the pages of the span (from `MARKS_BASE`, a bit each) the front read
-/// in the MiBs `clear_hold` watches or found read.
+/// `DS_NATIVE_TAKE_SAME=<n>` (diagnosis): on every n-th flip of the executor, each take's copy of
+/// 1 MiB or more from imported guest memory compared page by page with the mirror before it (once
+/// the work before it is done; the first 400 logged): whether the CPU's writes the takes copy
+/// change the bytes the GPU holds.
+fn take_same_every() -> Option<u64> {
+    static N: OnceLock<Option<u64>> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_NATIVE_TAKE_SAME").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0))
+}
+
+/// The holds (`Run::hold_flip`) take the pages of a MiB the front read that it did not read itself
+/// (`front_read_pages`, kept for it), not none of that MiB (plan step 2, 2026-12-17; on by default,
+/// `DS_NATIVE_HOLD_FRONT_PAGES=0` off). A held page the front reads later faults like the title's
+/// (`hold`: released, never held again). The title's 4 MiB buffer at 0x1007b00000 (PageAllocator,
+/// GPU) is written whole every flip and the front reads ~200 of its pages: its gather was 0.64 ms
+/// of the GPU's time a flip at PCIe 3.0 x8 (runs 20261217-095157 and -100153). Held, the gathers
+/// went from ~1.8 to ~1.2 ms a flip, the GPU's busy time a frame -0.56 ms and the frames in one
+/// vblank +2.6 points in the views, +3.4 walking (three pairs from -101827, two from -105426).
+fn hold_front_pages() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_HOLD_FRONT_PAGES").ok().as_deref() != Some("0"))
+}
+
+/// `DS_NATIVE_WB_OWNERS=1` (the holds' census) and `hold_front_pages`: the pages of the span (from `MARKS_BASE`, a bit
+/// each) the front read in the MiBs `clear_hold` watches or found read.
 fn front_read_pages() -> &'static [AtomicU64] {
     static P: OnceLock<Vec<AtomicU64>> = OnceLock::new();
     P.get_or_init(|| (0..(rdna::kernels::MARK_SPAN_BYTES >> 12).div_ceil(64)).map(|_| AtomicU64::new(0)).collect())
@@ -2541,7 +2563,7 @@ pub(super) fn clear_watch_read(a: u64, n: u64) {
         return;
     }
     let (m0, m1) = ((a.max(MARKS_BASE) - MARKS_BASE) >> 20, ((a + n - 1 - MARKS_BASE) >> 20).min(32767));
-    let census = ::native::exec::wb_owners_on();
+    let census = ::native::exec::wb_owners_on() || hold_front_pages();
     for m in m0..=m1 {
         let (w, b) = ((m / 64) as usize, 1u64 << (m % 64));
         if census && (CLEAR_WATCH[w].load(Ordering::Relaxed) | CLEAR_READ_MIBS[w].load(Ordering::Relaxed)) & b != 0 {
@@ -17685,6 +17707,20 @@ impl Run {
                 }
             }
         }
+        // (`DS_NATIVE_TAKE_SAME`: before the copy clocks move, the pages the GPU may have written
+        // since their last copy: landed since, in the written ranges since the last gather or
+        // drain, or never copied.)
+        let gpu_since: Option<HashSet<u64>> = take_same_every().filter(|&n| self.flips % n == 0).map(|_| {
+            pages
+                .iter()
+                .copied()
+                .filter(|&p| {
+                    let i = (p - base) as usize;
+                    let last = self.copied_at.get(i / COPY_CHUNK).and_then(|c| c.as_ref()).map_or(0, |c| c[i % COPY_CHUNK]);
+                    last == 0 || landed_after(&self.landed_at, &self.landed_pg, i, last) || self.gpu_dirty.overlaps(p, p + 1) || self.dirty_gather.overlaps(p, p + 1) || self.dma_dirty.overlaps(p, p + 1)
+                })
+                .collect()
+        });
         let c = LOOK_CLOCK.load(Ordering::SeqCst);
         // (Their written marks cleared a word at a time: a look on the look thread marking one of
         // them again meanwhile is fine, the copies read the page later, on the GPU or below.)
@@ -17773,8 +17809,32 @@ impl Run {
                 self.stats.label_overlays += 1;
             }
             let cs = copies.clone();
+            let flip = self.flips;
             self.k.go(move |l| {
                 l.copies_after_gathers(&cs);
+                // (`DS_NATIVE_TAKE_SAME`: the large copies' pages against the mirror before them, by
+                // whether the GPU may have written them since their last copy (`gpu_since`): like
+                // the mirror and not written by the GPU, the copies a check could leave out.)
+                if let Some(gs) = gpu_since {
+                    static N: AtomicU64 = AtomicU64::new(0);
+                    for &(_, _, a, n) in cs.iter().filter(|c| c.3 >= 1 << 20) {
+                        if N.fetch_add(1, Ordering::Relaxed) >= 400 {
+                            break;
+                        }
+                        let mut m = vec![0u8; n as usize];
+                        if l.ex.read(a, &mut m).is_err() {
+                            continue;
+                        }
+                        let g = unsafe { std::slice::from_raw_parts(a as *const u8, n as usize) };
+                        // ([like, not the GPU's], [like, the GPU's], [unlike, not], [unlike, the GPU's])
+                        let mut k = [0u64; 4];
+                        for (j, (mp, gp)) in m.chunks(PAGE as usize).zip(g.chunks(PAGE as usize)).enumerate() {
+                            let gpu = gs.contains(&((a >> 12) + j as u64));
+                            k[2 * (mp != gp) as usize + gpu as usize] += 1;
+                        }
+                        crate::info!("native exec: a take's copy [{a:#x}, +{n:#x}) at flip {flip} ({}): pages like the mirror before it {} (the GPU's since their last copy {}), unlike {} (the GPU's {})", crate::engine::names().get(&crate::engine::owner(a)).cloned().unwrap_or_default(), k[0] + k[1], k[1], k[2] + k[3], k[3]);
+                    }
+                }
                 let r = l.ex.copy_imports(&cs);
                 l.ok(r);
                 l.overlay_labels(&again, false);
@@ -18567,7 +18627,9 @@ impl Run {
             for pg in ((a + 4095) >> 12)..((a + e.0).min(end) >> 12) {
                 let pa = pg << 12;
                 let m = (pa - MARKS_BASE) >> 20;
-                if m >= 32768 || read(m) || bit(&self.private_mibs, m as usize) || crate::cullread::over_arrays(&arrays, pa, 4096) || title_watched(pa) || ::native::exec::held_page(pa) {
+                // (`hold_front_pages`: a MiB the front read holds the pages it did not read.)
+                let front = if hold_front_pages() { read(m) && front_read_any(pg, pg + 1) } else { read(m) };
+                if m >= 32768 || front || bit(&self.private_mibs, m as usize) || crate::cullread::over_arrays(&arrays, pa, 4096) || title_watched(pa) || ::native::exec::held_page(pa) {
                     continue;
                 }
                 let i = (pg - base) as usize;
@@ -26230,6 +26292,7 @@ impl Lister {
         // (Its A/B state, for the profiles of a run that changes forms or switches in phases.)
         crate::info!("native exec: GPU profile to flip {}: form {}, switch changes {}", self.flips, AB_FORM.load(Ordering::Relaxed), SWITCH_GEN.load(Ordering::Relaxed));
         let syncs = self.ex.gprof_syncs();
+        let copies = self.ex.gprof_copies();
         let v = match self.ex.gprof_take() {
             Ok(v) => v,
             Err(e) => {
@@ -26255,7 +26318,7 @@ impl Lister {
                 e.0 += ns;
                 e.1 += 1;
             }
-            if h != 0 {
+            if h != 0 && k != ::native::exec::GK_GATHER {
                 let e = progs.entry((k, h)).or_default();
                 e.0 += ns;
                 e.1 += 1;
@@ -26274,6 +26337,40 @@ impl Lister {
                 t.push_str(&format!("{at}\t{}\t{a:#x}\t{q:#x}\n", match k { 0 => "release", 1 => "wait", _ => "flip" }));
             }
             let _ = std::fs::write(dir.join(format!("gpu-syncs-{}.tsv", self.flips)), t);
+        }
+        // (Each gather's time with its pages, `Exec::gather_heads`: whether a gather's cost goes
+        // with the pages it lists, lands or records. To the run folder, and the sums in the log.)
+        let gath: Vec<(u64, u64, (u64, u64, u64, u32, u32))> = v.iter().filter(|x| x.0 == ::native::exec::GK_GATHER && x.1 != 0).filter_map(|x| Some((x.1 - 1, x.3, self.ex.gather_heads(x.1 - 1)?))).collect();
+        if !gath.is_empty() {
+            let names = crate::engine::names();
+            let mut s = [0u64; 4];
+            let mut t = String::from("gather\tns\tlisted\trecords\tlanded\tfirst\tlast\towner\n");
+            for &(k, ns, (li, re, la, lo, hi)) in &gath {
+                let (a, b) = (MARKS_BASE + ((lo as u64) << 12), MARKS_BASE + ((hi as u64) << 12));
+                let o = if la > 0 { names.get(&crate::engine::owner(a)).cloned().unwrap_or_else(|| "?".into()) } else { String::new() };
+                t.push_str(&format!("{k}\t{ns}\t{li}\t{re}\t{la}\t{a:#x}\t{b:#x}\t{o}\n"));
+                s[0] += ns;
+                s[1] += li;
+                s[2] += re;
+                s[3] += la;
+            }
+            if let Some(dir) = crate::run_dir() {
+                let _ = std::fs::write(dir.join(format!("gpu-gathers-{}.tsv", self.flips)), t);
+            }
+            crate::info!("native exec: GPU profile of executor flip {}: its {} gathers' pages: {:.2} ms, {} listed, {} records, {} landed straight into guest memory", self.flips, gath.len(), s[0] as f64 / 1e6, s[1], s[2], s[3]);
+        }
+        // (The imports' copies of 1 MiB or more: where, whose and from which caller, with their
+        // time, `Exec::gprof_copies`; the mark after the copy is its upload mark.)
+        if !copies.is_empty() {
+            let names = crate::engine::names();
+            let s: Vec<String> = copies
+                .iter()
+                .map(|&(at, a, b, line)| {
+                    let ns = v.get((at as usize).wrapping_sub(1)).map_or(0, |x| x.3);
+                    format!("[{a:#x}, +{b:#x}) {} line {line} {:.2} ms", names.get(&crate::engine::owner(a)).cloned().unwrap_or_else(|| "?".into()), ns as f64 / 1e6)
+                })
+                .collect();
+            crate::info!("native exec: GPU profile of executor flip {}: the imports' copies of 1 MiB or more ({}): {}", self.flips, copies.len(), s.join(", "));
         }
         let ks: Vec<String> = kinds.iter().enumerate().filter(|(_, e)| e.1 > 0).map(|(i, e)| format!("{} {:.2} ms ({})", ::native::exec::GK_NAMES[i], e.0 as f64 / 1e6, e.1)).collect();
         let mut top: Vec<((u8, u64), (u64, u64))> = progs.into_iter().collect();

@@ -1893,6 +1893,9 @@ pub struct GProf {
     /// The title's label releases and waits met while it runs (`Exec::gsync`): (the marks before
     /// it, 0 a release or 1 a wait, the label's address, the title's queue).
     syncs: Vec<(u32, u8, u64, u32)>,
+    /// The imports' copies of 1 MiB or more met while it runs (`copy_imports`): (the marks before
+    /// them, the first guest address, the bytes, the caller's line).
+    copies: Vec<(u32, u64, u64, u32)>,
 }
 
 /// The profile's timestamps at most.
@@ -3090,6 +3093,33 @@ impl Exec {
         w
     }
 
+    /// Lane 0's gather `k` as its heads keep it (the last `WB_HEADS` gathers, read once the GPU
+    /// has run it): its touched-page list's pages, the records it took and the pages it landed
+    /// straight into guest memory. For the GPU profile's gathers (`GK_GATHER` marks carry `k` + 1).
+    /// Then the lowest and highest page it landed (indices from the map's window, from its landed
+    /// list after the ring, `rdna::kernels::WB_LANDED_N`; `u32::MAX` and 0 with none).
+    pub fn gather_heads(&self, k: u64) -> Option<(u64, u64, u64, u32, u32)> {
+        let g = self.wbg.as_ref().filter(|g| k < g.n && g.n - k <= WB_HEADS)?;
+        let h = g.heads.ptr as *const u32;
+        let rd = |i: u64| unsafe { std::ptr::read_volatile(h.add(i as usize)) };
+        let (r0, l0) = if k == 0 { (0, 0) } else { (rd((k - 1) % WB_HEADS), rd(WB_HEADS + (k - 1) % WB_HEADS)) };
+        let l1 = rd(WB_HEADS + k % WB_HEADS);
+        let landed = l1.wrapping_sub(l0);
+        let (mut lo, mut hi) = (u32::MAX, 0u32);
+        if landed <= rdna::kernels::WB_LANDED_N {
+            let n = WB_RING_N.load(std::sync::atomic::Ordering::Relaxed).max(1024) as usize;
+            let at = rdna::kernels::WB_GATHER_HEADER_DWORDS as usize + n * rdna::kernels::WB_GATHER_RECORD_DWORDS as usize;
+            let list = g.ring.ptr as *const u32;
+            for j in 0..landed {
+                let slot = (l0.wrapping_add(j) & (rdna::kernels::WB_LANDED_N - 1)) as usize;
+                let p = unsafe { std::ptr::read_volatile(list.add(at + slot)) };
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+        }
+        Some((rd(2 * WB_HEADS + k % WB_HEADS) as u64, rd(k % WB_HEADS).wrapping_sub(r0) as u64, landed as u64, lo, hi))
+    }
+
     /// The program of the dispatch just recorded, for its submission's report (`SubWhat::progs`).
     pub fn note_prog(&mut self, hash: u64) {
         if let Some(p) = self.sub_progs.iter_mut().find(|p| **p == 0) {
@@ -3682,7 +3712,8 @@ impl Exec {
             d.cmd_push_constants(cb, layout, vk::ShaderStageFlags::ALL, 0, &pcb);
             d.cmd_dispatch_indirect(cb, marks, list);
         }
-        self.gmark(cb, GK_GATHER, 0);
+        // (The gather's number + 1 in the mark's program column: `gather_heads` in the profile.)
+        self.gmark(cb, GK_GATHER, k + 1);
         self.need_full();
         let cb = self.cb()?;
         unsafe {
@@ -4536,6 +4567,11 @@ impl Exec {
         }
     }
 
+    /// The GPU profile's large imports' copies (`GProf::copies`), taken before `gprof_take`.
+    pub fn gprof_copies(&mut self) -> Vec<(u32, u64, u64, u32)> {
+        self.gprof.as_mut().map_or(Vec::new(), |g| std::mem::take(&mut g.copies))
+    }
+
     /// The GPU profile's syncs (`gsync`), taken before `gprof_take`.
     pub fn gprof_syncs(&mut self) -> Vec<(u32, u8, u64, u32)> {
         self.gprof.as_mut().map_or(Vec::new(), |g| std::mem::take(&mut g.syncs))
@@ -4553,7 +4589,7 @@ impl Exec {
         // The profile's work on lane 0, `set_lane`.)
         self.flush()?;
         self.switch_lane(0)?;
-        self.gprof = Some(GProf { pool, period, marks: Vec::new(), stamps: Vec::new(), used: 0, segments: gprof_segments(), reset: false, syncs: Vec::new() });
+        self.gprof = Some(GProf { pool, period, marks: Vec::new(), stamps: Vec::new(), used: 0, segments: gprof_segments(), reset: false, syncs: Vec::new(), copies: Vec::new() });
         Ok(())
     }
 
@@ -4905,6 +4941,11 @@ impl Exec {
             }
             nreg += regions.len() as u64;
             unsafe { self.rc.cmd_copy_buffer(cb, src, self.mirror.buffer, &regions) };
+        }
+        if bytes >= 1 << 20 {
+            if let Some(g) = self.gprof.as_mut().filter(|g| g.reset) {
+                g.copies.push((g.marks.len() as u32, copies[0].2, bytes, site.line()));
+            }
         }
         // (The mark's program column: the bytes copied above bit 24, the regions below.)
         self.gmark(cb, GK_UPLOAD, (bytes << 24) | nreg.min(0xff_ffff));

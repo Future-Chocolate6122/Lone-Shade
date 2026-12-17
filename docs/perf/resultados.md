@@ -877,3 +877,103 @@ lister, que va detrás con la pendiente 0,37 y estaba ocupado el 62 % de esas es
 pendiente del recorrido medida con retrasos (~0,47) no es simétrica: retrasarlo alarga el
 fotograma, acelerarlo solo no lo acorta. Para quitar los huecos de la parte 2 hay que acortar
 a la vez el recorrido y el lister (o el tramo que venga después), no uno solo.
+
+### Plan de acción, paso 2: el trabajo de GPU que añade el port (2026-12-17)
+
+**Medida por partes.** Perfil de GPU del propio port con una marca de tiempo tras cada orden
+(`native gpuprofile`, modo completo, no por segmentos: en segmentos el tiempo de los dispatches y
+draws sin marca se carga a la guarda o a las subidas que vienen detrás), 4 fotogramas seguidos
+(`DS_NATIVE_GPROF_FLIPS=4`) en las vistas 2, 6, 10 y 13. Dos sesiones de control, -094426 y
+-100153 (8 perfiles de 4 fotogramas), ms de GPU por fotograma:
+
+| Parte | Mínimo-máximo | Media | Qué es |
+| --- | --- | --- | --- |
+| Recogidas (gathers) | 1,52-2,06 | 1,80 | ~140-170 cada 4 fotogramas; todas sus páginas van directas a la memoria del juego por las importaciones (0 registros en el anillo) |
+| Subidas | 1,15-1,53 | 1,30 | casi todo copias desde memoria del juego importada (~7 MB por fotograma); las subidas por staging, ~0,03 MB |
+| Guarda | 0,28-0,56 | 0,37 | ~90-110 pasadas por fotograma, mediana 1,8-2 µs cada una (latencia de un dispatch pequeño y su barrera) |
+
+El total, ~3,5 ms, confirma los ~3,8 de la sesión de un solo fotograma de -121124.
+
+- **Por qué cuestan lo que cuestan: el bus.** Una recogida de 1.024 páginas tarda 0,637 ms
+  (6,6 GB/s) y una copia de 4 MiB desde memoria importada 0,65 ms (6,45 GB/s), siempre igual. El
+  enlace de la tarjeta va a PCIe 3.0 x8 (`nvidia-smi -q`: "Host Max 3", 8x; placa MSI B350 PC
+  MATE, un chipset que solo da PCIe 3.0): ~7,9 GB/s teóricos. El coste de recogidas y subidas es
+  el volumen que cruza el bus, ~0,6 µs por página de 4 KiB. Con PCIe 4.0 x8 (una placa B550/X570)
+  sería la mitad; es hardware, no se toca (información para el usuario).
+- **El coste va con las páginas** (`gpu-gathers-<flip>.tsv`, nuevo en el perfil: cada recogida
+  con sus páginas listadas, aterrizadas y registradas y su primera y última dirección, run
+  -100153): en cada fotograma una recogida de 1.024 páginas exactas, [0x1007b00000, +4 MiB),
+  `PageAllocator (GPU)`, 0,64 ms; luego 3-4 de 350-1.350 páginas (`BucketAllocator`,
+  `HeapAllocator`, `Default TaggedArena`, de 0,16 a 0,71 ms) y ~30 pequeñas.
+- **Por qué no se retiene ese búfer**: el censo de retenciones (`DS_NATIVE_WB_OWNERS=1`, -095157)
+  pone sus 1.024 páginas en la regla "un MiB que leyó el front-end": el front-end leyó alguna
+  vez 197 de ellas y 827 nunca. En toda la ventana, 1.532 páginas por fotograma de 3.086 caen en
+  esa regla, 973 sin haber sido leídas nunca.
+- **Subidas** (copias de 1 MiB o más, ahora en el log del perfil con su dirección, dueño y línea):
+  todas son tomas (`take_op`) de páginas que la CPU escribió en `Default TaggedArena (GPU)`, 2-4,5
+  MiB cada una. Diagnóstico nuevo `DS_NATIVE_TAKE_SAME=<n>` (compara con el espejo, antes de la
+  copia, las páginas de las tomas grandes de uno de cada n fotogramas): en las vistas (-112633,
+  59 copias, 36.006 páginas) el 68,7 % de las páginas copiadas ya era igual en el espejo, pero
+  casi todas las escribió la GPU desde su última copia (aterrizadas después, en rangos escritos o
+  nunca copiadas). Iguales y sin escritura de la GPU, que una comprobación en CPU podría saltarse
+  sin leer el espejo, solo el 14,6 %: ~0,2 ms de GPU por fotograma, menos el coste de calcular un
+  resumen de cada página en el hilo del orden. No se construye (`DECISIONES.md`).
+- **Guarda**: no se toca. Es necesaria (anula los dispatches indirectos con argumentos fuera de
+  rango) y ya se agrupa por tramo de dispatches indirectos; su coste es la latencia de pasadas
+  pequeñas, 0,37 ms de media.
+
+**Prototipo: retener las páginas no leídas de un MiB que leyó el front-end**
+(`DS_NATIVE_HOLD_FRONT_PAGES`). Las retenciones (`native_rt::hold`) protegen la página en el
+anfitrión y la liberan en el primer acceso de cualquier hilo (también los del port: el pre-walk ya
+fallaba en páginas retenidas en el control -092306), así que la regla por MiB, heredada de las
+retenciones de los borrados (sin protección), no hace falta para ellas. Con el prototipo la regla
+pasa a ser por página: se excluyen solo las páginas que el front-end leyó (`front_read_pages`, que
+antes solo llevaba el censo). Una página que el front-end lea después falla una vez, se libera con
+el contenido del espejo y no se vuelve a retener.
+
+Tres parejas alternadas en las 7 vistas, línea temporal en las vistas 2 y 6; páginas aterrizadas
+por fotograma de las ventanas de las vistas (del log de importaciones):
+
+| Pareja | Control / prueba | fps (fotogramas) | En un vblank | `gpu_busy_ms` | Páginas aterrizadas |
+| --- | --- | --- | --- | --- | --- |
+| 1 | -101827 / -102240 | 36,7 / 37,9 | 49,5 / 51,7 % | 19,81 / 19,14 | 3.091 / 2.250 |
+| 2 | -102709 / -103125 | 36,4 / 37,4 | 48,9 / 51,8 % | 19,66 / 19,05 | 2.974 / 2.184 |
+| 3 | -103552 / -104007 | 36,7 / 37,3 | 48,9 / 51,5 % | 19,64 / 19,24 | 3.093 / 2.139 |
+
+Medias de las tres parejas, sin excluir ninguna sesión: 36,60 a 37,53 fps (27,32 a 26,65 ms por
+fotograma, -0,67 ms), 49,1 a 51,7 % en un vblank, `gpu_busy_ms` 19,70 a 19,14 (-0,56 ms). Las
+series no se tocan (control 36,4-36,7, prueba 37,3-37,9). En el perfil de GPU (-101153, con el
+prototipo y diagnósticos) las recogidas bajan de ~1,8 a 0,90-1,47 ms por fotograma y la de 4 MiB
+desaparece. Un control con una variable sin efecto (`DS_NATIVE_DUMMY=1`, -104923) dio 36,7 fps y
+48,9 %, como los controles.
+
+Caminando, dos parejas (4 minutos):
+
+| Pareja | Control / prueba | fps (fotogramas) | En un vblank | Tirones de 40 ms o más |
+| --- | --- | --- | --- | --- |
+| 1 | -105426 / -110140 | 41,0 / 41,9 | 59,7 / 62,7 % | 669 / 681 |
+| 2 | -110846 / -111606 | 40,2 / 41,5 | 57,8 / 61,6 % | 663 / 705 |
+
+- `perf-report.py` cuenta más "tirones" en las pruebas (+177 y +236 caminando): son fotogramas de
+  2 vblanks (34 ms) contados como tirón porque más ventanas tienen la mediana en 17 ms; los de
+  40 ms o más apenas cambian (tabla). El único de más de 250 ms (-111606) es del arranque
+  (fotograma 21).
+- Fallos por páginas retenidas: 57-81 por sesión de vistas con el prototipo frente a 19-35 en los
+  controles, 1,5-2,4 ms de espera media (unos 0,15 s por sesión). Los de más son de hilos del
+  port: lecturas del front-end (`shadow::Guest::read`, 9-14 por sesión) y copias de memoria
+  (`VCRUNTIME140` memcpy, 7-17); cada página se libera una vez.
+- Capturas: las diferencias entre control y prueba de cada pareja (máximo 0,3 % de píxeles, vista
+  13, pareja 1) son del tamaño de las de control frente a control (0,7 % antes; -103552 frente a
+  -104923, 0,1 %); sin manchas ni fallos del reescalador.
+- Las sesiones de prueba de vistas duran 9-15 s más: la carga tras mover la cámara a la vista 6 y
+  a la 13 tarda ~6 s más. Lo mismo pasó en las cuatro pruebas del paso 1 (otro prototipo) y, en la
+  vista 6, en el control con una variable sin efecto (-104923, 16,3 s frente a 11 s): no se debe a
+  este prototipo. Causa sin aclarar.
+
+Conclusión: pasa las cuatro condiciones de la restricción 5 (gana en las vistas por encima del
+ruido, gana caminando, capturas como entre controles, pruebas). Queda por defecto
+(`DS_NATIVE_HOLD_FRONT_PAGES=0` para apagarlo); verificado sin variables con el binario final
+(-113203: 38,1 fps, 53,0 % en un vblank, `gpu_busy_ms` 19,04, 2.192 páginas aterrizadas por
+fotograma; capturas frente a -103552 con un máximo de 0,5 % en la vista 13). La GPU trabaja ~0,56 ms menos por fotograma y el
+fotograma baja ~0,67 ms. Lo que queda del port en la GPU es sobre todo tráfico por el bus PCIe 3.0
+x8 (~1,2 ms de recogidas y ~1,3 de subidas, ~6,5 GB/s).
