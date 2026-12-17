@@ -1027,7 +1027,7 @@ ola como un subgrupo, bloques anidados, cargas ligeras y en grupos):
 - Son programas de ALU (75 % de VALU, casi todo multiplicaciones y sumas de coma flotante) con
   pocos accesos a memoria (4-40 de imagen o búfer). Ya en el original usan 130-240 VGPR.
 - Registros: con 2 carriles por invocación el traducido usa 57-128 registros por carril, menos que
-  los VGPR del original más sus SGPR. No hay derroche visible de registros. La ocupación es baja
+  los VGPR del original más sus SGPR: sin derroche evidente de registros. La ocupación es baja
   (8 warps por SM con 248-255 registros, 12 con 168), pero también en el original: con ~130 VGPR
   en olas de 64 caben ~3 olas por SIMD de RDNA2 (estimado).
 - El binario es de unas 3-4,5 instrucciones de máquina por instrucción original y carril (160 KB
@@ -1098,7 +1098,12 @@ uniformes. Si no, una barrera en código divergente cuelga la GPU o da carreras 
 reducción de luminancia que motivó los bloques de sincronización.
 
 Conclusión: catálogo y comparación hechos, ningún cambio de traducción se queda.
-- La traducción no derrocha registros ni instrucciones de forma corregible.
+- Sin derroche evidente en los 9 programas de cómputo comparados. El alcance es limitado:
+  - Solo se analizaron dispatches de cómputo. Los draws (2,74 ms por fotograma; el mayor,
+    `8c3e2137be9ee141`, 0,49 ms) y sus shaders de vértices y píxeles quedan sin analizar.
+  - La comparación es indirecta. No hay un original ejecutable en PC, y las ~3-4,5 instrucciones
+    de máquina por instrucción original no tienen una línea base que diga qué cifra sería buena.
+    Muestra que no hay derroche evidente en el SPIR-V ni en los registros, no que no lo haya.
 - Las formas por defecto son las mejores también en la RTX 5060 Ti.
 - Lo único caro y medible es el modo lockstep: cota de ~0,6 ms de GPU en los programas medidos,
   ~0,45 ms de fotograma con la pendiente 0,75. Solo se puede recuperar con un rediseño del
