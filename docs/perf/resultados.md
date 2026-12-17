@@ -824,3 +824,56 @@ que el recorrido aún no ha alcanzado. Sesión de control -234822, 177 fotograma
 Conclusión: el tramo que domina los huecos es el rendimiento del recorrido (y del lister) en la
 segunda mitad de la parte 2. Cota: sin esa espera, ~3,7 ms por fotograma; un recorrido el doble de
 rápido en la parte 2 quitaría la mitad, si el lister lo sigue.
+
+### Plan de acción, paso 1: abaratar el recorrido de la parte 2 (2026-12-17, descartado)
+
+Dos prototipos sobre el recorrido (`Front`, hilo `native-walk`), medidos en las 7 vistas con la
+línea temporal en las vistas 2 y 6. Indicadores: el recorrido por fotograma de cada ventana de
+vista (`the walk ... ms a flip`, `its commands ... ms a flip` en `dsport.log`, media de las 7
+vistas), `p2_walk_ms`, `p2_idle_in_walk_ms` y `gpu_idle_ms` (`timeline-stats.py`), y los fps por
+fotograma (`perf-report.py`).
+
+- **A** (`DS_NATIVE_LEAN_DRAW=1`): la caja reciclada de la orden pedida para escritura
+  (PREFETCHW) al empezar cada draw y dispatch, los registros de las etapas movidos a la orden en
+  vez de contarlos otra vez y soltarlos, y sin los relojes de detalle por draw. Una sesión
+  (-083149): recorrido 11,56 ms por fotograma frente a 11,79 del control -082452 (-2 %), órdenes
+  6,84 frente a 7,11; fps iguales (36,6 frente a 36,8). No llega al 15 % que pedía el plan.
+- **B** (`DS_NATIVE_WALK_SUMS=1` y `DS_NATIVE_WALK_PREFETCH=1`, decisión en `DECISIONES.md`):
+  1. Lo que cada draw lee solo de su programa y su registro (los rangos escritos y su parte de
+     `Exec::draw_join`) lo calculan los hilos de registros (`native-records`) junto con las
+     páginas del registro (`take_runs_of`), no el recorrido en cada draw.
+  2. El recorrido pide a la caché la memoria de las órdenes siguientes de la lista mientras
+     recorre la actual: los registros dos órdenes antes, sus rangos, cargas, recursos del
+     programa y el estado del draw una antes. Las escriben otros núcleos justo antes.
+  Con A: recorrido 10,69 (solo B1, -083943) y 10,54 ms (B1 y B2, -084945).
+
+Validación del conjunto A + B (las tres variables) en parejas alternadas:
+
+| Pareja | Control | Prueba | fps (fotogramas) | En un vblank | Recorrido (órdenes), ms por fotograma |
+| --- | --- | --- | --- | --- | --- |
+| 1 | -082452 | -084945 | 36,8 / 36,8 | 49,1 / 50,2 % | 11,79 (7,11) / 10,54 (5,97) |
+| 2 | -085702 | -090315 | 36,5 / 36,8 | 48,1 / 49,3 % | 12,09 (7,23) / 10,53 (6,03) |
+| 3 | -090936 | -091609 | 36,7 / 34,7 | 48,8 / 43,3 % | 11,71 (7,01) / 12,31 (7,73) |
+| 4 | -092306 | -092919 | 36,7 / 36,9 | 49,2 / 49,9 % | 11,76 (7,06) / 10,61 (6,03) |
+
+La prueba -091609 salió lenta entera (todas las vistas, también el recorrido con los prototipos
+puestos, +17 % frente a las otras tres pruebas). Causa no confirmada: después, el antivirus (MsMpEng)
+era el proceso con más CPU acumulada. Se repitió la pareja (la 4).
+
+- El recorrido baja un 11 % (11,84 a 10,56 ms por fotograma, medias sin la sesión lenta) y sus
+  órdenes un 15 % (7,10 a 6,01); en la parte 2, `p2_walk_ms` 10,15 a 8,40 y la GPU parada mientras
+  el recorrido está en ella (`p2_idle_in_walk_ms`) 6,32 a 5,31 ms.
+- Pero la GPU parada por fotograma no cambia (`gpu_idle_ms` 16,34 ms de media en los dos lados) ni
+  el fotograma: 36,68 frente a 36,83 fps (27,27 frente a 27,15 ms, -0,12 ms, por debajo del ruido
+  de ~0,3 ms, y las series se tocan: 36,5-36,8 frente a 36,8-36,9). En un vblank, +1,0 puntos.
+- Capturas iguales que entre controles (máximo 0,7 % de píxeles en la vista 13, como control
+  frente a control), sin manchas ni fallos del reescalador. Tests: 137 pasan, 0 fallan, 5
+  ignorados. La ruta caminando no se midió: la condición (a) de validación ya no se cumplía.
+
+Conclusión: descartado y revertido (el parche queda en
+`local-data/patches/plan1-paso1-recorrido.patch`). Un recorrido un 11 % más rápido solo mueve
+los huecos de la GPU de sitio: la espera que deja de pagar al recorrido la paga después (el
+lister, que va detrás con la pendiente 0,37 y estaba ocupado el 62 % de esas esperas). La
+pendiente del recorrido medida con retrasos (~0,47) no es simétrica: retrasarlo alarga el
+fotograma, acelerarlo solo no lo acorta. Para quitar los huecos de la parte 2 hay que acortar
+a la vez el recorrido y el lister (o el tramo que venga después), no uno solo.
