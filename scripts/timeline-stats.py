@@ -106,6 +106,15 @@ def main():
         done = [e for e in fr if e[1] == "done" and e[0] <= resume]
         last = done[-1] if done else None
         row = {"frame_ms": ev[b][0] - fr[0][0], "stop_ms": g, "stop_at_ms": g0 - fr[0][0], "part1_hands": gi + 1}
+        # (The second part: the title's hand-overs from going on to its last, the walk's end of that
+        # last one after it, and the GPU's end of the frame after the walk's: the next frame's
+        # going on, `gpu_tail_ms` below.)
+        k = bisect.bisect_right(hand_t, hands[-1][0]) - 1
+        row["_resume"] = resume
+        row["part2_title_ms"] = hands[-1][0] - resume
+        if 0 <= k < len(walk_t):
+            row["_last_walk"] = walk_t[k]
+            row["walk_tail_ms"] = walk_t[k] - hands[-1][0]
         if last:
             qq = last[2]
             # (That queue's last hand-over before the stop, and its recording after it.)
@@ -167,11 +176,31 @@ def main():
         rows.append(row)
     if not rows:
         sys.exit("no frames in the timeline (native timeline <n>)")
+    def idle_between(x0, x1):
+        got, c = 0.0, x0
+        for a, e in sorted((max(a, x0), min(e, x1)) for a, e in spans if e > x0 and a < x1):
+            got += max(0.0, a - c)
+            c = max(c, e)
+        return got + max(0.0, x1 - c)
+
+    for r0, r1 in zip(rows, rows[1:]):
+        if "_last_walk" in r0 and 0 < r1["_resume"] - r0["_last_walk"] < 100:
+            r0["gpu_tail_ms"] = r1["_resume"] - r0["_last_walk"]
+            # (The GPU's idle time in the second part: its first 3 ms, until the walk's last, and
+            # from then to the next frame's going on.)
+            if spans:
+                s, w, n = r0["_resume"], r0["_last_walk"], r1["_resume"]
+                r0["idle_p2_first3_ms"] = idle_between(s, min(s + 3, w))
+                r0["idle_p2_to_walk_end_ms"] = idle_between(min(s + 3, w), w)
+                r0["idle_after_walk_end_ms"] = idle_between(w, n)
+    for r in rows:
+        r.pop("_resume", None)
+        r.pop("_last_walk", None)
     if rows_out:
         for r in rows:
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
     print(f"{len(rows)} frames")
-    for k in ("frame_ms", "stop_ms", "stop_at_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
+    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
         v = [r[k] for r in rows if k in r]
         if v:
             print(f"  {k:18} median {statistics.median(v):6.2f}  p10 {q(v, .1):6.2f}  p90 {q(v, .9):6.2f}  ({len(v)})")

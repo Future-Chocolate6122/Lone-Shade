@@ -701,3 +701,20 @@ de recorrido por fotograma, run 20261216-235900, frente a -234822):
 Pendiente ~0,47 ms de fotograma por ms de recorrido. Cota: con el recorrido a la mitad (~5,4 ms
 menos) el fotograma bajaría ~2,5 ms (24,4 a ~21,9); sin huecos del port, al tiempo de GPU (18,6 ms,
 ~54 fps). Para 60 fps hacen falta las dos cosas: un recorrido más corto y menos trabajo de GPU.
+
+### Más detalle del fotograma y un prototipo descartado (2026-12-17)
+
+- **Cota de la GPU**: con DLSS Ultra Rendimiento, solo para medir (run 20261217-001112), la GPU
+  trabaja 14,8 ms por fotograma en vez de 18,6 y el fotograma baja de 24,4 a 21,5 ms (pendiente
+  0,75). Los huecos de la GPU siguen en ~6,6 ms. El trabajo de GPU y los huecos se suman.
+- **Forma de la segunda parte** (medianas): el juego entrega sus envíos en 7,7 ms desde que
+  sigue; el recorrido termina el último 2,4 ms después; la GPU sigue 14,7 ms más. Los huecos de la
+  GPU caen en mitad de la segunda parte (~3,4 ms) y tras el último recorrido (~1,4 ms).
+- **El juego espera a la GPU también dentro de la segunda parte**: pausas que terminan justo
+  cuando la GPU entrega la escritura de una etiqueta al acabar un envío gráfico, ~1,5 ms por
+  fotograma (3,8 ms con el recorrido retrasado). Son etiquetas del juego en direcciones distintas
+  cada fotograma: cada vuelta paga la cola del recorrido, el ejecutor y la cola de la GPU.
+- **Descartado: fines de envío gráficos sin punto de recogida** (`DS_NATIVE_GFX_END_HELD`,
+  revertido; run 20261217-001926). Las recogidas bajan un 36 % (370.595 a 235.823) pero los fps
+  (36,7 frente a 36,6), la GPU (18,6 ms) y los huecos no cambian: el coste de las recogidas es el
+  volumen de páginas, no su número.

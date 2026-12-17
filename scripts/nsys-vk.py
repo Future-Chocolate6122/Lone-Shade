@@ -78,7 +78,7 @@ class Symbols:
         self.h = wt.HANDLE(0x5D5)
         self.pref = 0x140000000
         self.cache = {}
-        d.SymSetOptions(0x2)  # undecorated names
+        d.SymSetOptions(0x2 | 0x10)  # undecorated names, line numbers
         if not d.SymInitialize(self.h, os.path.dirname(exe).encode(), False) or not d.SymLoadModuleEx(self.h, None, exe.encode(), None, self.pref, 0, None, 0):
             raise OSError(f"dbghelp could not load {exe}")
 
@@ -91,6 +91,17 @@ class Symbols:
             ok = self.dbg.SymFromAddr(self.h, self.pref + rva, ctypes.byref(off), ctypes.byref(si))
             self.cache[rva] = (si.Name.decode("utf-8", "replace"), off.value, si.Size) if ok else (None, None, 0)
         return self.cache[rva]
+
+    def line(self, rva):
+        """(file, line) of an address, or None."""
+        class Line64(ctypes.Structure):
+            _fields_ = [("SizeOfStruct", ctypes.c_ulong), ("Key", ctypes.c_void_p), ("LineNumber", ctypes.c_ulong),
+                        ("FileName", ctypes.c_char_p), ("Address", ctypes.c_uint64)]
+        ln, disp = Line64(), ctypes.c_ulong()
+        ln.SizeOfStruct = ctypes.sizeof(Line64)
+        if not self.dbg.SymGetLineFromAddr64(self.h, ctypes.c_uint64(self.pref + rva), ctypes.byref(disp), ctypes.byref(ln)):
+            return None
+        return os.path.basename(ln.FileName.decode("utf-8", "replace")), ln.LineNumber
 
     def base_for(self, ips):
         random.seed(1)
@@ -107,7 +118,7 @@ def short(name):
     return re.sub(r"::closure\$\d+.*", "::closure", name)
 
 
-def cpu_report(db, s, names, gaps, exe, top=8):
+def cpu_report(db, s, names, gaps, exe, top=8, lines_of=None):
     """Each port thread's time running during the GPU's gaps for a submission (from the thread
     switches), and its busiest functions (from the CPU samples)."""
     group = lambda tid: re.sub(r"(CPU)?\d*#*$", "", names.get(tid, str(tid))).strip()
@@ -153,6 +164,19 @@ def cpu_report(db, s, names, gaps, exe, top=8):
         print(f"  {th} ({alln[th]} samples):")
         for k, v in per[th].most_common(top):
             print(f"    {100 * v / alln[th]:5.1f} %  {k[:110]}")
+    if lines_of:
+        # (The samples inside the functions named so, by source line: where in them the time goes.)
+        by_line, n = collections.Counter(), 0
+        for i, m, ip in rows:
+            if m != dsp:
+                continue
+            nm = short(sy.at(ip - base)[0] or "?")
+            if nm.endswith(lines_of):
+                n += 1
+                by_line[sy.line(ip - base)] += 1
+        print(f"\nsamples in *{lines_of} by source line ({n}):")
+        for k, v in by_line.most_common(top):
+            print(f"    {100 * v / max(n, 1):5.1f} %  {k}")
 
 
 def pct(v, p):
@@ -166,6 +190,7 @@ def main():
     ap.add_argument('--gap-us', type=float, default=20, help='gaps shorter than this count as busy')
     ap.add_argument('--cpu', action='store_true', help='threads and functions in the gaps (a trace taken as administrator)')
     ap.add_argument('--top', type=int, default=8, help='functions listed for each port thread (--cpu)')
+    ap.add_argument('--lines', help='with --cpu: the samples in functions whose names end so, by source line')
     ap.add_argument('--exe', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'target', 'release', 'dsport.exe'))
     a = ap.parse_args()
     db = sqlite3.connect(sqlite_of(a.path))
@@ -249,7 +274,7 @@ def main():
 
     if a.cpu:
         sub_gaps = [(g0, g1) for g0, g1, c in gaps if c == 'submission']
-        cpu_report(db, s, names, sub_gaps, a.exe, a.top)
+        cpu_report(db, s, names, sub_gaps, a.exe, a.top, a.lines)
 
     print('\nblocking Vulkan calls by thread (ms a second):')
     rows = []
