@@ -18,10 +18,10 @@ subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio camino.
   por defecto desde el commit f824424b). Caminando: ~42-43 fps, ~57-61 %.
 - El fotograma (~24 ms en las vistas) = trabajo de GPU (~18,6 ms, pendiente 0,75) + huecos de la
   GPU (~6 ms: ~3,6 esperando al recorrido, ~2,3 entre envíos ya hechos).
-- El juego espera a que la GPU termine el fotograma anterior antes de la segunda parte (la parada
-  de ~13 ms). Reanuda 0,2 ms después del fin de la cola 0x48, pero no por una etiqueta en memoria
-  (la etiqueta de fin de fotograma escrita antes no cambia nada) ni por esperas del sistema
-  emulado (censo vacío) ni por lecturas vigiladas (E6a). No se sabe qué condición comprueba.
+- La parada de ~13 ms está identificada (`resultados.md`): ~10 trabajos del juego esperan una
+  etiqueta que la cola gráfica escribe al empezar cada fotograma, detrás del culling por GPU, y
+  después leen en CPU las máscaras de culling para emitir los draws de la parte 2. Es una
+  dependencia de datos del juego: no se puede dar por cumplida antes. Censo: `DS_VALUE_WAIT=1`.
 - Pendientes por eslabón: recorrido ~0,47 (~10,8 ms por fotograma), lister ~0,37 (~12 ms),
   ejecutor ≤0,24, entrega al juego ~1,1-1,4. El coste de CPU de recorrido y lister está repartido.
 - Descartado con medidas: LTO, PGO (aparcado), fines de envío gráficos sin recogida, etiqueta
@@ -31,9 +31,10 @@ subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio camino.
 
 - Decisiones del usuario: DLSS Rendimiento/Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms
   por fotograma) y texturas reducidas de inicio en tarjetas de 8 GB.
-- Identificar la condición de la parada: muestrear el código del juego en los hilos de trabajo
-  durante la parada (direcciones `eboot+...`; desensamblar con `llvm-objdump` de
-  `local-data\tools`, código = desplazamiento del archivo − 0xff50). Nada de eso va a Git.
+- Plan de acción tras la parada: ver las tareas de `CLAUDE.md` (huecos de la GPU tras reanudar y
+  trabajo de GPU que añade el port). Para desensamblar en local: `llvm-objdump` de
+  `local-data\tools`; desplazamiento del archivo = dirección `eboot+` + 0x4000 (el 0xff50 de antes
+  era de otra zona). Nada de eso va a Git.
 - Acortar recorrido y lister (cota realista 1-2 ms): reservas de memoria del lister (~10 %).
 
 ## Cómo medir

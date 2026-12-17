@@ -771,3 +771,33 @@ mientras la GPU acaba el anterior (cota ~4-5 ms por fotograma).
   El juego no espera esa etiqueta en memoria. Sigue abierto qué condición espera: el siguiente paso
   es muestrear el código del juego en los hilos de trabajo durante la parada (direcciones de
   `eboot.bin`) y ver qué lee.
+
+### Qué espera el juego en la parada: los resultados del culling por GPU (2026-12-17, resuelto)
+
+BPE espera "valor en memoria `op` valor" en una sola función (eboot+0x8351b0). Un trabajo en una
+fibra queda aparcado con su condición, que los hilos de trabajo vuelven a probar en cada toma
+(`jobidle`). El censo `DS_VALUE_WAIT=1` (`valuewait.rs`, dos ganchos de diagnóstico de `titlefix`)
+anota cada espera que no se cumple al empezar, cuánto dura y si la cumplió una etiqueta de la GPU.
+
+- Por fotograma (vistas, run 20261217-071622): ~10 trabajos (eboot+0xab610c) esperan ~16 ms a que
+  una etiqueta valga 1 (0x1016fff180, alternando con una segunda ranura de otro fotograma). Les
+  siguen otros sobre la misma estructura (+0xa0, +0xe0, +0x740) y uno sobre 0x1041757e80.
+- Alineado con la línea temporal (run -072342, 118 paradas): en 78 paradas la última espera en
+  acabar antes de reanudar es eboot+0xab610c, 0,03 ms después de que la etiqueta llega a memoria y
+  ~0,65 ms antes de que el juego entregue el envío siguiente. En 30, una espera entre trabajos de
+  CPU que viene detrás (eboot+0xa188ae).
+- La etiqueta la escribe la cola gráfica (0xffffffff, valor 1) al principio de la parte gráfica de
+  cada fotograma: al 0,4 % de sus draws (run -072818, `DS_NATIVE_LABEL_WATCH=1016fff180`).
+- Tras la espera, el trabajo llama a eboot+0xa1f020: las lecturas en CPU de las máscaras de
+  frustum culling que calcula la GPU (`cullread`). El juego construye los draws de la parte 2 con
+  el resultado del culling por GPU del mismo fotograma.
+
+Conclusión: la parada es una dependencia de datos del diseño del juego, no un retraso del port.
+El culling del fotograma N espera en la GPU al final del N-1 (las colas de cómputo esperan la
+etiqueta de fin de fotograma), y la CPU necesita su resultado para emitir los draws. Darla por
+cumplida antes haría leer máscaras a medio escribir (paredes que faltan, como los fallos que
+arregló `cullread`), así que la cota de "dos fotogramas en vuelo" no está disponible sin cambiar
+el culling del juego. En la sesión de control (-234822) la GPU solo está parada 0,56 ms durante la
+parada: la CPU espera a una GPU ocupada. Lo que se puede acortar es lo que rodea a la dependencia:
+el trabajo de GPU (~18,6 ms) y los huecos de la GPU tras reanudar (~4,4 ms, sobre todo esperando
+al recorrido de la parte 2).

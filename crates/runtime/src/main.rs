@@ -34,6 +34,7 @@ mod patch;
 mod pcsettings;
 mod perfhud;
 mod jobidle;
+mod valuewait;
 mod camhook;
 mod gamestep;
 mod game;
@@ -1501,6 +1502,11 @@ fn poll_control(path: &Path, offset: &mut u64) {
             "waits" => {
                 // `DS_WAIT_CENSUS=1`: the title's waits since the last report.
                 info!("waits at flip {flip}:\n{}", hle::waitcensus::report());
+                Ok(())
+            }
+            "valuewaits" => {
+                // `DS_VALUE_WAIT=1`: the title's waits on values in memory since the last report.
+                info!("value waits at flip {flip}:\n{}", valuewait::report());
                 Ok(())
             }
             "iostat" => {

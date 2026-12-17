@@ -724,6 +724,27 @@ const FIXES: &[Fix] = &[
         why: "the title steps the game by 1/59.94 s at least and in halves of it, whatever the frames' real spacing",
         only_with: None,
     },
+    // Diagnosis (`valuewait`, `DS_VALUE_WAIT`): BPE's wait for a value in memory
+    // (eboot+0x8351b0), after its prologue: `mov r12,rdi; mov r15,rsi`.
+    Fix {
+        name: "value waits recorded",
+        offset: 0x8351c3,
+        from: (6, 0xac5e89403313bd4c),
+        change: Change::Hook { at: 0, handler: crate::valuewait::wait_hook },
+        kind: "diagnosis, `DS_VALUE_WAIT`",
+        why: "which values in memory the title's jobs wait for, and what makes them hold",
+        only_with: Some("DS_VALUE_WAIT"),
+    },
+    // Its return: `add rsp,8; pop rbx` (r15 the address, r14 the value, ebx the compare).
+    Fix {
+        name: "value waits ended",
+        offset: 0x8351e1,
+        from: (5, 0xf174b2daba0894e1),
+        change: Change::Hook { at: 0, handler: crate::valuewait::end_hook },
+        kind: "diagnosis, `DS_VALUE_WAIT`",
+        why: "how long the title's jobs wait for values in memory",
+        only_with: Some("DS_VALUE_WAIT"),
+    },
 ];
 
 /// Whether the fix of this name was applied.

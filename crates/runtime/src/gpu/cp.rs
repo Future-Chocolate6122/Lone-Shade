@@ -1150,6 +1150,7 @@ pub fn native_guest_write(a: u64, data: &[u32]) {
     }
     // (A job waiting on what landed may run now: a sleeping job worker looks.)
     crate::jobidle::wake_label();
+    crate::valuewait::written(a, 4 * data.len() as u64);
 }
 
 /// Main's caches over guest [a, a+len) invalidated after the native guest thread stored there
