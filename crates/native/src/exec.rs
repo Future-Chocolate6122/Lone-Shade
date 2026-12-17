@@ -275,7 +275,32 @@ pub static WB_RING_CACHED: std::sync::atomic::AtomicBool = std::sync::atomic::At
 /// timestamps give it (its timeline value, start and end in ns of the GPU's clock) kept for the
 /// runtime to log (`take_gpu_spans`).
 pub static TL_GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static TL_SPANS: std::sync::Mutex<Vec<(u64, u64, u64, u64)>> = std::sync::Mutex::new(Vec::new());
+static TL_SPANS: std::sync::Mutex<Vec<TlSpan>> = std::sync::Mutex::new(Vec::new());
+
+/// A submission's span on the GPU for the submit timeline (`take_gpu_spans`), in ns of the GPU's
+/// clock but `submitted` (`clock_ns`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TlSpan {
+    pub value: u64,
+    /// The executor's command buffer's start and end (its timestamps' pair, `Exec::tq`).
+    pub start: u64,
+    pub end: u64,
+    /// When the submission thread handed it to the GPU (`submitted_at`, 0: unknown).
+    pub submitted: u64,
+    /// The start of its first command buffer, before the copies and fills that go ahead of the
+    /// executor's (the records' ring's copy, the zeroing of pages just bound), 0 if not stamped.
+    pub pre: u64,
+    /// Its command buffers and the ring's bytes copied ahead of them.
+    pub cbs: u32,
+    pub ring_bytes: u64,
+}
+
+/// The GPU's clock against the port's (`Gpu::gpu_now_ns`: GPU ns, `clock_ns`) while `TL_GPU` was
+/// on, a pair every 100 ms at most, since the last call.
+static TL_CAL: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+pub fn take_gpu_cal() -> Vec<(u64, u64)> {
+    TL_CAL.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
 
 /// The GPU spans kept while `TL_GPU` was on, since the last call.
 /// While `TL_GPU` is on: each submission's value and the values it waits for (with one lane, the
@@ -286,7 +311,7 @@ static TL_BINDS: std::sync::Mutex<Vec<(u64, u64, u64, [usize; 5])>> = std::sync:
 pub fn take_gpu_subs() -> (Vec<(u64, Vec<u64>)>, Vec<(u64, u64, u64, [usize; 5])>) {
     (TL_SUBS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default(), TL_BINDS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default())
 }
-pub fn take_gpu_spans() -> Vec<(u64, u64, u64, u64)> {
+pub fn take_gpu_spans() -> Vec<TlSpan> {
     TL_SPANS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
 }
 
@@ -1604,6 +1629,8 @@ struct InFlight {
     wjobs: Vec<u64>,
     /// Its GPU timestamps' pair (`Exec::tq`).
     slot: Option<u32>,
+    /// Whether its first command buffer stamps its start too (the submit timeline, `TL_GPU`).
+    pre: bool,
     what: SubWhat,
 }
 
@@ -1857,7 +1884,8 @@ impl RecWorker {
     }
 }
 
-/// The GPU timestamps' pairs (a command buffer's start and end each, `Exec::tq`).
+/// The GPU timestamps' pairs (a command buffer's start and end each, `Exec::tq`); after them, a
+/// submission's first command buffer's start by the same slot (`TlSpan::pre`).
 const TQ_PAIRS: u32 = 4096;
 
 /// A full barrier recorded into `cb`: what follows waits for everything before.
@@ -2377,7 +2405,7 @@ impl Exec {
         // (The GPU's own time a command buffer: the title's frame waits for the GPU's results of the
         // work it just submitted, twice a heavy flip, run -233536.)
         let period = unsafe { gpu.instance.get_physical_device_properties(gpu.pdev) }.limits.timestamp_period as f64;
-        let tq = unsafe { gpu.device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * TQ_PAIRS), None) }.ok().map(|p| (p, period));
+        let tq = unsafe { gpu.device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(3 * TQ_PAIRS), None) }.ok().map(|p| (p, period));
         let rc = defer::Recorder::new(gpu.device.clone(), gpu.cond.clone(), gpu.ckpt.clone(), gpu.marker.clone());
         Ok(Exec { gpu, mirror, ring, ring_head: 0, staging, st_head: 0, st_marks: RingMarks::default(), ring_marks: RingMarks::default(), zero, zero_ready: false, lod_rb, gds, watch, debug, pool, cb: None, dirty: false, dirty_light: false, dirty_site: 0, marks_open: Vec::new(), cp_open: Vec::new(), light_uploads: true, timeline, value: 0, bind_timeline, bind_value: 0, in_flight: VecDeque::new(), retire_pending: Vec::new(), released_pins: Vec::new(), retire_queue: VecDeque::new(), retire_mem_pending: Vec::new(), retire_mem_queue: VecDeque::new(), retire_fn_pending: Vec::new(), retire_fn_queue: VecDeque::new(), scatter: None, free: Vec::new(), stats: Stats::default(), images: ImageArena::default(), img_binds: (Vec::new(), Vec::new()), bind_after_work: false, sparse_fmt: std::collections::HashMap::new(), sparse_why: std::collections::HashMap::new(), serial: false, serial_dispatches: false, when: None, rec_loads: [Vec::new(), Vec::new()], stencil_probe: false, batch: None, draw_writes: false, draw_join: (false, None, None), cb_serial: 0, gfx_state: GfxCache::default(), wb: None, wmarks: None, wbg: None, slow_fill: None, wb_head: 0, wb_inflight: VecDeque::new(), wb_released: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), marks: Vec::new(), marked: 0, guard: None, share: None, probes, probe_free: (0..PROBE_SLOTS).rev().collect(), tq, tq_next: 0, cb_slot: None, tq_covered: 0, flip_now: 0, sub_progs: [0; 10], sub_at: SubWhat::default(), sub_gn: 0, heavy: Vec::new(), gprof: None, last_groups: 0, cbind: None, crun: None, disp_writes: Vec::new(), gq: 0, batch_spare: Vec::new(), draw_copies: Vec::new(), istretch: None, rec_ctx: None, rec: None, rec_failed: false, detour: false, segs: Vec::new(), lane: 0, lane_other: None, ring_base: 0, ring_size: ring_bytes(), st_base: 0, st_size: staging_bytes(), l1_timeline: vk::Semaphore::null(), l1_value: 0, tl_done: [0; 2], idle_site: None, l1_in_flight: VecDeque::new(), waits: [None, None], waited_l1: 0, waited_sub: [0, 0], marked_since: [false, false], mdi_last_sig: 0, ring_vram, ring_dev, ring_copied: 0, ring_pending: Vec::new(), wbc: None, wbc_on: false, wbc_tag: 0, sub: None, join, bind_waited: [0, 0], rc, defer: false, label_next: None, spin: None, shared_sets: Default::default() })
     }
@@ -2958,7 +2986,7 @@ impl Exec {
             let _q = crate::gpu::queue_lock();
             vkr(unsafe { self.gpu.device.queue_submit(self.gpu.queue, &si, vk::Fence::null()) }, "submit (lanes' join)")?;
         }
-        self.in_flight.push_back(InFlight { value: self.value, cbs: Vec::new(), wjobs: Vec::new(), slot: None, what: SubWhat::default() });
+        self.in_flight.push_back(InFlight { value: self.value, cbs: Vec::new(), wjobs: Vec::new(), slot: None, pre: false, what: SubWhat::default() });
         for (img, views) in self.retire_pending.drain(..) {
             self.retire_queue.push_back((self.value, img, views));
         }
@@ -3156,6 +3184,19 @@ impl Exec {
     }
 
     fn reclaim(&mut self, all: bool) -> Result<(), String> {
+        // (The submit timeline's clocks paired every 100 ms while it is on.)
+        if TL_GPU.load(std::sync::atomic::Ordering::Relaxed) {
+            static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let now = clock_ns();
+            if now.saturating_sub(LAST.load(std::sync::atomic::Ordering::Relaxed)) >= 100_000_000 {
+                LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+                if let (Some(c), Ok(mut v)) = (self.gpu.gpu_now_ns(), TL_CAL.lock()) {
+                    if v.len() < 10_000 {
+                        v.push(c);
+                    }
+                }
+            }
+        }
         if all {
             if let Some(last) = self.in_flight.back() {
                 let t = Instant::now();
@@ -3221,9 +3262,11 @@ impl Exec {
                 // more than the time between flips.)
                 if unsafe { self.gpu.device.get_query_pool_results(pool, 2 * slot, &mut t, vk::QueryResultFlags::TYPE_64) }.is_ok() && t[1] >= t[0] {
                     if TL_GPU.load(std::sync::atomic::Ordering::Relaxed) {
+                        let mut p = [0u64; 1];
+                        let pre = if f.pre && unsafe { self.gpu.device.get_query_pool_results(pool, 2 * TQ_PAIRS + slot, &mut p, vk::QueryResultFlags::TYPE_64) }.is_ok() { (p[0] as f64 * period) as u64 } else { 0 };
                         if let Ok(mut v) = TL_SPANS.lock() {
                             if v.len() < 100_000 {
-                                v.push((f.value, (t[0] as f64 * period) as u64, (t[1] as f64 * period) as u64, submitted_at(f.value).unwrap_or(0)));
+                                v.push(TlSpan { value: f.value, start: (t[0] as f64 * period) as u64, end: (t[1] as f64 * period) as u64, submitted: submitted_at(f.value).unwrap_or(0), pre, cbs: f.what.cbs, ring_bytes: f.what.ring_bytes });
                             }
                         }
                     }
@@ -4450,6 +4493,17 @@ impl Exec {
             wait_sems.push(s);
             wait_vals.push(v);
         }
+        // (The submit timeline: the submission's start stamped in a command buffer ahead of all of
+        // its others, the copies and fills that go before the executor's included.)
+        let pre = match (slot, self.tq) {
+            (Some(s), Some((pool, _))) if self.lane == 0 && TL_GPU.load(std::sync::atomic::Ordering::Relaxed) => {
+                let c = self.stamp_cb(pool, 2 * TQ_PAIRS + s)?;
+                all.insert(0, SubCb::Cb(c));
+                own.push(c);
+                true
+            }
+            _ => false,
+        };
         let lane1 = self.lane == 1;
         let (queue, sem, val) = if lane1 {
             self.l1_value += 1;
@@ -4498,7 +4552,7 @@ impl Exec {
             return Ok(());
         }
         let what = self.sub_what(own.len() + wjobs.len(), wait_sems.len());
-        self.in_flight.push_back(InFlight { value: self.value, cbs: own, wjobs, slot, what });
+        self.in_flight.push_back(InFlight { value: self.value, cbs: own, wjobs, slot, pre, what });
         // (With the lanes' join the retirements wait for it instead, `submit_guest_join`; with the
         // lanes and no join, for a submission after all of lane 1's work, `flush`'s.)
         if self.join.is_none() && (self.lane_other.is_none() || (self.waited_l1 >= self.l1_value && !self.other_open())) {
@@ -4678,6 +4732,22 @@ impl Exec {
         }
         vkr(unsafe { d.end_command_buffer(cb) }, "end")?;
         self.stats.ring_copied_bytes += regions.iter().map(|r| r.size).sum::<u64>();
+        Ok(cb)
+    }
+
+    /// A command buffer writing timestamp `query` of `pool` at its top (`TlSpan::pre`).
+    fn stamp_cb(&mut self, pool: vk::QueryPool, query: u32) -> Result<vk::CommandBuffer, String> {
+        let cb = match self.free.pop() {
+            Some(c) => c,
+            None => vkr(unsafe { self.gpu.device.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(self.pool).command_buffer_count(1)) }, "command buffer")?[0],
+        };
+        let d = &self.gpu.device;
+        vkr(unsafe { d.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)) }, "begin")?;
+        unsafe {
+            d.cmd_reset_query_pool(cb, pool, query, 1);
+            d.cmd_write_timestamp(cb, vk::PipelineStageFlags::TOP_OF_PIPE, pool, query);
+        }
+        vkr(unsafe { d.end_command_buffer(cb) }, "end")?;
         Ok(cb)
     }
 

@@ -1109,3 +1109,103 @@ Conclusión: catálogo y comparación hechos, ningún cambio de traducción se q
   ~0,45 ms de fotograma con la pendiente 0,75. Solo se puede recuperar con un rediseño del
   modelo de carriles, que queda como posible tarea propia.
 - Pruebas: `-p dsport` 137 pasan, 0 fallan, 5 ignoradas; `-p native` 50 pasan.
+
+### Plan de acción, paso 4: los huecos con el trabajo ya enviado (2026-12-17, sin cambios)
+
+**Qué son.** El indicador `idle_submitted_ms` (GPU parada después de que el envío siguiente ya se
+entregó a Vulkan) medía de más por dos motivos:
+
+- **La alineación de relojes.** `timeline-stats.py` ponía los envíos en el reloj de la GPU con el
+  arranque más temprano de la ventana. Pero los dos relojes se separan ~80 µs por segundo (el
+  mínimo de arranque − envío sube 120 µs en 1,5 s en -113203). Además, un solo valor raro descuadra
+  el indicador: 3,17 ms en -131427 y 8,55 en el control -133753, con el mismo binario.
+- **El intervalo medido.** Cada envío empieza con command buffers que van antes de la marca de
+  inicio del ejecutor: la copia del anillo de registros a la VRAM y los rellenos de páginas recién
+  enlazadas.
+
+Diagnóstico nuevo, activo solo con la línea temporal (`native timeline`):
+- una marca de tiempo de GPU al principio del primer command buffer de cada envío;
+- pares de relojes GPU/port cada 100 ms (VK_EXT_calibrated_timestamps, `Gpu::gpu_now_ns`).
+
+`timeline-stats.py` reparte con ellos el mismo hueco (`sub_cal_ms`) en:
+- `sub_lead_ms`: la GPU haciendo los command buffers de cabeza del envío;
+- `sub_wait_ms`: la GPU sin nada empezado, partido en `queued` (el envío llegó antes de que la GPU
+  acabara el anterior) y `wake` (llegó con la GPU ya parada).
+
+Medianas por fotograma, 118 fotogramas por sesión (vistas 2 y 6):
+
+| Sesión | `sub_cal_ms` | `sub_lead_ms` | `sub_wait_ms` (en cola / al despertar) | Anillo copiado en esos envíos |
+| --- | --- | --- | --- | --- |
+| -131427 (diagnóstico) | 2,88 | 2,46 | 0,33 (0,25 / 0,08) | 13,1 MiB |
+| -133753 (control) | 2,88 | 2,50 | 0,32 (0,25 / 0,07) | 13,4 MiB |
+| -140215 (binario final) | 2,72 | 2,32 | 0,33 (0,26 / 0,08) | 12,5 MiB |
+
+- ~53 huecos por fotograma: ~40 con el envío ya en cola y ~14 con la GPU ya parada.
+- **La causa principal es la copia del anillo de registros por el bus.** Los registros de cada
+  draw y dispatch se escriben en memoria del sistema y cada envío copia a la VRAM lo escrito desde
+  el anterior: 9-19 MiB por fotograma en estas vistas, frente a 0,2-0,4 en el menú.
+- El tiempo de cabeza va con los bytes (-131427, 3.107 y 3.679 envíos en las dos ventanas):
+
+  | Bytes del anillo | Cabeza (mediana) |
+  | --- | --- |
+  | 1 B a 64 KiB | 5-7 µs |
+  | 64 a 256 KiB | ~30 µs |
+  | 256 KiB a 1 MiB | 69-82 µs |
+  | 1 a 4 MiB | 290-345 µs, a 6,3-6,4 GB/s |
+
+  Es el tope práctico del enlace PCIe 3.0 x8 del paso 2.
+- El perfil de GPU del paso 2 no la veía: su primera marca va después de la copia. El tráfico del
+  port por el bus es, por tanto, ~2,3-2,5 ms de anillo más las recogidas y subidas (~2,5 ms).
+- Huecos de verdad con trabajo enviado: ~0,3 ms por fotograma.
+  - Cambio de un envío al siguiente ya en cola: ~15 µs cada uno.
+  - Latencia al despertar la GPU: 0,08 ms en total.
+  - Barreras completas, esperas de semáforos y cambios de pase no aparecen como causa aparte. Las
+    esperas de los envíos se toman en el anfitrión (`sat_waits`), antes del envío, y quedan del
+    lado del port. Lo mismo dice una traza antigua de Nsight (-004843, otro binario): huecos en
+    cola de ~5,6 µs (0,23 ms por fotograma). Nsight cuenta la copia como trabajo, porque cronometra
+    el envío entero.
+- En -131427 salió el fallo de la niebla en las vistas 6 y 13 (capturas casi enteras de un color).
+  Pinta menos y va más rápida (39,1 fps), así que no se usa como control de fps. Las otras seis
+  sesiones con la marca nueva salieron limpias (`DECISIONES.md`).
+
+**Prototipos** (una sesión de cribado cada uno frente al control -133753, vistas, 38,0 fps por
+fotograma y 51,8 % en un vblank):
+
+| Prototipo | Run | `sub_lead_ms` | `sub_wait_ms` | fps (fotogramas) | En un vblank | `gpu_busy_ms` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Control | -133753 | 2,50 | 0,32 | 38,0 | 51,8 % | 19,03 |
+| Anillo en VRAM mapeada (`DS_NATIVE_RING_COPY=0`, `DS_NATIVE_RING_VRAM=1`, ya existían) | -132247 | 0,10 | 0,32 | 37,7 | 52,7 % | 19,44 |
+| Anillo alineado a 16 bytes en vez de 256 (`DS_NATIVE_RING_ALIGN=16`) | -133156 | 2,23 | 0,32 | 37,5 | 52,7 % | 19,15 |
+| Copia en una cola de transferencia propia, adelantada cada 1 MiB (`DS_NATIVE_RING_ASYNC=1`) | -134645 | 0,11 | 0,82 | 37,1 | 51,3 % | 19,44 |
+| La misma, solo al enviar (`DS_NATIVE_RING_ASYNC_KIB=0`) | -135227 | 0,11 | 1,26 | 36,0 | 46,2 % | 19,25 |
+
+- **VRAM mapeada**: la copia desaparece, pero el ejecutor escribe los registros a través del bus.
+- **Alineación a 16**: quita el relleno hasta 256 bytes de cada registro, un 17 % de los bytes
+  (13,4 a 11,1 MiB por fotograma).
+- **Cola de transferencia**: los envíos gráficos esperan en la GPU el semáforo de la copia. Saca
+  la copia de los huecos, pero la espera entre colas al despertar la GPU cuesta 0,5-0,9 ms, y el
+  hilo de envío hace el doble de `vkQueueSubmit`. La GPU parada por fotograma no baja (16,20 ms
+  frente a 16,07) y espera más al recorrido (`p2_idle_in_walk_ms` 6,17 frente a 5,44).
+- Ninguno acorta el fotograma. Es la lección del paso 1: la GPU está esperando al port.
+  Inferido: la copia solo pesa en el camino crítico en el último envío de cada cadena; lo que se
+  le quita a la GPU lo vuelve a esperar al recorrido y al lister.
+- No se hicieron las tres parejas: sin ganancia en el cribado, la condición (a) de la restricción
+  5 no se puede cumplir. Revertidos; parche en
+  `local-data/patches/plan4-anillo-alineado-y-asincrono.patch`. Las capturas de los prototipos
+  son como entre controles (máximo 1,0 % de píxeles, vista 13, alineación a 16).
+
+**Se queda (solo diagnóstico).**
+- La marca de cabeza de cada envío, los pares de relojes y el reparto `sub_*` de
+  `timeline-stats.py`. Sin la línea temporal no hacen nada, salvo activar la extensión de marcas
+  calibradas.
+- El indicador antiguo `idle_submitted_ms` se mantiene como estaba por continuidad. Para los huecos
+  con trabajo enviado hay que usar `sub_cal_ms` y su reparto.
+- Verificado con el binario final sin variables (-140215): 38,0 fps y 52,8 % en un vblank (control
+  -133753: 38,0 y 51,8 %); capturas con un máximo de 0,1 % de píxeles distintos.
+- Pruebas: `-p dsport` 137 pasan, 0 fallan, 5 ignoradas; `-p native` 50 pasan.
+
+Conclusión: los ~2,3 ms de "GPU parada con trabajo enviado" son en realidad la copia del anillo de
+registros por PCIe 3.0 x8 (GPU ocupada con el bus); la parada real es ~0,3 ms. Quitar la copia de
+los huecos no acorta el fotograma mientras el límite sea la cadena del port (recorrido y lister).
+Con una placa PCIe 4.0 la copia costaría la mitad, pero por lo medido aquí tampoco movería los fps
+por sí sola.

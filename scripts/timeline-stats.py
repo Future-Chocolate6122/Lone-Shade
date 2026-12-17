@@ -19,11 +19,42 @@ from pathlib import Path
 
 LINE = re.compile(r"^\[\s*([\d.]+)\]\[([^\]]+)\] \w: (.*)$")
 SPANS_REF = re.compile(r"the GPU's spans by submission, \d+ of them .*the executor's clock (\d+) ns at the log's ([\d.]+) ms")
-SPAN = re.compile(r"the GPU ran value (\d+) from (\d+) to (\d+), submitted at (\d+)")
+SPAN = re.compile(r"the GPU ran value (\d+) from (\d+) to (\d+), submitted at (\d+)(?:; its first command buffer from (\d+), (\d+) command buffers, the ring's (\d+) bytes)?")
+CAL = re.compile(r"submit timeline: the GPU's clock (\d+) ns at the executor's clock (\d+) ns")
 HAND = re.compile(r"submit timeline: the title hands over queue (0x[0-9a-f]+) \((\d+) dwords\)")
 REC = re.compile(r"timeline: queue (0x[0-9a-f]+) submission recorded")
 DONE = re.compile(r"submission (\d+) of queue (0x[0-9a-f]+) done")
 WALKED = re.compile(r"submit timeline: flip \d+: at [\d.]+ ms .*?walked ([\d.]+) ms.*; queue (0x[0-9a-f]+), \d+ buffers")
+
+
+def submitted_split(cspans, hand_t, f0, f1):
+    """`idle_submitted_ms` again on the paired clocks (`sub_cal_ms`), split by the stamp at the
+    top of each submission's first command buffer: the GPU on the submission's leading command
+    buffers before the executor's (`sub_lead_ms`: the stamp's, the records' ring's copy, the
+    zeroing of pages just bound), and the GPU with nothing of it started (`sub_wait_ms`), that
+    part as the submission came before the GPU ran out of work (`sub_wait_queued_ms`: the queue's
+    turn from one submission to the next) or after (`sub_wait_wake_ms`: the GPU woken by it)."""
+    out = {"sub_cal_ms": 0.0, "sub_lead_ms": 0.0, "sub_wait_ms": 0.0, "sub_wait_queued_ms": 0.0, "sub_wait_wake_ms": 0.0, "sub_gaps": 0, "sub_queued_gaps": 0, "sub_wake_gaps": 0, "sub_ring_kib": 0.0}
+    c = f0
+    for a, e, sub, pre, ring in cspans:
+        if e <= f0 or a >= f1:
+            continue
+        if a > c and sub is not None:
+            h = max((x for x in hand_t if x <= sub), default=c)
+            t_end = min(max(h, c), a)
+            p_end = min(max(sub, t_end), a)
+            if a > p_end:
+                out["sub_cal_ms"] += a - p_end
+                out["sub_gaps"] += 1
+                out["sub_ring_kib"] += ring / 1024
+                x = a if pre is None else min(max(pre, p_end), a)
+                out["sub_lead_ms"] += a - x
+                out["sub_wait_ms"] += x - p_end
+                k = "queued" if sub <= c else "wake"
+                out["sub_wait_" + k + "_ms"] += x - p_end
+                out["sub_" + k + "_gaps"] += 1
+        c = max(c, e)
+    return out
 
 
 def q(v, p):
@@ -40,7 +71,7 @@ def main():
     # (The GPU's spans in the log's ms: the executor's clock to the log's by the reference line, the
     # GPU's clock to the executor's by the smallest start-minus-submission, as a submission never
     # starts before it is submitted.)
-    spans, subs, raw, off_ms = [], [], [], None
+    spans, subs, raw, off_ms, cal = [], [], [], None, {}
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         m = LINE.match(line)
         if not m:
@@ -52,7 +83,12 @@ def main():
             continue
         s = SPAN.search(text)
         if s:
-            raw.append((off_ms, int(s.group(2)), int(s.group(3)), int(s.group(4))))
+            g = [int(x) if x is not None else None for x in s.groups()]
+            raw.append((off_ms, g[1], g[2], g[3], g[4], g[6]))
+            continue
+        s = CAL.search(text)
+        if s:
+            cal.setdefault(off_ms, []).append((int(s.group(1)), int(s.group(2))))
             continue
         h = HAND.search(text)
         if h:
@@ -71,13 +107,29 @@ def main():
                 ev.append((t, "done", d.group(2), int(d.group(1))))
     ev.sort(key=lambda e: e[0])
     # (Each dump aligned on its own: the two clocks drift apart by a few ms a minute.)
+    # (The same on the clocks paired by the executor (`Gpu::gpu_now_ns`) where the log has them,
+    # for the split of `idle_submitted_ms` below: (start, end, submission, first command buffer's
+    # start, the ring's bytes), in the log's ms.)
+    cspans = []
     for o in {r[0] for r in raw if r[0] is not None}:
         part = [r for r in raw if r[0] == o]
-        lag = min(a - sub for _, a, _, sub in part)
-        spans += [(o + (a - lag) / 1e6, o + (b - lag) / 1e6) for _, a, b, _ in part]
-        subs += [(o + (a - lag) / 1e6, o + sub / 1e6) for _, a, _, sub in part]
+        lag = min(a - sub for _, a, _, sub, _, _ in part)
+        spans += [(o + (a - lag) / 1e6, o + (b - lag) / 1e6) for _, a, b, _, _, _ in part]
+        subs += [(o + (a - lag) / 1e6, o + sub / 1e6) for _, a, _, sub, _, _ in part]
+        pairs = sorted(cal.get(o, []))
+        if len(pairs) >= 2:
+            gs = [g for g, _ in pairs]
+
+            def conv(t, pairs=pairs, gs=gs):
+                # (The clocks' offset at t, linear between the pairs around it.)
+                i = min(max(bisect.bisect_right(gs, t) - 1, 0), len(pairs) - 2)
+                (g0, c0), (g1, c1) = pairs[i], pairs[i + 1]
+                d = (c0 - g0) + ((c1 - g1) - (c0 - g0)) * (t - g0) / max(1, g1 - g0)
+                return o + (t + d) / 1e6
+            cspans += [(conv(a), conv(b), o + sub / 1e6 if sub else None, conv(pre) if pre else None, ring or 0) for _, a, b, sub, pre, ring in part]
     spans.sort()
     subs.sort()
+    cspans.sort()
     hand_t = [e[0] for e in ev if e[1] == "hand"]
     walk_t = [e[0] for e in ev if e[1] == "walk"]
     rec_t = [e[0] for e in ev if e[1] == "rec"]
@@ -160,6 +212,8 @@ def main():
                     cause["submitted"] += a - p_end
                 c = max(c, e)
             row.update({"idle_title_ms": cause["title"], "idle_port_ms": cause["port"], "idle_submitted_ms": cause["submitted"]})
+            if cspans:
+                row.update(submitted_split(cspans, hand_t, f0, f1))
             for k in ("walk", "exec", "record_submit"):
                 row["idle_port_" + k + "_ms"] = cause.get("port_" + k, 0.0)
             prior_end = max((e for a, e in spans if a < resume), default=resume)
@@ -205,7 +259,7 @@ def main():
         for r in rows:
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
     print(f"{len(rows)} frames")
-    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "p2_walk_ms", "p2_idle_in_walk_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
+    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "p2_walk_ms", "p2_idle_in_walk_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms", "sub_cal_ms", "sub_lead_ms", "sub_wait_ms", "sub_wait_queued_ms", "sub_wait_wake_ms", "sub_gaps", "sub_queued_gaps", "sub_wake_gaps", "sub_ring_kib"):
         v = [r[k] for r in rows if k in r]
         if v:
             print(f"  {k:18} median {statistics.median(v):6.2f}  p10 {q(v, .1):6.2f}  p90 {q(v, .9):6.2f}  ({len(v)})")

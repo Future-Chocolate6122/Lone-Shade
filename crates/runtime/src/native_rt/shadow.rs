@@ -4892,8 +4892,11 @@ fn submit_now(queue: u32, buffers: &[(u64, u32)]) {
         if DUMPED.swap(tf, std::sync::atomic::Ordering::Relaxed) != tf {
             let spans = ::native::exec::take_gpu_spans();
             crate::info!("native shadow: submit timeline: the GPU's spans by submission, {} of them (the GPU's clock in ns), the executor's clock {} ns at the log's {:.3} ms", spans.len(), ::native::exec::clock_ns(), crate::log::elapsed_ms());
-            for (v, a, b, sub) in spans {
-                crate::info!("native shadow: submit timeline: the GPU ran value {v} from {a} to {b}, submitted at {sub}");
+            for t in spans {
+                crate::info!("native shadow: submit timeline: the GPU ran value {} from {} to {}, submitted at {}; its first command buffer from {}, {} command buffers, the ring's {} bytes", t.value, t.start, t.end, t.submitted, t.pre, t.cbs, t.ring_bytes);
+            }
+            for (g, c) in ::native::exec::take_gpu_cal() {
+                crate::info!("native shadow: submit timeline: the GPU's clock {g} ns at the executor's clock {c} ns");
             }
             { let sw: Vec<u64> = ::native::exec::SAT_WAITS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect(); crate::info!("native shadow: submit timeline: the submissions' waits so far: {} left out as passed, {} taken on the host ({:.1} ms, the longest {:.2} ms), {} kept for the GPU", sw[0], sw[1], sw[3] as f64 / 1e6, sw[4] as f64 / 1e6, sw[2]); }
             let (subs, binds) = ::native::exec::take_gpu_subs();

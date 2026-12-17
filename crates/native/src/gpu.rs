@@ -166,6 +166,10 @@ pub struct Gpu {
     /// it: the driver's statistics of a pipeline made with `CAPTURE_STATISTICS` (`native-gpu
     /// pipe-stats`: its registers and instructions for each form of a translation).
     pub exec_props: Option<ash::khr::pipeline_executable_properties::Device>,
+    /// VK_EXT_calibrated_timestamps where the device has it (`gpu_now_ns`): the submit timeline's
+    /// GPU spans put on the port's clock exactly, not by their earliest start (whose clocks drift
+    /// apart ~80 us a second, run 20261217-113203).
+    pub calibrated: Option<ash::ext::calibrated_timestamps::Device>,
     pub pbin_internal_off: bool,
     /// The driver's answers about pipeline binaries (`pbin::supported`), for the log.
     pub pbin_said: String,
@@ -2690,6 +2694,10 @@ impl Gpu {
             ext_names.push(ash::khr::pipeline_executable_properties::NAME.as_ptr());
         }
         let mut stats_f = vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default().pipeline_executable_info(true);
+        let want_calibrated = has_ext(ash::ext::calibrated_timestamps::NAME);
+        if want_calibrated {
+            ext_names.push(ash::ext::calibrated_timestamps::NAME.as_ptr());
+        }
         let import_align = {
             let mut hp = vk::PhysicalDeviceExternalMemoryHostPropertiesEXT::default();
             let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut hp);
@@ -2974,6 +2982,7 @@ impl Gpu {
             let _ = LABEL_FNS.set(ash::ext::debug_utils::Device::new(&instance, &device));
         }
         let exec_props = want_stats.then(|| ash::khr::pipeline_executable_properties::Device::new(&instance, &device));
+        let calibrated = want_calibrated.then(|| ash::ext::calibrated_timestamps::Device::new(&instance, &device));
         if !want_abr {
             if let Some((du, m)) = book.take() {
                 unsafe { du.destroy_debug_utils_messenger(m, None) };
@@ -3051,7 +3060,7 @@ impl Gpu {
             (None, gpl_said)
         };
         let m5_fns = (want_m5 && want_r2).then(|| ash::khr::maintenance5::Device::new(&instance, &device));
-        Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props })
+        Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props, calibrated })
     }
 
     /// vkDeviceWaitIdle, through an upscaler SDK's proxy where it has the device (`Extras`: its
@@ -3584,6 +3593,19 @@ impl Gpu {
 }
 
 impl Gpu {
+    /// The GPU's timestamp clock now in ns (its ticks times the timestamp period) and the port's
+    /// clock (`exec::clock_ns`) at it, the middle of the call (None without
+    /// VK_EXT_calibrated_timestamps).
+    pub fn gpu_now_ns(&self) -> Option<(u64, u64)> {
+        let c = self.calibrated.as_ref()?;
+        let period = unsafe { self.instance.get_physical_device_properties(self.pdev) }.limits.timestamp_period as f64;
+        let info = [vk::CalibratedTimestampInfoEXT::default().time_domain(vk::TimeDomainEXT::DEVICE)];
+        let a = crate::exec::clock_ns();
+        let (t, _) = unsafe { c.get_calibrated_timestamps(&info) }.ok()?;
+        let b = crate::exec::clock_ns();
+        Some(((t[0] as f64 * period) as u64, a + (b - a) / 2))
+    }
+
     /// A pipeline cache kept at `path`: its last contents given to the driver
     /// (which takes nothing from another driver's or device's data), saved by
     /// `save_pipeline_cache`. Returns the bytes read.
