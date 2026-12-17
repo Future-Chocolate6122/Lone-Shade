@@ -73,6 +73,10 @@ param(
     [switch]$RouteViews,
     # With -RouteViews: every one of the level's views, not perf-route.py's pick of 7.
     [switch]$RouteAllViews,
+    # With -RouteViews: only this view (its number in the game's list), and each view's window in
+    # seconds (10 by default): one view held long enough for -Ngfx's fixed start time to fall in it.
+    [int]$RouteView = 0,
+    [double]$RouteDwell = 0,
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
@@ -210,7 +214,7 @@ $meta = [ordered]@{
     label = $Label
     note = $Note
     save = $Save
-    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots; views = [bool]$RouteViews } } else { $null })
+    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots; views = [bool]$RouteViews; view = $RouteView; dwell = $RouteDwell } } else { $null })
     started = (Get-Date).ToString('s')
     via = $(if ($ViaLauncher) { 'launcher' } else { 'dsport' })
     env = $vars
@@ -228,6 +232,8 @@ if ($Route) {
     if ($RouteGpuProfile) { $prep += '--gpuprofile' }
     if ($RouteViews) { $prep += '--views' }
     if ($RouteAllViews) { $prep += '--all-views' }
+    if ($RouteView) { $prep += @('--view', "$RouteView") }
+    if ($RouteDwell -gt 0) { $prep += @('--dwell', "$RouteDwell") }
     foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }
@@ -297,7 +303,13 @@ if ($Ngfx) {
 # (ngfx.exe starts in its own folder: elsewhere its Qt platform plugin fails to load and it waits
 # on an error box; the game's folder goes by --dir.)
 $launchDir = if ($Ngfx) { Split-Path -Parent $ngfxExe } else { $bin }
-$proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $launchDir -PassThru
+if ($Ngfx) {
+    # (Nsight's own messages, why it ended a session among them, kept beside its trace.)
+    $proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $launchDir -PassThru -NoNewWindow `
+        -RedirectStandardOutput (Join-Path $ngfxOut 'ngfx-stdout.txt') -RedirectStandardError (Join-Path $ngfxOut 'ngfx-stderr.txt')
+} else {
+    $proc = Start-Process -FilePath $launch -ArgumentList $launchArgs -WorkingDirectory $launchDir -PassThru
+}
 # (Holding the handle keeps ExitCode readable once the process has exited.)
 $null = $proc.Handle
 

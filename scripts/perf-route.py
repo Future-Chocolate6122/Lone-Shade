@@ -73,7 +73,7 @@ def devlog(root):
     return Path(root) / "local-data" / "runtime" / "devlog"
 
 
-def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()):
+def views_script(root, levels, shots, gpuprofile=False, every=False, controls=(), only=0, dwell=VIEW_DWELL_S):
     """The deterministic route: each level loaded, the free camera put at each of the game's own
     screenshot positions in turn (`SetCameraPos`), a window of VIEW_DWELL_S seconds there once the
     area has streamed in, and a screenshot of each view: the same pictures every session, no
@@ -93,7 +93,9 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
     for w, l in levels:
         tag = f"{w}-{l}"
         views = list(enumerate(game_views(root, (w, l)), 1))
-        if not every and (w, l) in VIEWS_PICK:
+        if only:
+            views = [v for v in views if v[0] == only]
+        elif not every and (w, l) in VIEWS_PICK:
             views = [v for v in views if v[0] in VIEWS_PICK[(w, l)]]
         out += [
             f'print "dsport-route: level {tag}"',
@@ -115,7 +117,7 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
                 'print "dsport-frames: reset"',
                 # (`--ctl <view>:<command>`: a control command as the view's window begins.)
                 *[ctl(c) for v, c in controls if v == n],
-                f"wait {VIEW_DWELL_S:.1f}",
+                f"wait {dwell:.1f}",
                 f'print "dsport-frames: {tag} v{n:02d}"',
             ]
             if gpuprofile and k == (len(views) + 1) // 2:
@@ -183,7 +185,7 @@ def prepare(a):
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
     if a.views:
-        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls)
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, a.view, a.dwell)
     else:
         text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
@@ -345,6 +347,10 @@ def main():
     pp.add_argument("--gpuprofile", action="store_true")
     pp.add_argument("--views", action="store_true", help="the game's own screenshot positions, a fixed camera each, instead of walking")
     pp.add_argument("--all-views", action="store_true", help="with --views: every position, not VIEWS_PICK's")
+    # (One view held for a long window: a GPU Trace's fixed start time then falls inside it
+    # whatever the boot and the level load took, 2026-12-17.)
+    pp.add_argument("--view", type=int, default=0, help="with --views: only this view (its number in the game's list)")
+    pp.add_argument("--dwell", type=float, default=VIEW_DWELL_S, help="with --views: each view's window in seconds")
     pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins)")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)

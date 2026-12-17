@@ -1783,3 +1783,107 @@ Verificación del binario final, sin variables (20261217-225412, vistas): 25,17 
 (25 drenajes), DLSS, ningún `VK_ERROR_DEVICE_LOST`. Capturas frente a -224327: máximo 0,1 % de
 píxeles. Tests: `-p dsport` 139
 pasan, 0 fallan, 5 ignorados; `-p native` 51 pasan (50 + el test del censo).
+
+
+## Plan 2, tarea 5: por qué tardan los shaders, Nsight Graphics (2026-12-17, parte 1; trazas con DLSS bloqueadas)
+
+Pregunta: ¿en qué se van los ~22 ms de GPU por fotograma, programa a programa, y por qué paran
+los warps (memoria, sincronización, cálculo)?
+
+### Herramienta: `scripts/ngfx-frame.py`
+
+- La exportación automática de GPU Trace (`ngfx\BASE\*.xls`) solo trae el fotograma entero
+  (`GPUTRACE_FRAME.xls`, una métrica por línea); `GPUTRACE_REGIMES.xls` sale sin filas. Los
+  rangos se leen de la traza misma (`.ngfx-gputrace`) con el servidor de consultas de Nsight
+  Graphics 2026.4.1 (`ngfx-mcp.exe`, junto a `ngfx.exe`, por stdio): por cola, cada pipeline con
+  sus draws o dispatches y cada orden aparte (copias, limpiezas); las muestras de las métricas
+  (~5 µs cada una) y el perfilador de shaders (motivos de parada por shader y por línea de
+  SPIR-V).
+- Por grupo de rangos (los pipelines con los mismos módulos, p. ej. un programa de draws en
+  muchos estados): ms por fotograma con el tiempo repartido entre los rangos que coinciden en la
+  GPU, medias ponderadas de `sm__throughput`, VRAM, L2, L1TEX y warps activos, bytes por PCIe
+  y los motivos de parada de sus shaders.
+- Esta GPU (GB206, conjunto "Top-Level Triage") no exporta `dram__throughput` ni
+  `sm__warps_active`: se usan `dram__sectors` (porcentaje del pico de la VRAM) y la suma de los
+  cuatro contadores de warps activos (vértices, píxeles, las dos colas de cómputo).
+- Con `--spv <carpeta>` (el volcado `DS_NATIVE_SPV_DUMP`) nombra cada shader de cómputo por el
+  hash del programa del port, comparando los bytes del SPIR-V. Con `DS_NATIVE_LABELS=all` los
+  rangos `cs <hash>` también los nombrarían.
+- Cuidado con `pcie__write_bytes` con el perfilador de shaders: sus muestras salen de la GPU por
+  el PCIe (~3,7 GB/s en la traza de abajo), así que esa métrica mide sobre todo al perfilador.
+  Lo que entra a la GPU (anillo, subidas) es `pcie__read_bytes`.
+- Tests sin datos del juego: `python scripts\test_ngfx_frame.py` (6 pasan).
+- `perf-run.ps1`: `-RouteView <n> -RouteDwell <s>` (una sola vista de la ruta durante `s`
+  segundos, para que el arranque fijo de GPU Trace caiga dentro aunque el arranque y la carga
+  varíen 95-140 s) y la salida de `ngfx.exe` en `ngfx\ngfx-stdout.txt`.
+
+### Las trazas con DLSS, bloqueadas: contadores de la GPU solo para administrador
+
+Dos intentos (20261217-230924 y -231101, vista 15 sola, `-Ngfx '200000:3:noshader'`): Nsight
+conectó y cerró el juego a los ~10 s con `TARGET ERROR: GPU Performance Counters unavailable`.
+La sesión de Claude corre sin elevar (nivel de integridad medio) y el driver deja los contadores
+solo a administradores. La traza -152447 salió porque esa sesión estaba elevada. Ninguno de los
+dos cierres dejó DLSS marcado como roto (`dlss-left-out.txt` no apareció). No se reintentó
+más, para no seguir cerrando el juego en su primer minuto.
+
+Para seguir hace falta una de dos cosas, las dos del usuario: abrir la app de Claude como
+administrador, o activar en el Panel de control de NVIDIA "Permitir el acceso a los contadores
+de rendimiento de la GPU a todos los usuarios" (un ajuste del sistema).
+
+### Lectura orientativa de la traza -152447 (TAA, vista 6, relojes base)
+
+La única traza con datos es la de 20261217-152447: un fotograma de 46,6 ms con TAA (no DLSS),
+resolución nativa 2560x1440, relojes de la GPU fijados a los de base por Nsight, en la vista 6
+(la más pesada; arranque de la traza a los ~200 s, justo tras el `reset` de la v06). Sirve para
+el reparto y los motivos, no para los ms absolutos. Trae el perfilador de shaders (921.183
+muestras; su `REPRO_INFO.xls` lo da por activo).
+
+| Rango | ms | SM % | Warps % | Motivo dominante (shaders) | Qué es |
+| --- | --- | --- | --- | --- | --- |
+| `vkCmdCopyBuffer` (198) | 3,92 | 0,1 | - | (copia, sin shader) | anillo de registros y subidas, 22,9 MiB por el PCIe |
+| `b65ee39a31c6fa92` | 2,85 | 35 | 16 | WAIT 27 %, LGSB 23 %, SELECT 20 %, BRANCH 13 % | juego (plan 1: el más caro) |
+| `61c638df4c69edb5` | 2,47 | 39 | 22 | LGSB 40 %, WAIT 25 % | juego |
+| `cb83739fea041817` | 2,20 | 47 | 24 | WAIT 26 %, LGSB 18 %, SELECT 16 %, BRANCH 13 % (NOINST alto) | juego, lockstep con votos |
+| shader del port `0x686f29c8bcc1263b` (35) | 1,79 | 0,1 | 19 | LGSB 98 % (en los `OpStore` de la copia) | recogidas: copia de páginas por direcciones físicas |
+| shader del port `0x21a08563a73980a3` (100) | 0,95 | 1,6 | 2 | SHRTSB 39 %, LGSB 37 % | del port, 2,3 MiB leídos por el PCIe |
+| `vkCmdCopyImageToBuffer` | 0,90 | 0,0 | - | (copia) | del port |
+| `923c122b30d4a7d1` | 0,76 | 48 | 23 | LGSB 27 %, WAIT 24 % | juego |
+| `7761ec896045ec47` | 0,54 | 27 | 17 | LGSB 33 %, WAIT 22 % | juego |
+| `vkCmdCopyBufferToImage` | 0,53 | 0,0 | - | (copia) | subidas de texturas, 3,7 MiB |
+
+Draws: 4,60 ms en total, repartidos (el mayor, 0,31 ms); van al 44 % de SM y 43 % de warps,
+mejor que el cómputo. Por tipo: dispatches del juego 16,3 ms, draws 4,6, órdenes y shaders del
+port 8,4 (29 % del tiempo ocupado). Los 9 programas del juego de la tabla son los del catálogo
+del plan 1 (por bytes del SPIR-V): el orden coincide.
+
+**Por qué el SM va tan bajo** (17,9 % del fotograma trazado; 10,5-11,2 % las tuberías de ALU y
+FMA):
+
+1. La GPU está ocupada 29,4 de los 46,6 ms (63 %): el resto espera al port (más lento aún con la
+   traza).
+2. De lo ocupado, 8,4 ms (29 %) son trabajo del port casi sin cálculo: copias y dos shaders que
+   esperan a la memoria.
+3. En los programas del juego, el SM va al 39 % (dispatches) y 44 % (draws) con pocos warps:
+   un 25 % de los huecos de warps ocupados en el cómputo (registros: 168-255 por hilo, plan 1).
+   Con tan pocos warps no se tapa la latencia: en todo el fotograma, los warps muestreados están
+   parados un 36 % por memoria (long scoreboard, L1TEX) y un 16 % por dependencias de latencia
+   fija (wait). Solo un 10 % está emitiendo.
+
+**Líneas calientes frente a lo que supuso el plan 1** (5 programas más caros por muestras):
+
+- El coste está muy repartido: las 40 líneas más calientes de cada programa son solo un
+  20-45 % de sus muestras. Ninguna línea ni patrón concentra el tiempo.
+- Las paradas por memoria caen en el primer uso del resultado de un `OpImageFetch`: latencia de
+  textura. Delante va la cadena del recurso: índice leído del búfer de registros, descriptor y
+  lectura. No aparece como coste propio la "carga escalar repetida por carril": esas cargas son
+  parte de esa cadena y no se pueden separar sin el SASS.
+- Lockstep: en `cb83739fea041817` los votos (`OpAtomicOr` en LDS) y los saltos por carril
+  (`BRANCH`, 7-13 % de las muestras de los cuatro programas grandes) son visibles. Encaja con la
+  cota del plan 1 (~0,6 ms en los programas medidos) y queda como tarea propia (modelo de
+  carriles sin lockstep), como dice el plan.
+
+Decisión: ningún prototipo en esta parte. Ningún motivo es claro y corregible en el traductor
+con estos datos, y no son los de DLSS. Lo que más pesa, la latencia de textura con baja
+ocupación, depende de los registros, y el plan 1 ya probó las formas de traducción que los
+mueven. Quedan pendientes las trazas con DLSS en la vista 15 (`:noshader` y con el perfilador)
+para el catálogo definitivo con sus ms.

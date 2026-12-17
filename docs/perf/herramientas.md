@@ -65,6 +65,14 @@ juego. Lo que hizo falta para que funcione:
   del juego agotó el commit del PC (41 MiB libres) y el juego se paró (run 20261217-152054). Sin
   él (`:noshader`) la traza sale bien (run 20261217-152447, 144 MB). Para usarlo hace falta más
   commit: el archivo de paginación (pide al usuario).
+- Los contadores de la GPU solo los lee un administrador: sin la app de Claude elevada, Nsight
+  cierra el juego a los ~10 s con `GPU Performance Counters unavailable` (runs 20261217-230924 y
+  -231101). La salida de `ngfx.exe` queda en `ngfx\ngfx-stdout.txt`.
+- `-RouteView <n> -RouteDwell <s>`: una sola vista durante `s` segundos, para que el arranque por
+  tiempo de la traza caiga dentro.
+- `python scripts\ngfx-frame.py <run> [--spv local-data\spv]`: el fotograma de la exportación y
+  los rangos de la traza (por el servidor de consultas `ngfx-mcp.exe`): ms, métricas por unidad,
+  motivos de parada y líneas calientes de los shaders (plan 2, tarea 5 en `resultados.md`).
 
 **RenderDoc.** Captura de fotogramas para depurar fallos visuales: qué dibujo escribe qué píxel,
 con qué texturas y con qué estado. Puede chocar con las capas de Streamline/DLSS, así que mejor
