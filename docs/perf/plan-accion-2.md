@@ -26,7 +26,12 @@ Estado medido (vistas fijas, binario `7fb4c3e5`):
 - CPU del port por fotograma: recorrido (`native-walk`) ~11-12 ms y lister (`native-list`)
   ~11-12 ms, coste repartido; acelerar solo uno no acorta el fotograma.
 - Enlace PCIe 3.0 x8 (~6,3 GB/s útiles) con Resizable BAR activo (BAR1 de 8 GiB).
-- GPU Trace (run 20261217-152447): unidades de cálculo al ~10-11 % de su pico.
+- GPU Trace (run 20261217-152447, con TAA por error: orientativo): unidades de cálculo al
+  ~10-11 % de su pico.
+- Sin el límite de 60 (pareja 20261217-163144 / -162513, sección "El límite de 60 y el trabajo
+  real por fotograma"): el trabajo real es de ~17-21 ms en 5 de las 7 vistas y ~29 / ~37 ms en v01
+  / v06; el límite de 60 añade fotogramas de 50 y 67 ms que sin límite no existen (1 % bajo 15
+  frente a 34,5 fps).
 
 ## Global Constraints
 
@@ -68,6 +73,12 @@ Obligatorias en cada tarea (reglas del usuario en `C:\dev\Regaliant\CLAUDE.md`):
      45 GB: comprobar antes `(Get-CimInstance Win32_OperatingSystem).TotalVirtualMemorySize / 1MB`
      (en GB). Si no llega, el PC no se ha reiniciado tras ampliar el archivo de paginación: hacer
      el resto de la tarea y avisar en el informe.
+   - Trabajo real por vista: una sesión más sin límite de fps,
+     `-PcSettings @{ Setting_PC_FrameRateLimit = '2' }`; leer p50/p90/p99 de las líneas
+     `frames at 1-1 vNN` del log (los fotogramas caen en pasos de 4,17 ms del monitor de 240 Hz).
+   - Cada sesión debe usar DLSS: si su log dice `DLSS chosen, DLSS did not start`, no vale. No
+     cerrar nunca el juego a la fuerza en su primer minuto: el port marca entonces DLSS como roto
+     (`local-data\dlss-left-out.txt`) y usa TAA en las siguientes sesiones.
 9. El port borra las sesiones más antiguas a partir de 100: crear un archivo `KEEP` en cada
    carpeta de run citada en `resultados.md`.
 10. Cada tarea termina con tests pasando, su sección al final de `docs/perf/resultados.md` (con
@@ -79,7 +90,7 @@ Obligatorias en cada tarea (reglas del usuario en `C:\dev\Regaliant\CLAUDE.md`):
 
 ## Review Focus
 
-1. Datos viejos por la caché (tarea 2): reutilizar trabajo de un fotograma cuyo contenido de
+1. Datos viejos por la caché (tarea 3): reutilizar trabajo de un fotograma cuyo contenido de
    memoria cambió da objetos en sitios equivocados, parpadeos o texturas mal puestas. Lo esperado:
    imagen idéntica a la del control en cada pareja de capturas.
 2. Cambios de escena y cargas: la caché y los registros reutilizados deben invalidarse al cargar
@@ -87,14 +98,48 @@ Obligatorias en cada tarea (reglas del usuario en `C:\dev\Regaliant\CLAUDE.md`):
    esperado: sin fallos en la primera captura tras cada cambio.
 3. Tirones: la caché y la subida por diferencias no pueden añadir fotogramas de 40 ms o más
    (reconstrucciones caras en el fotograma que falla la caché). Lo esperado: ese recuento no sube.
-4. Cuelgues de GPU o pérdida del dispositivo con cambios del traductor (tarea 4). Lo esperado:
+4. Cuelgues de GPU o pérdida del dispositivo con cambios del traductor (tarea 5). Lo esperado:
    cero `VK_ERROR_DEVICE_LOST` en el log y sesiones que terminan normalmente.
 5. Memoria: lo que se cachee no debe crecer sin límite. Lo esperado: memoria comprometida del
    juego estable a lo largo de una sesión caminando (líneas `native exec: memory` del log).
 
 ---
 
-### Task 1: Cuánto trabajo se repite entre fotogramas (decide la tarea 2)
+### Task 1: El ritmo con el límite de 60 (fotogramas de 3 y 4 vblanks)
+
+**Indicador:** con el límite de 60, fotogramas de 3 o más vblanks (50 ms o más) por sesión, p99 y
+1 % bajo por vista. Hoy (run 20261217-163144): 144 de 50 ms y 157 de 66-67 ms; p99 de 50-67 ms en
+todas las vistas, cuando sin límite el p99 es de 21-42 ms. Meta: con límite, ningún fotograma más
+largo que el máximo de la misma vista sin límite redondeado al vblank siguiente.
+
+**Archivos:**
+- Modificar: `crates/runtime/src/hle/libs/videoout.rs` (hilo `vblank`, ritmo de los flips),
+  `crates/runtime/src/displayclock.rs` (reloj de pantalla), y si hace falta
+  `crates/runtime/src/native_rt/present.rs` (cadena de presentación, FIFO de 3 imágenes) y
+  `crates/runtime/src/gamestep.rs` (paso de juego, `tune pace_step`).
+
+**Interfaces:**
+- Produce: `DS_PACE_TRACE=1` (solo diagnóstico): una línea por flip durante las ventanas de la
+  ruta con, en ms desde el arranque, la petición de flip del juego, el vblank que la toma, la
+  entrega al presentador y el `vkQueuePresentKHR`, más el número de vblanks que ocupó.
+- Produce: la variable del arreglo, `DS_PACE_FIX=1`, y su resultado en `resultados.md`.
+
+- [ ] **Paso 1:** añadir `DS_PACE_TRACE=1`, sin coste si no está puesta. Tests `-p dsport`.
+- [ ] **Paso 2:** una sesión de vistas con límite y `DS_PACE_TRACE=1`. Para cada fotograma de 50
+  ms o más, en qué tramo se pierde el tiempo: el juego pide el flip tarde (trabajo), el flip
+  espera más de un vblank del temporizador, o la presentación espera (FIFO lleno, el temporizador
+  de 59,94 Hz frente al monitor a 239,99 Hz, el reloj de pantalla que no puede esperar los
+  vblanks del monitor con estado 0xc01e0006 en pantalla completa exclusiva).
+- [ ] **Paso 3:** prototipo `DS_PACE_FIX=1` que quite la causa dominante (p. ej. tomar el vblank
+  del presentador en lugar del temporizador propio, o no esperar un vblank más cuando el flip
+  llega tarde dentro del mismo intervalo). Sin cambiar la velocidad del juego (`pace_step`).
+- [ ] **Paso 4:** restricción 5 con límite de 60, añadiendo a (a) el recuento de fotogramas de 3
+  o más vblanks y el 1 % bajo; caminando, lo mismo. Capturas por parejas.
+
+**Hecho cuando:** causa de los fotogramas de 3-4 vblanks medida, arreglo mantenido o revertido y
+documentado; tests; commit.
+
+### Task 2: Cuánto trabajo se repite entre fotogramas (decide la tarea 3)
 
 **Indicador:** porcentaje del trabajo del recorrido y del lister que procesa órdenes idénticas a
 las del fotograma anterior.
@@ -105,7 +150,7 @@ las del fotograma anterior.
 
 **Interfaces:**
 - Produce: la variable `DS_NATIVE_CMD_REUSE=1` (solo diagnóstico) y una línea de log cada 600
-  flips con este formato fijo, que la tarea 2 usará para comparar:
+  flips con este formato fijo, que la tarea 3 usará para comparar:
   `native shadow: reuse over the last 600 flips: chunks {a}/{b} ({p}%), dwords {c}/{d} ({q}%),
   commands same stream {e}/{f} ({r}%), same record {g}/{f} ({s}%), walk ms on same-stream
   chunks {h} of {i} ({t}%)`.
@@ -133,7 +178,7 @@ las del fotograma anterior.
 **Hecho cuando:** las dos líneas medidas en vistas y caminando, la decisión escrita con la
 regla, tests pasando, commit.
 
-### Task 2: Caché del recorrido para fragmentos repetidos (o, con "caché: no", recorrido y lister a la vez)
+### Task 3: Caché del recorrido para fragmentos repetidos (o, con "caché: no", recorrido y lister a la vez)
 
 **Indicador:** `p2_walk_ms`, CPU del recorrido y del lister por fotograma, y ms por fotograma.
 
@@ -142,9 +187,9 @@ regla, tests pasando, commit.
 - Modificar si hace falta: `crates/runtime/src/native_rt/exec.rs` (`Front`).
 
 **Interfaces:**
-- Consume: la decisión y la línea de la tarea 1.
+- Consume: la decisión y la línea de la tarea 2.
 - Produce: `DS_NATIVE_WALK_CACHE=1` y, por cada envío, el contador `walk cache: hits {n} misses
-  {m}` en la línea de estado del recorrido; la tarea 3 lo usa para saber qué registros no
+  {m}` en la línea de estado del recorrido; la tarea 4 lo usa para saber qué registros no
   cambiaron.
 
 Rama "caché: sí":
@@ -177,7 +222,7 @@ Rama "caché: no":
 
 **Hecho cuando:** prototipo medido, mantenido o revertido y documentado; tests pasando; commit.
 
-### Task 3: Menos datos por el PCIe: el anillo de registros
+### Task 4: Menos datos por el PCIe: el anillo de registros
 
 **Indicador:** MiB por fotograma copiados del anillo (línea de copias de la tarea 4 del plan 1,
 `sub_lead_ms`) y `gpu_busy_cal_ms`.
@@ -188,7 +233,7 @@ Rama "caché: no":
   desde el front.
 
 **Interfaces:**
-- Consume: con "caché: sí", los registros reutilizados de la tarea 2 (`walk cache: hits`).
+- Consume: con "caché: sí", los registros reutilizados de la tarea 3 (`walk cache: hits`).
 - Produce: `DS_NATIVE_RING_DELTA=1` y en la línea de copias `ring: copied {x} MiB, kept {y} MiB`.
 
 - [ ] **Paso 1:** medir de qué se compone el anillo por fotograma: bytes por tipo de registro
@@ -200,13 +245,13 @@ Rama "caché: no":
   copiar solo los que cambian. Test unitario de que el contenido final del anillo en GPU es igual
   con y sin delta para una secuencia de dos fotogramas con cambios parciales.
 - [ ] **Paso 3:** tests y validación con la restricción 5. Recordar que en el plan 1 quitar la
-  copia no acortó el fotograma mientras el recorrido y el lister limitaban: si la tarea 2 no
+  copia no acortó el fotograma mientras el recorrido y el lister limitaban: si la tarea 3 no
   los acortó, documentar el resultado aunque los fps no se muevan y medir `gpu_busy_cal_ms`.
 
 **Hecho cuando:** composición del anillo medida, prototipo medido, mantenido o revertido;
 tests; commit.
 
-### Task 4: Por qué tardan los shaders: perfilador de Nsight Graphics
+### Task 5: Por qué tardan los shaders: perfilador de Nsight Graphics
 
 **Indicador:** ms de GPU por programa y motivo de las paradas (memoria, sincronización, cálculo).
 
@@ -236,7 +281,7 @@ tests; commit.
 **Hecho cuando:** catálogo con motivos documentado, cada prototipo medido y decidido; tests;
 commit.
 
-### Task 5: Tirones de las páginas retenidas en el recorrido
+### Task 6: Tirones de las páginas retenidas en el recorrido
 
 **Indicador:** fotogramas de 40 ms o más caminando, y fallos de página del hilo `native-walk`.
 

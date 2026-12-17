@@ -1332,3 +1332,49 @@ y 37,5 fps (fotogramas) con 51,2 % en un vblank; las tres sin línea temporal, -
 -144611, 37,9, 38,3 y 37,8 fps con 52,8 % (control -140215: 38,0 fps y 52,8 %). Capturas frente a
 -140215 con un máximo de 0,3 % de píxeles. Pruebas: `-p dsport` 137 pasan, 0 fallan, 5
 ignoradas; `-p native` 50 pasan.
+
+## El límite de 60 y el trabajo real por fotograma (2026-12-17)
+
+Pregunta: la documentación del port dice que en ciertas pantallas el juego muestra 60. ¿Cuánto
+dura de verdad cada fotograma sin la rejilla de 60 Hz?
+
+Equipo: monitor 2560x1440 a 239,99 Hz, juego en pantalla completa exclusiva
+(`Setting_PC_WindowMode = 2`; el presentador propio la muestra sin bordes). En el log: "variable
+refresh (`tune vrr` 2): taken as off; ... no driver answer", y el reloj de pantalla no puede
+esperar los vblanks del monitor (estado 0xc01e0006), así que el vblank del juego va con su propio
+temporizador de 59,94 Hz (o de 240 Hz sin límite). La frase de la documentación (48 o 55 fps en
+ventana a 144 o 165 Hz) es de ritmo de presentación: este monitor (4 × 60) no tiene ese problema.
+
+Pareja de vistas fijas con DLSS, consecutiva, binario `aedba08f` (= `7fb4c3e5` en código):
+20261217-163144 con el límite de 60 (control) y 20261217-162513 con `-PcSettings @{
+Setting_PC_FrameRateLimit = '2' }` (Uncapped). Sin límite el juego ya no se cierra al cargar
+(el cierre del 2026-12-16, run 20261216-110656, no se repite). Sin límite los fotogramas caen en
+la rejilla de 240 Hz (pasos de 4,17 ms), así que su duración es casi la real.
+
+| Vista | Límite 60: fps, p50 / p99 ms | Sin límite: fps, p50 / p90 / p99 ms |
+| --- | --- | --- |
+| v01 | 31,7, 33,5 / 66,5 | 34,6, 29,0 / 33,0 / 33,5 |
+| v02 | 39,3, 17,0 / 66,9 | 44,2, 21,0 / 25,0 / 29,0 |
+| v06 | 24,8, 33,5 / 67,0 | 26,7, 37,5 / 41,5 / 42,0 |
+| v08 | 48,7, 16,6 / 66,6 | 57,4, 16,5 / 20,6 / 21,0 |
+| v10 | 44,3, 17,0 / 50,0 | 48,0, 21,0 / 21,1 / 25,0 |
+| v13 | 47,3, 16,9 / 50,0 | 52,5, 20,5 / 21,0 / 25,0 |
+| v15 | 39,8, 17,0 / 66,5 | 43,8, 21,0 / 25,0 / 29,0 |
+| Sesión | 37,5 fps; 1 % bajo 15,0 | 41,4 fps; 1 % bajo 34,5 |
+
+Lo que dice (una pareja; las diferencias son mucho mayores que el ruido de ±0,4 fps):
+
+- El trabajo real por fotograma es de ~17-21 ms en cinco de las siete vistas (v02, v08, v10,
+  v13, v15): les faltan 1-5 ms para entrar en un vblank, no los ~10 que sugiere la media de
+  ~26 ms con límite (que incluye la espera al siguiente vblank). Las vistas pesadas, v01
+  (~29 ms) y v06 (~37 ms), están lejos.
+- El límite de 60 añade fotogramas de 3 y 4 vblanks (50 y 67 ms) que sin límite no existen: en la
+  sesión con límite hay 603 tirones (144 de 50 ms y 157 de 66-67 ms, casi todos sin causa larga
+  anotada) frente a 77 sin límite. Ese ritmo, no el trabajo, es lo que hunde el 1 % bajo a 15 fps.
+- Con VRR (G-SYNC o FreeSync) activo, el port mostraría cada fotograma a su tiempo real con el
+  límite de 60, como en la fila "sin límite" pero sin pasar de 60. El port no ha podido saber si
+  este monitor lo tiene.
+
+Consecuencia para el plan 2: se añade antes que nada una tarea para el ritmo con límite de 60
+(los fotogramas de 3-4 vblanks), y el objetivo de trabajo pasa a medirse por vista con el
+p50/p90 sin límite.
