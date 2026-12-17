@@ -75,6 +75,27 @@ static RIPS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 /// The first error met (for the census's line).
 static FIRST_ERR: Mutex<Option<String>> = Mutex::new(None);
 
+/// `DS_NATIVE_HOLD_FAULT_LOG=1` (plan 2 task 6, diagnosis; off by default): each fault the service
+/// answered kept as (the fault's time on the log's clock in ms, its thread's id, the page, the
+/// wait from the fault to the resume in ns), for the executor to log a line each (`take_faults`;
+/// the service writes no log line itself), for `scripts/hold-faults.py` to cross with the frames:
+/// walking, the walk's 7-9 faults a session fall at the level's load and 5 of 24 in a frame of
+/// 40 ms or more, waiting ~1 ms (at most 7.05), runs 20261217-233048, -233927 and -234639.
+pub fn fault_log_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_HOLD_FAULT_LOG").ok().as_deref() == Some("1"))
+}
+
+/// The faults kept for `fault_log_on`, at most `FAULT_KEEP` between two takes (the executor takes
+/// them every flip; more would be a loading screen's, the rest counted in the census).
+static FAULTS: Mutex<Vec<(f64, u32, u64, u64)>> = Mutex::new(Vec::new());
+const FAULT_KEEP: usize = 4096;
+
+/// The faults kept since the last call (`fault_log_on`), oldest first.
+pub fn take_faults(out: &mut Vec<(f64, u32, u64, u64)>) {
+    out.append(&mut FAULTS.lock());
+}
+
 fn add(i: usize, v: u64) {
     N[i].fetch_add(v, Ordering::Relaxed);
 }
@@ -119,7 +140,8 @@ pub fn start(rel: ::native::exec::Releaser, base: u64) -> bool {
 
 /// The service: the host's requests taken, their pages released, their threads resumed. It
 /// writes no log line (a thread it waits for could hold the log's lock), reads no guest memory,
-/// and takes no lock but `STATE` and, inside a release, `QUEUE_LOCK` and the arming's.
+/// and takes no lock but `STATE` and, inside a release, `QUEUE_LOCK` and the arming's (and the
+/// census's own leaves, `RIPS` and `FAULTS`, whose holders take nothing else).
 fn serve() {
     let mut reqs: Vec<crate::hosted::HeldRequest> = Vec::new();
     let mut pages: Vec<u64> = Vec::new();
@@ -161,6 +183,12 @@ fn serve() {
                 Ok(ns) => {
                     add(9, ns);
                     N[10].fetch_max(ns, Ordering::Relaxed);
+                    if fault_log_on() {
+                        let mut f = FAULTS.lock();
+                        if f.len() < FAULT_KEEP {
+                            f.push((crate::log::elapsed_ms() - ns as f64 / 1e6, r.tid, r.page, ns));
+                        }
+                    }
                 }
                 Err(_) => add(12, 1),
             }

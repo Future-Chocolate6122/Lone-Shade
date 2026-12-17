@@ -1887,3 +1887,62 @@ con estos datos, y no son los de DLSS. Lo que más pesa, la latencia de textura 
 ocupación, depende de los registros, y el plan 1 ya probó las formas de traducción que los
 mueven. Quedan pendientes las trazas con DLSS en la vista 15 (`:noshader` y con el perfilador)
 para el catálogo definitivo con sus ms.
+## Plan 2, tarea 6: fallos del recorrido en páginas retenidas y tirones (2026-12-17, sin prototipo)
+
+Pregunta: con `DS_NATIVE_HOLD_FRONT_PAGES` (por defecto desde `e1d2123f`) el recorrido
+(`native-walk`) falla en páginas retenidas ~14 veces por sesión y los fotogramas de 40 ms o más
+caminando subieron un poco en las dos parejas del plan 1 (+2 % y +6 %, sin separarse del ruido).
+¿Caen esos fallos en los fotogramas largos?
+
+**Registro** (`DS_NATIVE_HOLD_FAULT_LOG=1`, apagado por defecto): el servicio de liberación
+guarda cada fallo que atiende (hora del fallo en el reloj del log, hilo, página y espera hasta
+reanudar el hilo) y el ejecutor escribe en cada flip una línea por fallo, `held page fault: t
+<ms> thread <nombre> page <dirección> waited <ms>` (el servicio no escribe en el log: un hilo que
+espera podría tener su cerrojo). Sin la variable, una lectura en caché por fallo y otra por flip.
+Script nuevo `scripts/hold-faults.py <run>`: cruza cada fallo (su parada, de t a t + espera) con
+los fotogramas de 40 ms o más de las líneas `hitch:` (los de `perf-report.py`), marca los que
+caen en una ventana de presión de VRAM o tras una ronda de drenaje de slab (tarea 1) y, si el log
+tiene líneas `pace:` (`DS_PACE_TRACE=1`), repite el cruce con todos los fotogramas, porque una
+línea `hitch:` necesita 1,5 veces la mediana de los últimos 60 y en la carga del nivel (mediana
+~29-33 ms) un fotograma de 45 ms no la tiene.
+
+Tres sesiones caminando (`-Route 1-1 -RouteMinutes 4`, binario `a2737bbe` + el registro, DLSS
+Calidad en todas, ningún `VK_ERROR_DEVICE_LOST`); la tercera, además con `DS_PACE_TRACE=1`:
+
+| Sesión | Presión (drenajes) | Fotogramas de 40 ms o más (en presión) | Fallos del recorrido | En un fotograma de 40 ms o más | Espera del recorrido: total, máxima | Cuándo |
+| --- | --- | --- | --- | --- | --- | --- |
+| -233048 | 252 s (70) | 456 (409) | 9 | 1 (en presión) | 6,2 ms, 1,02 | 7 entre 70,8 y 73,6 s; 289,7 y 319,6 s |
+| -233927 | 25 s (7) | 112 (42) | 7 | 2 (sin presión) | 11,7 ms, 7,05 | 71,9-75,5 s |
+| -234639 | 28 s (8) | 86 | 8 | 2 (sin presión; con todos los fotogramas, igual) | 11,7 ms, 4,44 | 70,6-73,4 s |
+
+- Regla de la tarea (al menos la mitad de los fallos del recorrido en un fotograma de 40 ms o
+  más): 1 de 9, 2 de 7 y 2 de 8; 5 de 24 en total (21 %). No se cumple: sin prototipo
+  `DS_NATIVE_HOLD_SKIP_WALK`.
+- Los 4 fallos que coinciden caen de dos en dos en un único fotograma de la carga del nivel (250
+  y 234 ms, a los 3-4 s de la ruta, `GPU wait`), con esperas de 0,5-7 ms: no lo causan. El
+  quinto (-233048, 319,6 s) es un fotograma de 50 ms dentro de la ventana de presión, con 0,45 ms
+  de espera.
+- Casi todos los fallos del recorrido son de los primeros ~6 s de la ruta (la carga del nivel),
+  como vio el plan 1 con los contadores; solo -233048 tiene dos más tarde. Todos son páginas del
+  búfer de 4 MiB del juego en 0x1007b00000 (el que motivó la regla de `e1d2123f`), y cada página
+  se libera una vez (varios hilos pueden pararse en ella a la vez). Los hilos de registros (`native-records`, `native-records2`) fallan en las mismas
+  páginas a la vez que el recorrido (6-10 cada uno por sesión, esperas de hasta 6 ms).
+- Con todos los fotogramas (-234639, líneas `pace:` de 68,1 a 79,5 s, que cubren todos sus fallos
+  del recorrido) sale lo mismo que con las líneas `hitch:`: 2 de 8. En esta ruta no hay fotogramas
+  largos que las líneas `hitch:` se salten justo donde falla el recorrido.
+- Por azar: los fotogramas de 40 ms o más ocupan el 6,8 % (-233048) y el 1,8 % (-233927) del
+  tiempo de la ruta, y el 5,4 y el 9,1 % de sus primeros 12 s. Que 5 de 24 fallos coincidan es
+  algo más que eso porque los fallos van en ráfagas dentro de la carga, donde hay fotogramas de
+  más de 200 ms.
+
+**Cierre de la duda del plan 1.** Los fallos del recorrido no explican la subida de tirones
+caminando de `e1d2123f`: son ~8 por sesión, casi todos en la carga del nivel, con ~1 ms de espera
+típica (máximo 7 ms, ~12 ms en total por sesión), y solo 5 de 24 tocan un fotograma de 40 ms o más,
+que ya era largo por otra causa. Las dos parejas del plan 1 (-105426 / -110140 y -110846 / -111606)
+tuvieron además la misma presión de VRAM (365 / 358 s y 370 / 360 s, 99-100 drenajes), así que la
+presión tampoco separa control y prueba: la subida de +2 % y +6 % queda como ruido. Lo que sí
+mueve los fotogramas de 40 ms o más caminando es la presión (456 con 252 s de presión frente a
+86-112 con 25-28 s), como mostró la tarea 1.
+
+Tests: `-p dsport` 139 pasan, 0 fallan, 5 ignorados (no se tocó `native`);
+`python scripts/test_hold_faults.py`, 4 pasan.

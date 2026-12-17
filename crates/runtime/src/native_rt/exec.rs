@@ -2530,6 +2530,29 @@ fn hold_front_pages() -> bool {
     *ON.get_or_init(|| std::env::var("DS_NATIVE_HOLD_FRONT_PAGES").ok().as_deref() != Some("0"))
 }
 
+/// `DS_NATIVE_HOLD_FAULT_LOG=1` (`hold::fault_log_on`, plan 2 task 6): a line for each fault on a
+/// held page the release service answered since the last flip, `held page fault: t <ms> thread
+/// <name> page <address> waited <ms>` (t on the log's clock, at the fault; the thread's name as
+/// its description gives it, blanks as `_`, or `tid<id>` without one), for
+/// `scripts/hold-faults.py` to cross with the frames.
+fn hold_fault_lines() {
+    static NAMES: parking_lot::Mutex<Option<HashMap<u32, String>>> = parking_lot::Mutex::new(None);
+    let mut v = Vec::new();
+    super::hold::take_faults(&mut v);
+    if v.is_empty() {
+        return;
+    }
+    let mut names = NAMES.lock();
+    let names = names.get_or_insert_with(HashMap::new);
+    for (t, tid, page, ns) in v {
+        let name = names.entry(tid).or_insert_with(|| {
+            let d = crate::guestprof::thread_description(tid);
+            if d.trim().is_empty() { format!("tid{tid}") } else { d.split_whitespace().collect::<Vec<_>>().join("_") }
+        });
+        crate::info!("held page fault: t {t:.1} thread {name} page {page:#x} waited {:.2}", ns as f64 / 1e6);
+    }
+}
+
 /// `DS_NATIVE_WB_OWNERS=1` (the holds' census) and `hold_front_pages`: the pages of the span (from `MARKS_BASE`, a bit
 /// each) the front read in the MiBs `clear_hold` watches or found read.
 fn front_read_pages() -> &'static [AtomicU64] {
@@ -18584,6 +18607,9 @@ impl Run {
     /// and not written since its copy, under an import 60 flips old or more (protecting a new
     /// import's pages lost main's device), armed (the hold's own check); turned off, all released.
     fn hold_flip(&mut self, hold_on: bool, clears: bool) {
+        if super::hold::fault_log_on() {
+            hold_fault_lines();
+        }
         if !hold_on {
             if super::hold::held_now() > 0 {
                 let n = super::hold::release_all();
