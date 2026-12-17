@@ -116,6 +116,54 @@ struct Flip {
     ticket: u64,
     /// The native line's tag of the flip packet (`native_rt::compare`; 0: none).
     tag: u64,
+    /// `DS_PACE_TRACE=1` only (0 otherwise): when the title handed over the submission holding
+    /// the flip, when the flip was queued and when it became ready, in microseconds of the log's
+    /// clock (`pace_us`).
+    hand_us: u64,
+    queued_us: u64,
+    ready_us: u64,
+}
+
+/// `DS_PACE_TRACE=1` (diagnosis): a `pace:` line for every flip shown during the route's frame
+/// windows (`dsport-frames: reset` to the window's name), with the times of the flip's way to
+/// the screen: the title's hand-over of the submission holding it, its queueing and readiness,
+/// the vblank tick that took it, and the presenter's `vkQueuePresentKHR`. Off: one cached load
+/// per flip.
+pub fn pace_trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_PACE_TRACE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// A route's frame window is open (`hle::kernel::fs`, `dsport-frames:`): `DS_PACE_TRACE` lines
+/// are written.
+pub static PACE_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Now on the log's clock, in microseconds (the times of `DS_PACE_TRACE`'s lines).
+pub fn pace_us() -> u64 {
+    (crate::log::elapsed_ms() * 1000.0) as u64
+}
+
+/// Instant `t` on the log's clock, in microseconds.
+fn pace_us_at(t: Instant) -> u64 {
+    let now = Instant::now();
+    let us = pace_us();
+    if t <= now { us.saturating_sub((now - t).as_micros() as u64) } else { us + (t - now).as_micros() as u64 }
+}
+
+/// `DS_PACE_TRACE`: when the title handed over the submission holding reserved flip `ticket`
+/// (the native crate's clock, `native::exec::clock_ns`), noted before its `commit_flip`.
+pub fn note_flip_hand(ticket: u64, hand_ns: u64) {
+    if hand_ns == 0 {
+        return;
+    }
+    // (The two clocks are Instants from different epochs: their offset taken now.)
+    let off = pace_us() as i64 - (::native::exec::clock_ns() / 1000) as i64;
+    let hand_us = ((hand_ns / 1000) as i64 + off).max(0) as u64;
+    if let Some(p) = PORT.lock().as_mut()
+        && let Some(f) = p.pending.iter_mut().find(|f| f.ticket == ticket)
+    {
+        f.hand_us = hand_us;
+    }
 }
 
 pub struct Port {
@@ -331,6 +379,8 @@ fn vblank_thread() {
         let mut show: Option<DisplayBuffer> = None;
         let mut show_tag = 0u64;
         let mut flipped = None;
+        // (`DS_PACE_TRACE`: the flip shown now, its line written after its present.)
+        let mut traced: Option<PaceRec> = None;
         {
             let mut g = PORT.lock();
             let Some(p) = g.as_mut() else { continue };
@@ -405,6 +455,9 @@ fn vblank_thread() {
             let due = if grid { tick && p.vblanks - p.last_flip_vblank >= interval } else { now + Duration::from_micros(50) >= last_flip + pace };
             if p.pending.front().is_some_and(|f| f.ready) && due {
                 let f = p.pending.pop_front().unwrap();
+                if pace_trace() && PACE_WINDOW.load(std::sync::atomic::Ordering::Relaxed) {
+                    traced = Some(PaceRec { n: p.count + 1, hand: f.hand_us, queued: f.queued_us, ready: f.ready_us, tick: pace_us_at(if tick { tick_at } else { now }), on_tick: tick, vblank: p.vblanks, since: p.vblanks - p.last_flip_vblank, queued_after: p.pending.len(), interval });
+                }
                 p.current = f.index;
                 p.count += 1;
                 p.flip_arg = f.arg;
@@ -476,9 +529,62 @@ fn vblank_thread() {
             maybe_screenshot(&b, n);
             crate::gpu::vk::framewatch::SHOWN_FLIP.store(n as u64, std::sync::atomic::Ordering::Relaxed);
             crate::displayclock::note_present();
+            let handed = if traced.is_some() { pace_us() } else { 0 };
             present_buffer(&b, show_tag);
+            if let Some(r) = traced.take() {
+                pace_line(&r, handed);
+            }
+        }
+        if let Some(r) = traced {
+            pace_line(&r, 0);
         }
     }
+}
+
+/// A flip shown during a frame window (`DS_PACE_TRACE`): its times on the log's clock in
+/// microseconds (0: not known), the vblank tick that took it, the title's vblanks since the
+/// flip before it and the flips still queued.
+struct PaceRec {
+    n: u64,
+    hand: u64,
+    queued: u64,
+    ready: u64,
+    tick: u64,
+    on_tick: bool,
+    vblank: u64,
+    since: u64,
+    queued_after: usize,
+    interval: u64,
+}
+
+/// Writes `DS_PACE_TRACE`'s line for flip `r` (`handed`: when the vblank thread handed its
+/// picture to the presenter, 0 none), with the presenter's last present (`native_rt::present`).
+fn pace_line(r: &PaceRec, handed: u64) {
+    let ms = |us: u64| if us == 0 { "-".to_string() } else { format!("{:.2}", us as f64 / 1000.0) };
+    let shown = if handed == 0 {
+        "no picture".to_string()
+    } else {
+        match crate::native_rt::present::pace_last() {
+            Some((pic, start, end)) if start >= handed => format!("picture of flip {pic}, vkQueuePresentKHR {}-{}", ms(start), ms(end)),
+            _ => "no new picture presented".to_string(),
+        }
+    };
+    crate::info!(
+        "pace: flip {} hand {} queued {} ready {} tick {}{} (vblank {}, {} after the last flip, at least {} apart; {} queued) presenter {} {}; done {}",
+        r.n,
+        ms(r.hand),
+        ms(r.queued),
+        ms(r.ready),
+        ms(r.tick),
+        if r.on_tick { "" } else { " (off a tick)" },
+        r.vblank,
+        r.since,
+        r.interval,
+        r.queued_after,
+        ms(handed),
+        shown,
+        ms(pace_us())
+    );
 }
 
 fn port<R>(handle: i32, f: impl FnOnce(&mut Port) -> R) -> Result<R, i32> {
@@ -512,7 +618,8 @@ pub fn submit_flip(handle: i32, index: i32, arg: i64, tag: u64) -> i32 {
             QUEUE_FULL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return ERR_FLIP_QUEUE_FULL;
         }
-        p.pending.push_back(Flip { index, arg, submit_tsc: unsafe { core::arch::x86_64::_rdtsc() }, ready: true, ticket: 0, tag });
+        let at = if pace_trace() { pace_us() } else { 0 };
+        p.pending.push_back(Flip { index, arg, submit_tsc: unsafe { core::arch::x86_64::_rdtsc() }, ready: true, ticket: 0, tag, hand_us: 0, queued_us: at, ready_us: at });
         PENDING_MAX.fetch_max(p.pending.len() as u64, std::sync::atomic::Ordering::Relaxed);
         QUEUED_FLIP.store(p.count as u64 + p.pending.len() as u64, std::sync::atomic::Ordering::Relaxed);
         FLIP_READY.wake();
@@ -536,7 +643,8 @@ pub fn reserve_flip(handle: i32, index: i32, arg: i64, tag: u64) -> Result<u64, 
             return Err(ERR_FLIP_QUEUE_FULL);
         }
         let ticket = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        p.pending.push_back(Flip { index, arg, submit_tsc: unsafe { core::arch::x86_64::_rdtsc() }, ready: false, ticket, tag });
+        let at = if pace_trace() { pace_us() } else { 0 };
+        p.pending.push_back(Flip { index, arg, submit_tsc: unsafe { core::arch::x86_64::_rdtsc() }, ready: false, ticket, tag, hand_us: 0, queued_us: at, ready_us: 0 });
         PENDING_MAX.fetch_max(p.pending.len() as u64, std::sync::atomic::Ordering::Relaxed);
         QUEUED_FLIP.store(p.count as u64 + p.pending.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(ticket)
@@ -550,6 +658,9 @@ pub fn commit_flip(ticket: u64) {
     if let Some(p) = g.as_mut() {
         if let Some(f) = p.pending.iter_mut().find(|f| f.ticket == ticket) {
             f.ready = true;
+            if pace_trace() {
+                f.ready_us = pace_us();
+            }
             FLIP_READY.wake();
         }
     }

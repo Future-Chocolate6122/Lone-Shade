@@ -6609,6 +6609,9 @@ fn guest_send(dev: ash::Device, sem: ash::vk::Semaphore, v: u64, acts: Vec<Guest
                                 if COMMIT_LOG.fetch_add(1, Ordering::Relaxed) < 60 {
                                     crate::info!("native exec: alone mode: flip ticket {t} committed (the GPU passed {v})");
                                 }
+                                if crate::hle::libs::videoout::pace_trace() {
+                                    crate::hle::libs::videoout::note_flip_hand(t, hand[0]);
+                                }
                                 crate::hle::libs::videoout::commit_flip(t)
                             }
                             // (Main's stand-in for the hardware counters: every bank reported as
@@ -8089,6 +8092,19 @@ static MIRROR_PROPOSED: parking_lot::Mutex<Vec<(u64, Vec<u64>)>> = parking_lot::
 /// The mirror's pages proposed for giving back that the walk kept for holding the executor's
 /// results (`Front::begin`).
 static MIRROR_KEPT_OWN: AtomicU64 = AtomicU64::new(0);
+
+/// `DS_PACE_FIX=0` (A/B): under video memory's pressure the slab to drain is the emptiest, as
+/// before 2026-12-17. On (default): the one whose textures used in the last `keep` flips hold
+/// the fewest bytes, then the emptiest (`Reg::evict_slabs`): a drain round gives back what is in
+/// use only where no slab is without it, and those textures are made and filled again in the
+/// frame after the round. Under the 60 cap a flip of 3 or more vblanks followed 85 % of the
+/// rounds (run 20261217-171623); with the choice by use, 3 pairs of fixed views 1.4-2.8 ms a flip
+/// shorter and the flips of 3 or more vblanks 241-280 against 389-503 (runs 20261217-180156 to
+/// -182333, docs/perf/resultados.md 2026-12-17).
+pub(crate) fn pace_fix() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_PACE_FIX").ok().as_deref().map(str::trim) != Some("0"))
+}
 
 /// Every frame drawn: the mirror's pages the walk has not touched for long given back
 /// (`DS_NATIVE_EXEC_MIRROR_TRIM=0`: kept). Off at first: at the gate it unbound ~84,000 pages
@@ -20854,6 +20870,10 @@ impl Run {
                             let (sn, sb) = lx.img.evict_slabs(&mut lx.ex, keep, 64 << 20, 64);
                             self.stats.drain_stuck = drain_first && sn == 0;
                             tp[1] += te.elapsed();
+                            // (`DS_PACE_TRACE`: the round beside the flips' lines.)
+                            if crate::hle::libs::videoout::pace_trace() && crate::hle::libs::videoout::PACE_WINDOW.load(Ordering::Relaxed) {
+                                crate::info!("pace: eviction round at the executor's flip {}: {n} textures given back ({} MiB), {sn} images of a slab drained ({} MiB), {:.2} ms; at {:.2}", self.flips, b >> 20, sb >> 20, te.elapsed().as_secs_f64() * 1e3, crate::hle::libs::videoout::pace_us() as f64 / 1e3);
+                            }
                             if sn > 0 && (self.stats.evict_rounds % 10 == 0 || self.k.sync().img.stats.slab_drained == sn) {
                                 let lx = self.k.sync();
                                 let st = &lx.img.stats;
@@ -20946,6 +20966,9 @@ impl Run {
                                 }
                             }
                             tp[2] += tm.elapsed();
+                            if crate::hle::libs::videoout::pace_trace() && crate::hle::libs::videoout::PACE_WINDOW.load(Ordering::Relaxed) {
+                                crate::info!("pace: mirror trim at the executor's flip {} (pages untouched for {keep_m} flips), {:.2} ms; at {:.2}", self.flips, tm.elapsed().as_secs_f64() * 1e3, crate::hle::libs::videoout::pace_us() as f64 / 1e3);
+                            }
                         }
                     }
                     EXEC_IMAGE_BYTES.store(self.k.sync().ex.images.bytes, Ordering::Relaxed);
@@ -22078,8 +22101,14 @@ impl Lister {
         let r = self.ex.flush();
         self.ok(r);
         let t = Instant::now();
+        let from = if videoout::pace_trace() { videoout::pace_us() } else { 0 };
         let free = videoout::wait_buffer_free(handle, index, t + Duration::from_secs(1));
         let us = t.elapsed().as_micros() as u64;
+        // (`DS_PACE_TRACE`: the lister held by the title's wait for a display buffer, beside the
+        // flips' lines.)
+        if from != 0 && videoout::PACE_WINDOW.load(Ordering::Relaxed) {
+            crate::info!("pace: display buffer wait for buffer {index} at the lister's flip {}: {:.2}-{:.2}", self.flips, from as f64 / 1e3, videoout::pace_us() as f64 / 1e3);
+        }
         SAFE_WAITS[0].fetch_add(1, Ordering::Relaxed);
         SAFE_WAITS[1].fetch_add(us, Ordering::Relaxed);
         if !free && !crate::gpu::shutting_down() {

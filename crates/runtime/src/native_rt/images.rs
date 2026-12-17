@@ -3642,9 +3642,20 @@ impl Reg {
                 if held.saturating_sub(used) < ::native::exec::SLAB_BYTES + floor {
                     return (0, 0);
                 }
+                // (By the bytes of its textures used in the last `keep` flips first, those a drain
+                // makes and fills again at their next use, all in the frame after the round, then
+                // the emptiest; `DS_PACE_FIX=0`: the emptiest, as before 2026-12-17. Under the 60
+                // cap a flip of 3 or more vblanks followed 85 % of the rounds, run
+                // 20261217-171623; `exec::pace_fix`.)
+                let by_use = super::exec::pace_fix();
+                let mut in_use: HashMap<u32, u64> = HashMap::default();
                 let mut per: HashMap<u32, (u64, bool)> = HashMap::default();
                 for (k, img) in &self.images {
+                    let used = by_use && self.last_use(k) + keep >= now;
                     for (s, _, size) in img.n.slab_ranges() {
+                        if used {
+                            *in_use.entry(s).or_insert(0) += size;
+                        }
                         let e = per.entry(s).or_insert((0, false));
                         e.0 += size;
                         if !e.1 && (self.unfilled.contains_key(k) || stencils.contains(k) || (self.gpu_written(k) && (self.last_use(k) + keep >= now || (self.keeps_content(k) && !self.pageable(k))))) {
@@ -3653,7 +3664,7 @@ impl Reg {
                     }
                 }
                 // (Not a slab in system memory, a refusal's: draining it frees no video memory.)
-                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).min_by_key(|(_, (used, _))| *used).map(|(s, _)| s);
+                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).min_by_key(|(s, (used, _))| (in_use.get(s).copied().unwrap_or(0), *used)).map(|(s, _)| s);
                 let Some(s) = pick else { return (0, 0) };
                 ex.images.set_draining(Some(s));
                 self.stats.slabs_draining += 1;

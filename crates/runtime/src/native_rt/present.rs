@@ -407,6 +407,16 @@ pub fn show(p: Picture, hdr: bool) -> Option<Picture> {
     None
 }
 
+/// The own presenter's last present (`DS_PACE_TRACE`, `videoout::pace_trace`): the walk's flip
+/// of its picture, and when `vkQueuePresentKHR` was called and returned, in microseconds of the
+/// log's clock (`videoout::pace_us`).
+static PACE_LAST: parking_lot::Mutex<Option<(u64, u64, u64)>> = parking_lot::Mutex::new(None);
+
+/// The own presenter's last present (`PACE_LAST`; None: none yet or `DS_PACE_TRACE` off).
+pub fn pace_last() -> Option<(u64, u64, u64)> {
+    *PACE_LAST.lock()
+}
+
 /// A shared picture `show` could not present, first in the queue again: shown at the next flip
 /// or passed over for a newer one, whose present frees its slot. (Dropped, its slot stayed taken:
 /// after three such the executor had no free slot and the window kept the translated renderer's
@@ -3089,6 +3099,8 @@ fn own_show(p: Picture, hdr: bool) -> Option<Picture> {
         BELOW_SUB.store(0, std::sync::atomic::Ordering::Relaxed);
         let t_recorded = t_rec.elapsed();
         let t_present = std::time::Instant::now();
+        let pace = crate::hle::libs::videoout::pace_trace();
+        let pace_start = if pace { crate::hle::libs::videoout::pace_us() } else { 0 };
         let r = match o.ffx.as_ref() {
             // (AMD's present: its submissions on the presenter's queue take the queue's lock
             // themselves where it is the executor's, `fsrfg::game_submit`: not held here.)
@@ -3102,6 +3114,9 @@ fn own_show(p: Picture, hdr: bool) -> Option<Picture> {
                 o.swapchain_d.queue_present(o.queue, &pi)
             }
         };
+        if pace {
+            *PACE_LAST.lock() = Some((p.flip, pace_start, crate::hle::libs::videoout::pace_us()));
+        }
         // (`DS_SIM_PRESENT_LOST`: a present made all the same, said refused.)
         let r = if r.is_ok() && own_sim_lost(o.frame as u64) { Err(vk::Result::ERROR_DEVICE_LOST) } else { r };
         super::framegen::after_present(p.flip);

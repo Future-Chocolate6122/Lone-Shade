@@ -1378,3 +1378,133 @@ Lo que dice (una pareja; las diferencias son mucho mayores que el ruido de ±0,4
 Consecuencia para el plan 2: se añade antes que nada una tarea para el ritmo con límite de 60
 (los fotogramas de 3-4 vblanks), y el objetivo de trabajo pasa a medirse por vista con el
 p50/p90 sin límite.
+
+## Plan 2, tarea 1: los fotogramas de 3-4 vblanks con el límite de 60 (2026-12-17)
+
+Pregunta: ¿por qué con el límite de 60 hay fotogramas de 50 y 67 ms (3 y 4 vblanks) que sin
+límite no aparecen (pareja 20261217-163144 / -162513)? ¿Se pierden en el ritmo (el temporizador de
+59,94 Hz, la presentación) o en el trabajo?
+
+### Traza del ritmo (`DS_PACE_TRACE=1`)
+
+Nueva variable de diagnóstico, sin coste si no está puesta (una carga cacheada por flip): durante
+las ventanas de la ruta escribe una línea `pace: flip N` por flip mostrado con, en ms desde el
+arranque, la entrega del juego (`hand`, cuando el juego entregó el envío que lleva el flip), la
+reserva del flip en el ejecutor (`queued`), el flip listo (`ready`, la GPU lo pasó), el vblank que
+lo tomó (`tick`), la entrega al presentador y la llamada y vuelta de `vkQueuePresentKHR`, más los
+vblanks desde el flip anterior. Añade líneas `pace: display buffer wait` (el lister retenido por el
+WaitUntilSafeForRendering del juego), `pace: eviction round` y `pace: mirror trim` (las rondas de
+memoria del ejecutor). Análisis con los scripts de la tarea (fuera del repositorio): por flip, si
+estaba listo uno o más ticks antes del que lo tomó (el temporizador lo retuvo) o si llegó tarde.
+
+Tres sesiones de vistas fijas con límite, DLSS Calidad, binario a749460e + traza: 20261217-165612,
+-170420 y -171623.
+
+| Tramo | Medido (fotogramas de 3+ vblanks, 289-370 por sesión) |
+| --- | --- |
+| El temporizador retiene un flip listo | 4-6 por sesión; en todos los flips, 19-27 de ~5.000-5.800 (0,4 %) |
+| Presentación | `vkQueuePresentKHR` p50 0,2 ms, p99 1,0-1,1 ms; tick a la llamada p50 0,4 ms |
+| Espera del buffer de pantalla (2 buffers) | 958 de 960 esperas en fotogramas de 1-2 vblanks (p50 2,5 ms); 2 en los de 3+ |
+| Trabajo | El flip llega listo ~38 ms después del tick anterior (p50): entrega del juego +14 ms, recorrido-lister-ejecutor ~12 ms, GPU ~10,5 ms (en los de 1-2 vblanks: ~6 y ~8 ms) |
+
+El ritmo no es la causa: el temporizador de 59,94 Hz, el reloj de pantalla que no puede esperar
+los vblanks del monitor (0xc01e0006) y la cadena FIFO de 3 imágenes no añaden vblanks. Ningún
+intervalo entre flips bajó de 16,61 ms: nunca más de 60 por segundo.
+
+### La causa: las rondas de memoria con presión de VRAM
+
+- Los fotogramas largos caen cada 15 flips (en la sesión de control, 249 de los ~300 de 45 ms o
+  más en flips ≡ 9 mod 15; en otras sesiones con límite, otro resto, siempre uno). Cada 15 flips,
+  con la presión de video memoria encendida (VRAM sobre el 90 % del presupuesto, ~6,4-6,6 de
+  ~7,1 GB), el ejecutor drena un slab de imágenes (`Reg::evict_slabs`, hasta 64 imágenes y 64 MiB)
+  y recorta el espejo. Las texturas en uso del slab drenado se hacen y rellenan de nuevo en el
+  fotograma siguiente ("texture ... filled at its first use", siempre las mismas direcciones).
+- En -171623, 128 de las 150 rondas con drenaje (85 %) van seguidas de un flip de 3+ vblanks en
+  los 100 ms siguientes.
+- Por tramos de presión (las tres sesiones con traza): con la presión encendida el 13,7-22,1 % de
+  los flips son de 3+ vblanks y el 2,8-3,7 % de 4+; apagada, el 0,3-0,7 % y el 0,07-0,13 %.
+- La presión depende de la sesión, no del límite: todas las sesiones con límite de las tareas
+  anteriores (desde -100153) tienen 42-53 líneas de drenaje y 5.300-13.700 subidas de texturas; las
+  dos sin límite (-161629, -162513) ninguna, porque su presión llegó al final de la ruta (387 s en
+  -162513). La comparación de la sección anterior mezcló el límite con la presión: lo que hunde
+  el 1 % bajo a 15 fps es la presión.
+- Sí afecta a fotogramas cuyo trabajo cabe en 16,7 ms: v08 (sin límite p50 16,5 ms) tiene 39
+  fotogramas de 3+ vblanks y p99 66,6 ms con presión (-180156), y 0 y p99 33,5 ms sin ella o con
+  el arreglo (-180620); con DLSS Ultra Rendimiento y sin presión (-185639), v08 y v13 dan el 100 %
+  de los fotogramas en un vblank.
+
+### Prototipos (`DS_PACE_FIX`)
+
+1. Repartir el drenaje: una quinceava parte cada flip (5 MiB y 5 imágenes) en lugar de la ronda
+   cada 15 flips. Quita casi todos los de 4+ vblanks pero el coste de rehacer las texturas en uso
+   se reparte por todos los fotogramas y empuja más a 3 vblanks. Tres parejas alternadas
+   control / prueba:
+
+| Pareja | Control: ms/flip, 3+, 4+ (presión) | Prueba: ms/flip, 3+, 4+ (presión) |
+| --- | --- | --- |
+| 1 | -173127: 26,82, 380, 103 (173 s) | -173538: 28,16, 479, 15 (205 s) |
+| 2 | -174017: 26,99, 419, 107 (175 s) | -174431: 25,00, 174, 0 (84 s) |
+| 3 | -174852: 27,26, 437, 147 (184 s) | -175312: 29,40, 612, 22 (210 s) |
+
+   Peor en dos de tres parejas en la media y en los de 3+: descartado (parche
+   `local-data/patches/pace-fix-1-spread-drain.patch`).
+
+2. Elegir el slab a drenar por los bytes de sus texturas usadas en los últimos `keep` flips (las
+   que habría que rehacer), y después el más vacío (antes: solo el más vacío). Las rondas siguen
+   cada 15 flips con el mismo tope. Tres parejas alternadas (vistas fijas):
+
+| Pareja | Control: ms/flip, 3+, 4+, 1 % bajo mediana | Prueba: ms/flip, 3+, 4+, 1 % bajo mediana |
+| --- | --- | --- |
+| 1 | -180156: 28,24, 503, 128, 14,9 fps | -180620: 25,46, 280, 43, 29,8 fps |
+| 2 | -181043: 26,71, 389, 94, 15,0 fps | -181454: 25,27, 258, 57, 29,8 fps |
+| 3 | -181918: 26,99, 422, 115, 15,0 fps | -182333: 24,99, 241, 4, 29,8 fps |
+
+   -1,4 a -2,8 ms por flip sin solaparse (control 26,7-28,2; prueba 25,0-25,5), los de 3+ vblanks
+   de 389-503 a 241-280 y el 1 % bajo de la ventana mediana de 15 a 29,8 fps. La presión duró menos
+   en las pruebas (68-131 s frente a 161-184 s): drenar slabs con texturas sin usar libera VRAM sin
+   rehacer nada, y la VRAM baja antes del 85 %. Capturas por parejas: máximo 0,2 % salvo la 13 de
+   la pareja 2 (1,2 %), que es del control -181043 (frente a -180156: 1,0 %; la prueba -181454
+   frente a las otras cuatro sesiones: 0,0-0,4 %). Ningún `VK_ERROR_DEVICE_LOST`.
+
+Caminando (`-RouteMinutes 4`), dos parejas:
+
+| Pareja | Control: ms/flip, 3+, 4+, 1 % bajo mediana (presión) | Prueba: ms/flip, 3+, 4+, 1 % bajo mediana (presión) |
+| --- | --- | --- |
+| 1 | -182907: 24,17, 772, 180, 19,8 fps (354 s) | -183618 (`DS_PACE_FIX=2`): 23,66, 539, 212, 15,0 fps (347 s) |
+| 2 (no vale) | -184323: 20,93, 64, 20 (31 s) | -184947 (`DS_PACE_FIX=2`): 22,82, 499, 100 (331 s) |
+| 3 (binario final) | -191204 (`DS_PACE_FIX=0`): 23,88, 677, 244, 15,0 fps (347 s) | -191910 (por defecto): 23,62, 507, 134, 19,9 fps (345 s) |
+
+La pareja 2 no compara el arreglo: el control casi no tuvo presión. Se repitió (pareja 3). Con
+presión en los dos lados, caminar no empeora: -0,3 a -0,5 ms por flip y 170-233 fotogramas de 3+
+vblanks (50 ms o más; los de 40 ms o más caen ahí con el límite) menos por sesión. Los de 4+ y el
+1 % bajo van en sentidos opuestos en las dos parejas (180 → 212 y 244 → 134; 19,8 → 15,0 y 15,0 →
+19,9 fps): sin cambio claro.
+
+Carga ligera (en lugar de un PC más rápido; DLSS Ultra Rendimiento solo para esta pareja, el
+ajuste se restaura al acabar): -185639 (control) y -190105 (`DS_PACE_FIX=2`). Casi sin presión en
+las dos (26 s y 1 s), así que el arreglo no entra en juego y salen iguales (21,57 y 21,63 ms por
+flip):
+
+| Vista | Sin límite (-162513, DLSS Calidad) p50 / p99 | Control: % en un vblank, 3+ | Prueba: % en un vblank, 3+ |
+| --- | --- | --- | --- |
+| v01 | 29,0 / 33,5 | 48 %, 1 | 46 %, 0 |
+| v02 | 21,0 / 29,0 | 84 %, 1 | 84 %, 1 |
+| v06 | 37,5 / 42,0 | 3 %, 59 | 2 %, 51 |
+| v08 | 16,5 / 21,0 | 100 %, 1 | 100 %, 3 |
+| v10 | 21,0 / 25,0 | 93 %, 0 | 93 %, 1 |
+| v13 | 20,5 / 25,0 | 100 %, 0 | 100 %, 0 |
+| v15 | 21,0 / 29,0 | 78 %, 0 | 78 %, 0 |
+
+Con el trabajo dentro de 16,7 ms el límite da 60 exactos y estables (v08 y v13: 59,84-59,94 flips
+por segundo, p99 17,1 ms) y nunca más de 60. Los de 3+ que quedan en v06 son su trabajo (~34 ms
+con Ultra Rendimiento).
+
+### Decisión
+
+El arreglo 2 pasa a ser el valor por defecto (`DS_PACE_FIX=0` vuelve al slab más vacío); el 1
+queda descartado. La meta de la tarea (ningún fotograma más largo que el máximo de la vista sin
+límite redondeado al vblank) se cumple solo sin presión: con presión quedan rondas que rehacen
+texturas en uso cuando todos los slabs las tienen (4-57 de 4+ vblanks por sesión). Lo que queda
+es memoria, no ritmo: bajar la VRAM por debajo del umbral (texturas reducidas de inicio en tarjetas
+de 8 GB, pendiente del usuario) o rehacer las texturas sin rellenarlas desde la memoria del juego
+(copiarlas en la GPU de slab a slab) serían los siguientes pasos.
