@@ -2713,8 +2713,19 @@ fn label_watch() -> u64 {
 
 static LABEL_LINES: AtomicU64 = AtomicU64::new(0);
 
+/// Within a submit timeline (`native timeline`) every watched label's line is logged, outside it
+/// 3,000 at most.
 fn label_line() -> bool {
-    LABEL_LINES.fetch_add(1, Ordering::Relaxed) < 3000
+    super::shadow::TIMELINE_ON.load(Ordering::Relaxed) || LABEL_LINES.fetch_add(1, Ordering::Relaxed) < 3000
+}
+
+/// With `DS_NATIVE_LABEL_WATCH`: the executor's work so far, graphics draws, graphics dispatches
+/// and compute dispatches, so that a label's lines tell where in the frame's work it falls.
+static LW_WORK: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+fn lw_work() -> String {
+    let w = |i: usize| LW_WORK[i].load(Ordering::Relaxed);
+    format!("work so far: gfx draws {}, gfx dispatches {}, compute dispatches {}", w(0), w(1), w(2))
 }
 
 /// `DS_NATIVE_ORDER_WATCH=<consumer hash>,<producer hash>` (or `+` between them, diagnosis): a
@@ -17095,7 +17106,7 @@ impl Run {
     fn guest(&mut self, g: GuestOp) -> Result<(), String> {
         let lw = label_watch();
         if lw != 0 && g.addr <= lw && lw < g.addr + 4 * g.data.len().max(1) as u64 && label_line() {
-            crate::info!("native exec: label {lw:#x} at flip {}: an effect of queue {:#x} writes {:x?} (timestamp {}, copy {:?})", self.flips, self.cur_queue, g.data, g.timestamp, g.copy);
+            crate::info!("native exec: label {lw:#x} at flip {}: an effect of queue {:#x} writes {:x?} (timestamp {}, copy {:?}); {}", self.flips, self.cur_queue, g.data, g.timestamp, g.copy, lw_work());
         }
         self.guest_with(g, None)
     }
@@ -19585,6 +19596,17 @@ impl Run {
     fn run_op(&mut self, q: u32, o: Op) {
         doing(OP_KINDS[op_kind(&o)]);
         self.op_n += 1;
+        if label_watch() != 0 {
+            let i = match &o {
+                Op::Draw(_) => 0,
+                Op::Dispatch(_) if q == u32::MAX => 1,
+                Op::Dispatch(_) => 2,
+                _ => 3,
+            };
+            if i < 3 {
+                LW_WORK[i].fetch_add(1, Ordering::Relaxed);
+            }
+        }
         self.k.want.op_n = self.op_n;
         // (The lister's device loss and its pipeline misses, for the order side's account and its
         // look ahead in its queues: NATIVE-DESIGN.md 10.)
@@ -19856,7 +19878,7 @@ impl Run {
                 self.pcopy_drop(addr, addr + 4 * data.len() as u64);
                 let lw = label_watch();
                 if lw != 0 && addr <= lw && lw < addr + 4 * data.len() as u64 && label_line() {
-                    crate::info!("native exec: label {lw:#x} at flip {}: a CP write by queue {q:#x}: {:x?}", self.flips, &data[((lw - addr) / 4) as usize..((lw - addr) / 4 + 2).min(data.len() as u64) as usize]);
+                    crate::info!("native exec: label {lw:#x} at flip {}: a CP write by queue {q:#x}: {:x?}; {}", self.flips, &data[((lw - addr) / 4) as usize..((lw - addr) / 4 + 2).min(data.len() as u64) as usize], lw_work());
                 }
                 // (Its labels' due by its mark: delivered once the guest thread has passed a point
                 // after it, `GUEST_M_DONE`, NATIVE-DESIGN.md 10.)
@@ -19999,7 +20021,7 @@ impl Run {
                     });
                 }
                 if addr == label_watch() && label_line() {
-                    crate::info!("native exec: label {addr:#x} at flip {}: queue {q:#x} passes its wait (function {func}, reference {reference:#x}, mask {mask:#x}): the walk's value {walk:x?}, the executor's own {:x?} (fresh {}), guest memory's {:x?}", self.flips, self.wait_value(addr, wide), self.is_fresh(addr, wide), guest_value(addr, wide));
+                    crate::info!("native exec: label {addr:#x} at flip {}: queue {q:#x} passes its wait (function {func}, reference {reference:#x}, mask {mask:#x}): the walk's value {walk:x?}, the executor's own {:x?} (fresh {}), guest memory's {:x?}; {}", self.flips, self.wait_value(addr, wide), self.is_fresh(addr, wide), guest_value(addr, wide), lw_work());
                 }
                 // (The takes' floor raised only for a wait the CPU may have released after the walk:
                 // one met by its label's value at the walk, or by the executor's own write of it,
@@ -20142,6 +20164,9 @@ impl Run {
                 let tf0 = Instant::now();
                 let mut tp = [Duration::ZERO; 10];
                 self.stats.subs_in_frame = 0;
+                if label_watch() != 0 && super::shadow::TIMELINE_ON.load(Ordering::Relaxed) {
+                    crate::info!("native exec: label watch: flip {} ends; {}", self.flips, lw_work());
+                }
                 self.flips += 1;
                 self.k.want.flips = self.flips;
                 // (Past the first frames with its device: the marker of a loss at the start gone,

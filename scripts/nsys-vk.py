@@ -107,7 +107,7 @@ def short(name):
     return re.sub(r"::closure\$\d+.*", "::closure", name)
 
 
-def cpu_report(db, s, names, gaps, exe):
+def cpu_report(db, s, names, gaps, exe, top=8):
     """Each port thread's time running during the GPU's gaps for a submission (from the thread
     switches), and its busiest functions (from the CPU samples)."""
     group = lambda tid: re.sub(r"(CPU)?\d*#*$", "", names.get(tid, str(tid))).strip()
@@ -151,7 +151,7 @@ def cpu_report(db, s, names, gaps, exe):
     print(f"\nbusiest functions by port thread (CPU samples; dsport.exe loaded at {base:#x}):")
     for th in [g for g, _ in in_gap.most_common(10) if g.startswith("native")]:
         print(f"  {th} ({alln[th]} samples):")
-        for k, v in per[th].most_common(8):
+        for k, v in per[th].most_common(top):
             print(f"    {100 * v / alln[th]:5.1f} %  {k[:110]}")
 
 
@@ -165,6 +165,7 @@ def main():
     ap.add_argument('path')
     ap.add_argument('--gap-us', type=float, default=20, help='gaps shorter than this count as busy')
     ap.add_argument('--cpu', action='store_true', help='threads and functions in the gaps (a trace taken as administrator)')
+    ap.add_argument('--top', type=int, default=8, help='functions listed for each port thread (--cpu)')
     ap.add_argument('--exe', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'target', 'release', 'dsport.exe'))
     a = ap.parse_args()
     db = sqlite3.connect(sqlite_of(a.path))
@@ -248,7 +249,7 @@ def main():
 
     if a.cpu:
         sub_gaps = [(g0, g1) for g0, g1, c in gaps if c == 'submission']
-        cpu_report(db, s, names, sub_gaps, a.exe)
+        cpu_report(db, s, names, sub_gaps, a.exe, a.top)
 
     print('\nblocking Vulkan calls by thread (ms a second):')
     rows = []

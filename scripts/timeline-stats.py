@@ -11,15 +11,19 @@ its end on the GPU (the GPU, behind what was queued before), the end to the titl
 
     python scripts/timeline-stats.py <run folder or dsport.log> [--rows]
 """
+import bisect
 import re
 import statistics
 import sys
 from pathlib import Path
 
 LINE = re.compile(r"^\[\s*([\d.]+)\]\[([^\]]+)\] \w: (.*)$")
+SPANS_REF = re.compile(r"the GPU's spans by submission, \d+ of them .*the executor's clock (\d+) ns at the log's ([\d.]+) ms")
+SPAN = re.compile(r"the GPU ran value (\d+) from (\d+) to (\d+), submitted at (\d+)")
 HAND = re.compile(r"submit timeline: the title hands over queue (0x[0-9a-f]+) \((\d+) dwords\)")
 REC = re.compile(r"timeline: queue (0x[0-9a-f]+) submission recorded")
 DONE = re.compile(r"submission (\d+) of queue (0x[0-9a-f]+) done")
+WALKED = re.compile(r"submit timeline: flip \d+: at [\d.]+ ms .*; queue (0x[0-9a-f]+), \d+ buffers")
 
 
 def q(v, p):
@@ -33,11 +37,23 @@ def main():
     path = Path(args[0])
     log = path / "dsport.log" if path.is_dir() else path
     ev = []  # (ms, kind, queue, extra)
+    # (The GPU's spans in the log's ms: the executor's clock to the log's by the reference line, the
+    # GPU's clock to the executor's by the smallest start-minus-submission, as a submission never
+    # starts before it is submitted.)
+    spans, subs, raw, off_ms = [], [], [], None
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         m = LINE.match(line)
         if not m:
             continue
         t, text = float(m.group(1)), m.group(3)
+        s = SPANS_REF.search(text)
+        if s:
+            off_ms = float(s.group(2)) - int(s.group(1)) / 1e6
+            continue
+        s = SPAN.search(text)
+        if s:
+            raw.append((off_ms, int(s.group(2)), int(s.group(3)), int(s.group(4))))
+            continue
         h = HAND.search(text)
         if h:
             ev.append((t, "hand", h.group(1), int(h.group(2))))
@@ -46,10 +62,37 @@ def main():
         if r:
             ev.append((t, "rec", r.group(1), 0))
             continue
+        w = WALKED.search(text)
+        if w:
+            ev.append((t, "walk", w.group(1), 0))
+            continue
         if "the GPU passed" in text:
             for d in DONE.finditer(text):
                 ev.append((t, "done", d.group(2), int(d.group(1))))
     ev.sort(key=lambda e: e[0])
+    # (Each dump aligned on its own: the two clocks drift apart by a few ms a minute.)
+    for o in {r[0] for r in raw if r[0] is not None}:
+        part = [r for r in raw if r[0] == o]
+        lag = min(a - sub for _, a, _, sub in part)
+        spans += [(o + (a - lag) / 1e6, o + (b - lag) / 1e6) for _, a, b, _ in part]
+        subs += [(o + (a - lag) / 1e6, o + sub / 1e6) for _, a, _, sub in part]
+    spans.sort()
+    subs.sort()
+    hand_t = [e[0] for e in ev if e[1] == "hand"]
+    walk_t = [e[0] for e in ev if e[1] == "walk"]
+    rec_t = [e[0] for e in ev if e[1] == "rec"]
+    sub_t_all = sorted(s for _, s in subs)
+
+    def stage_at(x):
+        # (Where the title's handed-over work waits at time x, by the counts of each step done:
+        # not walked yet, walked and not recorded, recorded and not submitted.)
+        n = lambda v: bisect.bisect_right(v, x)
+        h, w, r = n(hand_t), n(walk_t), n(rec_t)
+        if h > w:
+            return "walk"
+        if w > r:
+            return "exec"
+        return "record_submit"
     starts = [i for i, e in enumerate(ev) if e[1] == "hand" and e[2] == "0x20" and e[3] == 84]
     rows = []
     for a, b in zip(starts, starts[1:]):
@@ -71,6 +114,56 @@ def main():
             row.update({"queue": qq, "done_to_resume_ms": resume - last[0]})
             if hq and rq:
                 row.update({"hand_to_rec_ms": rq[-1][0] - hq[-1][0], "rec_to_done_ms": last[0] - rq[-1][0]})
+        # (The GPU over the frame: its busy time, and how long it stays idle from the title going
+        # on until the GPU starts work again.)
+        f0, f1 = fr[0][0], ev[b][0]
+        inside = [(max(a, f0), min(e, f1)) for a, e in spans if e > f0 and a < f1]
+        if spans and inside and spans[0][0] < f0 and spans[-1][1] > f1:
+            busy, cur = 0.0, None
+            for a, e in inside:
+                if cur and a <= cur[1]:
+                    cur = (cur[0], max(cur[1], e))
+                else:
+                    if cur:
+                        busy += cur[1] - cur[0]
+                    cur = (a, e)
+            busy += cur[1] - cur[0]
+            # (Each idle gap's cause: until the title's last hand-over before the next start's
+            # submission, the title; from then to that submission, the port; from the submission
+            # to the start, the GPU's own wait. The hand-over is a proxy: it need not be the one
+            # whose work the next submission carries.)
+            cause = {"title": 0.0, "port": 0.0, "submitted": 0.0}
+            c = f0
+            for a, e in [(a, e) for a, e in spans if e > f0 and a < f1]:
+                if a > c:
+                    sub_t = next((s for st, s in subs if st >= a), a)
+                    h = max((x for x in hand_t if x <= sub_t), default=c)
+                    t_end = min(max(h, c), a)
+                    p_end = min(max(sub_t, t_end), a)
+                    cause["title"] += t_end - c
+                    cause["port"] += p_end - t_end
+                    # (The port's part by step, sampled every 0.05 ms.)
+                    x = t_end
+                    while x < p_end:
+                        k = "port_" + stage_at(x)
+                        cause[k] = cause.get(k, 0.0) + min(0.05, p_end - x)
+                        x += 0.05
+                    cause["submitted"] += a - p_end
+                c = max(c, e)
+            row.update({"idle_title_ms": cause["title"], "idle_port_ms": cause["port"], "idle_submitted_ms": cause["submitted"]})
+            for k in ("walk", "exec", "record_submit"):
+                row["idle_port_" + k + "_ms"] = cause.get("port_" + k, 0.0)
+            prior_end = max((e for a, e in spans if a < resume), default=resume)
+            nxt = [a for a, e in spans if a >= resume]
+            def idle_in(x0, x1):
+                got, c = 0.0, x0
+                for a, e in sorted((max(a, x0), min(e, x1)) for a, e in spans if e > x0 and a < x1):
+                    got += max(0.0, a - c)
+                    c = max(c, e)
+                return got + max(0.0, x1 - c)
+            row.update({"gpu_busy_ms": busy, "gpu_idle_ms": (f1 - f0) - busy, "gpu_idle_in_stop_ms": idle_in(g0, resume), "gpu_idle_after_ms": idle_in(resume, f1), "gpu_idle_before_ms": idle_in(f0, g0)})
+            if nxt:
+                row["gpu_idle_after_resume_ms"] = max(0.0, nxt[0] - max(resume, prior_end))
         rows.append(row)
     if not rows:
         sys.exit("no frames in the timeline (native timeline <n>)")
@@ -78,7 +171,7 @@ def main():
         for r in rows:
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
     print(f"{len(rows)} frames")
-    for k in ("frame_ms", "stop_ms", "stop_at_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms"):
+    for k in ("frame_ms", "stop_ms", "stop_at_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
         v = [r[k] for r in rows if k in r]
         if v:
             print(f"  {k:18} median {statistics.median(v):6.2f}  p10 {q(v, .1):6.2f}  p90 {q(v, .9):6.2f}  ({len(v)})")

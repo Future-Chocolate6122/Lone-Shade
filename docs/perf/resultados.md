@@ -493,6 +493,9 @@ Inferido entonces: la fase 1 empezaría por el front-end. La prueba causal lo de
 
 ## Fase 1a: retrasar el recorrido no cambia los fps (2026-12-16)
 
+> Corregido abajo (paso 1c): la prueba no tenía fuerza; con 200 µs por envío el recorrido sí
+> mueve los fps (pendiente ~0,47).
+
 `DS_NATIVE_WALK_DELAY_US=50` (diagnóstico nuevo: el hilo `native-walk` espera activamente 50 µs antes
 de cada envío, ~2 ms más por fotograma): 7 vistas, runs 20261216-170509 (control) y -170940.
 
@@ -651,3 +654,50 @@ GPU hasta el juego (7,2-7,4 ms) no cambian. Hacer más rápido el código del po
 los fps: confirma que el límite es la espera en serie dentro del fotograma, no el cálculo del
 port. Por lo mismo el PGO, que también acelera el código de la CPU, se aparca sin probar. La
 compilación de medición sigue siendo `release`.
+
+## Paso 1c: el juego espera a que la GPU termine el fotograma anterior (2026-12-16)
+
+`DS_NATIVE_LABEL_WATCH=1041757e00` con la línea temporal (run 20261216-234822, 7 vistas; las
+líneas de la etiqueta llevan ahora el trabajo hecho por el ejecutor, `scripts/label-pos.py`):
+
+- En 88 de 88 fotogramas la etiqueta (un contador de fotogramas) es lo último de la parte gráfica:
+  ningún dibujo ni dispatch va detrás antes del flip. Las colas de cómputo 0x20-0x50 del fotograma
+  siguiente esperan ese valor. La parada de ~13 ms del juego es esperar a que la GPU termine el
+  fotograma anterior entero (`r_ForceGpuWaitForPrevFrame` ya está apagado: es el diseño del juego).
+- El cómputo no puede ir antes: la dependencia es real. Los 4,8 ms "hasta que se graba" del
+  paso 1b no están en el camino crítico (la GPU sigue ocupada con el fotograma anterior).
+
+`timeline-stats.py` ahora mide la GPU por fotograma con sus spans (alineados por ventana: los dos
+relojes derivan ~4 ms entre ventanas) y reparte cada hueco por causa. Medianas, 177 fotogramas:
+
+| Medida | ms |
+| --- | --- |
+| GPU ocupada por fotograma | 18,6 |
+| GPU parada por fotograma | 6,0 |
+| ... durante la parada del juego | 0,6 |
+| ... después de que el juego sigue | 4,4 |
+| Hueco con el trabajo ya entregado por el juego y aún no enviado por el port | 3,6 |
+| Hueco con el trabajo ya enviado a la GPU (arranque y entre envíos) | 2,3 |
+| Hueco porque el juego no había entregado nada | 0,0 |
+
+Los envíos que la GPU espera pasan ~4,9 ms (mediana) en la cola del recorrido aunque recorrerlos
+cuesta 0,03 ms: el hilo `native-walk` trabaja ~10,8 ms por fotograma (gráficos 12,9 ms de media,
+43 envíos) y el juego le entrega la segunda parte de golpe.
+
+### Corrección de la fase 1a: el recorrido sí está en el camino crítico
+
+La prueba de la fase 1a (50 µs por envío) no tenía fuerza: solo una parte de ese retraso cae en
+el camino crítico, ~1 ms por fotograma, por debajo del ruido. Con 200 µs por envío (~8,6 ms más
+de recorrido por fotograma, run 20261216-235900, frente a -234822):
+
+| | Control | Recorrido +200 µs |
+| --- | --- | --- |
+| fps (frametimes) | 36,6 | 32,5 |
+| En un vblank | 48,2 % | 31,7 % |
+| Fotograma (mediana) | 24,4 ms | 28,4 ms |
+| GPU ocupada | 18,6 ms | 18,7 ms |
+| Hueco atribuido al port | 3,6 ms | 6,8 ms |
+
+Pendiente ~0,47 ms de fotograma por ms de recorrido. Cota: con el recorrido a la mitad (~5,4 ms
+menos) el fotograma bajaría ~2,5 ms (24,4 a ~21,9); sin huecos del port, al tiempo de GPU (18,6 ms,
+~54 fps). Para 60 fps hacen falta las dos cosas: un recorrido más corto y menos trabajo de GPU.
