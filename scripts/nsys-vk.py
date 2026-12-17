@@ -167,7 +167,8 @@ def cpu_report(db, s, names, gaps, exe, top=8, lines_of=None, inclusive=()):
     for want in inclusive:
         # (A trace with call stacks, -NsysBacktrace fp on a release-fp build: each function's share
         # of the thread's samples with it anywhere on the stack.)
-        ids = {i for i, _, _ in rows if group(tid_of.get(i)) == want}
+        # (Only samples taken in dsport.exe itself: with call stacks the trace also holds a sample at each thread switch, in the kernel.)
+        ids = {i for i, m, _ in rows if group(tid_of.get(i)) == want and m == dsp}
         incl, stacks = collections.Counter(), collections.defaultdict(set)
         for i, m, ip in db.execute("select id, module, originalIP from SAMPLING_CALLCHAINS order by id, stackDepth"):
             if i in ids and m == dsp:

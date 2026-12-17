@@ -735,3 +735,33 @@ control -234822 (24,4 ms por fotograma, 48,2 % en un vblank):
 Los dos hilos de CPU que marcan el ritmo son el recorrido (~10,8 ms por fotograma) y el lister
 (~12 ms por fotograma, ~18.000 elementos). Cota: cada uno a la mitad daría ~2,5 y ~2,2 ms. El
 ejecutor apenas cuenta. Siguiente paso: un perfil con pilas de llamadas de los dos hilos.
+
+### El recorrido en un núcleo propio, por defecto en procesadores de 8 núcleos (2026-12-17)
+
+El autor diseñó `walkcore`: el hilo del recorrido solo en el último núcleo físico, los demás hilos
+del port fuera de él. Solo se activaba con una máscara de CPU propia para el port, que el reparto
+automático da en procesadores de varios bloques de caché (su 5900X). En el 5800X (un bloque) la
+máscara es 0 y el recorrido saltaba por las 16 CPU lógicas, compitiendo con los 13 hilos de
+trabajo del juego. Con `DS_NATIVE_AFFINITY=ffff` (equivale a la máscara 0, pero activa
+`walkcore`), tres parejas alternadas de las 7 vistas:
+
+| Sesión | En un vblank | Fotograma (mediana, ventanas) |
+| --- | --- | --- |
+| Control -234822 / -010546 / -011542 | 48,2 / 46,1 / 47,7 % | 24,40 / 24,47 / 24,15 ms |
+| Núcleo propio -005554 / -011124 / -012018 | 49,1 / 50,0 / 51,3 % | 23,43 / 23,70 / 23,87 ms |
+
++2,8 puntos de fotogramas en un vblank y -0,7 ms de fotograma, sin solaparse las series; capturas
+iguales. Con el juego también fuera de ese núcleo (`DS_GUEST_CPUS=16383`, -010036) no mejora más.
+Por defecto desde ahora donde el port comparte CPU con el juego y hay 8 núcleos físicos o más
+(`thread::walk_core_fits`); verificado sin variables (-012740: `walkcore on`, CPU 0xc000, 49,4 %,
+23,9 ms).
+
+### Qué espera el juego en la parada (pista abierta)
+
+El censo de esperas (`DS_WAIT_CENSUS=1`, -012740) no muestra esperas del juego en el sistema
+emulado durante las vistas (solo `usleep` de audio y red). El juego espera dentro de su propio
+sistema de trabajos (los hilos `BPE JobWorkerThread` pasan el tiempo en `jobidle`). Justo antes de
+reanudar, la GPU solo entrega "envío N de la cola 0x48 terminado" (sin etiquetas), y las lecturas
+vigiladas de resultados de GPU no esperan (E6a). Falta saber qué condición comprueba el trabajo
+que espera: si se pudiera dar por cumplida antes, el juego prepararía el fotograma siguiente
+mientras la GPU acaba el anterior (cota ~4-5 ms por fotograma).

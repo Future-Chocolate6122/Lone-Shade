@@ -271,10 +271,14 @@ fn last_core() -> (u64, u32) {
 /// Whether the walk takes a core of its own by default (`walk_core`): where the native threads have
 /// CPUs of their own (`native_mask`, one last-level cache's of several) over at least four
 /// physical cores, as on this Ryzen 9 5900X (+1.5% at window 2's spot, NATIVE-FINDINGS.md
-/// 2026-12-09 night). Elsewhere the title's threads share the native threads' CPUs and the others
-/// would lose a core of few: untested there.
+/// 2026-12-09 night). Where the title's threads share the native threads' CPUs (one last-level
+/// cache, `native_mask` 0), with eight physical cores or more: on a Ryzen 7 5800X (8 cores, one
+/// cache) the frames within a vblank went from 47.3% to 50.1% over three alternated pairs of the
+/// 7 views, the frame's median 0.7 ms shorter (docs/perf/resultados.md, 2026-12-17). Fewer cores
+/// there: untested, the others would lose a core of few.
 pub fn walk_core_fits() -> bool {
-    native_mask() != 0 && last_core().1 >= 4
+    let cores = last_core().1;
+    if native_mask() != 0 { cores >= 4 } else { cores >= 8 }
 }
 
 /// `native set walkcore 0|1` (A/B; NATIVE-DESIGN.md 10 step 4): the walk's thread alone on the
