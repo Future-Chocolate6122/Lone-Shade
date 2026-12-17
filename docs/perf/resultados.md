@@ -977,3 +977,130 @@ ruido, gana caminando, capturas como entre controles, pruebas). Queda por defect
 fotograma; capturas frente a -103552 con un máximo de 0,5 % en la vista 13). La GPU trabaja ~0,56 ms menos por fotograma y el
 fotograma baja ~0,67 ms. Lo que queda del port en la GPU es sobre todo tráfico por el bus PCIe 3.0
 x8 (~1,2 ms de recogidas y ~1,3 de subidas, ~6,5 GB/s).
+
+### Plan de acción, paso 3: el coste de los shaders traducidos (2026-12-17, sin cambios)
+
+**Catálogo.** Sesión de control -115242 (binario de `e1d2123f`), perfil de GPU del port en modo
+completo, 4 fotogramas (`DS_NATIVE_GPROF_FLIPS=4`) en las vistas 2, 6, 10 y 13. Script nuevo
+`scripts/gprof-programs.py`: ms de GPU por fotograma y programa, una columna por vista, y con una
+segunda sesión la de cada vista al lado. Por fotograma: dispatches 8,36 ms y draws 2,74 ms, de
+~19,1 ms de `gpu_busy_ms` (-113203). Los 12 dispatches más caros suman 4,70 ms (~25 % del trabajo
+de GPU):
+
+| Programa | ms por fotograma (vistas 2/6/10/13) | Media | Notas |
+| --- | --- | --- | --- |
+| `b65ee39a31c6fa92` | 1,24 / 1,01 / 1,20 / 0,62 | 1,02 | 1 dispatch indirecto |
+| `61c638df4c69edb5` | 0,67 / 0,73 / 0,57 / 0,58 | 0,64 | 1 indirecto |
+| `cb83739fea041817` | 0,63 / 0,93 / 0,43 / 0,49 | 0,62 | cola 0x50, ~10.000 grupos |
+| `7761ec896045ec47` | 0,53 / 0,48 / 0,55 / 0,54 | 0,53 | ruidoso: 0,32-0,63 por vista en 4 controles |
+| `9bd4e2b821404a17` | 0,35 / 0,32 / 0,34 / 0,33 | 0,33 | ~55 dispatches pequeños, en lotes |
+| `50fef57139662162` | 0,32 en todas | 0,32 | 28 dispatches |
+| `923c122b30d4a7d1` | 0,27 / 0,33 / 0,24 / 0,24 | 0,27 | |
+| `70a0b2657f6ae89e` | 0,18 / 0,51 / 0,14 / 0,11 | 0,24 | ~130 dispatches |
+| `52d0f685f98e5777` | 0,28 / 0,22 / 0,17 / 0,18 | 0,21 | cola 0x48 |
+| `bf0460d47979f8d3` | 0,29 / 0,17 / 0,10 / 0,19 | 0,19 | |
+| `a91aab21188b3a2a` | 0,19 / 0,17 / 0,08 / 0,24 | 0,17 | |
+| `3dfa62e0bca80b80` | 0,17 / 0,16 / 0,16 / 0,16 | 0,16 | |
+
+Los draws más caros son `8c3e2137be9ee141` (0,49 ms en ~1.650 draws por fotograma) y
+`3b31ceed6871c6c3` (0,23). Repetibilidad: entre sesiones (-094426, -100153, -115242, -122016) cada
+programa da lo mismo en la misma vista con ±0,01 ms (`b65ee39a31c6fa92` hasta ±0,05), salvo
+`7761ec896045ec47`; un cambio de 0,03 ms por programa ya se ve.
+
+**Comparación con el original** (análisis completo en `local-data/analisis-t3`). Original: el
+desensamblado RDNA2 de los `.prog`. Traducción: las estadísticas del driver para cada pipeline
+(`native-gpu pipe-stats`, VK_KHR_pipeline_executable_properties) en la forma de la partida (la
+ola como un subgrupo, bloques anidados, cargas ligeras y en grupos):
+
+| Programa | Instrucciones (VALU) | VGPR / SGPR original | Modo | Registros traducido | Binario | Sin lockstep (cota) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `b65ee39a31c6fa92` | 1.318 (995) | 130 / 94 | 2 carriles por invocación | 248 | 160 KB | 128 |
+| `61c638df4c69edb5` | 814 (611) | 134 / 64 | 2 carriles | 165 | 80 KB | 109 |
+| `cb83739fea041817` | 3.122 (2.227) | 241 / 83 | lockstep con votos (más de 3.000 instrucciones) | 168 | 224 KB | 128 |
+| `7761ec896045ec47` | 1.273 (861) | 185 / 76 | 2 carriles | 168 | 197 KB | 96 |
+| `923c122b30d4a7d1` | 822 (609) | 130 / 56 | 2 carriles | 153 | 78 KB | 96 |
+| `52d0f685f98e5777` | 875 (643) | 134 / 96 | 2 carriles | 168 | 87 KB | 96 |
+| `bf0460d47979f8d3` | 1.424 (1.088) | 130 / 96 | 2 carriles | 255 | 164 KB | 128 |
+| `a91aab21188b3a2a` | 891 (683) | 134 / 64 | 2 carriles | 197 | 95 KB | 117 |
+| `3dfa62e0bca80b80` | 601 (467) | 194 / 40 | 2 carriles | 114 | 62 KB | 63 |
+
+- Son programas de ALU (75 % de VALU, casi todo multiplicaciones y sumas de coma flotante) con
+  pocos accesos a memoria (4-40 de imagen o búfer). Ya en el original usan 130-240 VGPR.
+- Registros: con 2 carriles por invocación el traducido usa 57-128 registros por carril, menos que
+  los VGPR del original más sus SGPR. No hay derroche visible de registros. La ocupación es baja
+  (8 warps por SM con 248-255 registros, 12 con 168), pero también en el original: con ~130 VGPR
+  en olas de 64 caben ~3 olas por SIMD de RDNA2 (estimado).
+- El binario es de unas 3-4,5 instrucciones de máquina por instrucción original y carril (160 KB
+  son ~10.000 instrucciones de 16 bytes para 2 × 1.318). El SPIR-V de un tramo de VALU es limpio:
+  un `if` por tramo con el bit de EXEC del carril, cargas y escrituras de variables que el driver
+  pasa a registros, y una operación por operación. Las cargas escalares son lecturas directas de
+  un búfer con dirección uniforme. No hay conversiones redundantes, comprobaciones de límites por
+  instrucción ni accesos troceados.
+- Las multiplicaciones y sumas llevan `NoContraction` (no se fusionan en FMA), a propósito: el
+  hardware redondea `v_mad_f32` sin fusionar, y fusionarlas cambiaba los texeles elegidos en los
+  bordes (comentario en `translate/mod.rs`). Cuesta ~260 instrucciones de más por carril en
+  `b65ee39a31c6fa92` (~4 % del binario), pero quitarlo cambia la imagen. No se toca.
+
+**Las formas de traducción medidas en esta tarjeta.** Las formas de traducción por defecto se
+eligieron en una RTX 4090. Aquí se volvieron a medir por programa con el mecanismo de formas del
+port (`native set form <n>`, `DS_NATIVE_FORMS`, sobre los 11 programas de
+`DS_NATIVE_FORM_PROGS`): cada forma se compara con el control -115242 en la misma vista. Una forma
+sin cambios (`same`, -122016) da la referencia del propio mecanismo: nada en los dispatches
+únicos, pero `9bd4e2b821404a17` pierde sus lotes (de ~240 a ~2.100 dispatches por perfil) y sube
+0,19 ms en cualquier forma. Esa subida no es efecto de la forma. Cambio en ms por fotograma, por
+vista:
+
+| Forma (run, vistas) | `b65ee39a31c6fa92` | `61c638df4c69edb5` | `cb83739fea041817` | `923c122b30d4a7d1` | `52d0f685f98e5777` | Resultado |
+| --- | --- | --- | --- | --- | --- | --- |
+| `now2`, sin la ola como un subgrupo (-115930, 4 vistas) | +0,31 / +0,23 / +0,35 / +0,13 | +0,09 de media | (no cambia) | +0,31 de media | +0,16 de media | peor (+1,3 ms en los 16 primeros) |
+| `smemwide` (-120701, 2/6) | 0,00 / +0,01 | -0,05 / +0,01 | 0 | 0 | 0 | neutra |
+| `nonest` (-120701, 10/13) | +0,98 / +0,59 | +0,02 / +0,05 | +0,95 / +0,83 | +0,08 / +0,07 | +0,03 / +0,03 | mucho peor |
+| `noguards` (-121327, 2/6) | -0,08 / -0,05 | -0,09 / -0,04 | 0 | 0 | 0 | ganancia mínima |
+| `nogroups` (-121327, 10/13) | +0,34 / +0,20 | +0,06 / 0,00 | 0 | 0 | 0 | peor |
+| `nolean` (-122555, 10/13) | +0,20 / +0,08 | 0,00 / +0,12 | 0,00 / +0,07 | +0,01 / +0,01 | 0 | peor |
+| `nolock`, cota (-122555, 2/6) | -0,02 / -0,04 | -0,12 / -0,10 | -0,26 / -0,39 | -0,12 / -0,16 | -0,07 / -0,04 | -0,65 ms entre los cinco |
+
+- Las formas por defecto (la ola como un subgrupo, bloques anidados, cargas ligeras y en grupos)
+  también son las mejores en esta tarjeta. La única ganancia segura, `noguards`, es de ~0,1 ms
+  en dos programas.
+- `cb83739fea041817` como un subgrupo (`DS_NATIVE_WAVESG_MAX_INSTS=3200`, -123209): igual en las 4
+  vistas (±0,015 ms). Su pipeline tarda 3,2-4,1 s en crearse en lugar de 1,4. No se cambia.
+- **Prototipo `DS_NATIVE_LANE_GUARDS=0`** (`noguards` en todos los programas de cómputo; descartado,
+  parche en `local-data/patches/plan3-lane-guards.patch`). Primera sesión, que compila
+  (-124244), y sesión con la caché caliente (-125059):
+  - `b65ee39a31c6fa92` -0,06 ms, `a91aab21188b3a2a` -0,03 y `bf0460d47979f8d3` -0,02.
+  - Pero `70a0b2657f6ae89e` +0,30 (vista 6: 0,51 a 1,56) y `3dfa62e0bca80b80` +0,02.
+  - Dispatches en total: 8,32 a 8,65 ms por fotograma.
+
+  No se midieron fps: sin ganancia de GPU, la condición (a) no se puede cumplir.
+
+**La pérdida clara: el modo lockstep.** Sin lockstep (`nolock`, traducción por carril), los cinco
+programas medidos gastan 0,65 ms menos por fotograma en las vistas 2 y 6 frente a -115242 (~0,6
+frente al control más bajo de cada vista entre los cuatro: `61c638df4c69edb5` varía 0,62-0,67 en
+la vista 2):
+- `cb83739fea041817` -0,32: va con votos de grupo (una barrera por salto que depende del carril)
+  porque pasa de 3.000 instrucciones;
+- `923c122b30d4a7d1` -0,14;
+- `61c638df4c69edb5` -0,11;
+- `52d0f685f98e5777` -0,05;
+- `b65ee39a31c6fa92` -0,03.
+
+Pero esa forma no es correcta en ninguno: con `native-compile --inspect <hash> --nolock` (opción
+nueva) la traducción avisa en todos ellos de aproximaciones:
+- lecturas de un carril de la otra mitad de la ola de 64 (`v_readlane` de los carriles 31 y 63,
+  usadas como valor escalar);
+- accesos a LDS en código divergente que otros carriles leen después (`923c122b30d4a7d1`,
+  `cb83739fea041817`, `52d0f685f98e5777`).
+
+No se puede corregir con un cambio acotado en el traductor. Haría falta otro modelo de carriles:
+lecturas entre mitades exactas y orden de la LDS sin lockstep, con barreras solo en puntos
+uniformes. Si no, una barrera en código divergente cuelga la GPU o da carreras como la de la
+reducción de luminancia que motivó los bloques de sincronización.
+
+Conclusión: catálogo y comparación hechos, ningún cambio de traducción se queda.
+- La traducción no derrocha registros ni instrucciones de forma corregible.
+- Las formas por defecto son las mejores también en la RTX 5060 Ti.
+- Lo único caro y medible es el modo lockstep: cota de ~0,6 ms de GPU en los programas medidos,
+  ~0,45 ms de fotograma con la pendiente 0,75. Solo se puede recuperar con un rediseño del
+  modelo de carriles, que queda como posible tarea propia.
+- Pruebas: `-p dsport` 137 pasan, 0 fallan, 5 ignoradas; `-p native` 50 pasan.

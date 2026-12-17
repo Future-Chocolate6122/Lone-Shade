@@ -17,8 +17,8 @@
 //! too, with `--lines` its module's operations after `OpLine`s naming their instruction, with
 //! `--nest` its blocks nested by dominators as the runtime translates them, `Spec::dom_nest`,
 //! with `--depth` its compared images bound to depth views as the runtime's variant there;
-//! `--noguards`, `--smemwide`, `--lean`, `--groups`, `--nogroups`, `--perlane`, `--votes` and
-//! `--counts` as `native-gpu pipe-stats`' forms of those names; the runtime's form on a device
+//! `--noguards`, `--nolock`, `--smemwide`, `--lean`, `--groups`, `--nogroups`, `--perlane`,
+//! `--votes` and `--counts` as `native-gpu pipe-stats`' forms of those names; the runtime's form on a device
 //! with 32-wide subgroups: `--wavesg --nest --depth --lean --groups`, with `--perlane` or
 //! `--votes` for a program the run's log names "translated per lane", as main's list has the
 //! tiled lighting passes; `--spec <file>` the spec a counting run wrote,
@@ -96,7 +96,7 @@ fn main() {
             // (`--inspect` with `--dis`: the program's instructions too; with `--nest`, read below.)
             "--lean" => lean = true,
             "--device" => device = true,
-            "--dis" | "--nest" | "--depth" | "--noguards" | "--smemwide" | "--perlane" | "--votes" | "--counts" | "--groups" | "--nogroups" | "--exe" => {}
+            "--dis" | "--nest" | "--depth" | "--noguards" | "--nolock" | "--smemwide" | "--perlane" | "--votes" | "--counts" | "--groups" | "--nogroups" | "--exe" => {}
             // (`--spec <file>`: read below.)
             "--spec" => {
                 args.next();
@@ -171,6 +171,11 @@ fn main() {
                 }
                 if std::env::args().any(|a| a == "--smemwide") {
                     pp.spec.smem_wide = true;
+                }
+                // (`--nolock`: without lockstep mode, `Spec::lockstep_off`, the runtime's `nolock`
+                // form: its warnings name the cross-lane work that form only approximates.)
+                if std::env::args().any(|a| a == "--nolock") {
+                    pp.spec.lockstep_off = true;
                 }
                 // (`--lean`: the lean loads, `Spec::lean_loads`, as the runtime sets them.)
                 pp.spec.lean_loads = lean;
