@@ -42,6 +42,8 @@ pub struct GfxPipe {
     /// were too big (`super::MARKED_BLOCKS_MAX`).
     pub marked: bool,
     pub heavy: usize,
+    /// Its stages' records' parts (`super::ring::rec_parts`, the ring's census): vertex, pixel.
+    rec_parts: [[u32; 5]; 2],
 }
 
 /// A draw's dynamic state.
@@ -680,6 +682,7 @@ pub struct BuiltGfx {
     pub cpu_in: std::time::Duration,
     marked: bool,
     heavy: usize,
+    rec_parts: [[u32; 5]; 2],
 }
 
 impl BuiltGfx {
@@ -744,6 +747,7 @@ pub fn build_gfx(f: &super::PipeFactory, vh: u64, ph: u64, vs: (&[rdna::Inst], &
         *m = std::iter::once(vo.spirv.clone()).chain(po.as_ref().map(|p| p.spirv.clone())).collect();
     }
     let translated_in = t.elapsed();
+    let rec_parts = [super::ring::rec_parts(vs.1), ps.map_or([0; 5], |p| super::ring::rec_parts(p.1))];
     let mut bindings = vo.bindings.clone();
     if let Some(p) = &po {
         bindings.extend(p.bindings.iter().cloned());
@@ -754,7 +758,7 @@ pub fn build_gfx(f: &super::PipeFactory, vh: u64, ph: u64, vs: (&[rdna::Inst], &
     if let Some(l) = f.gfx_libs.as_ref().filter(|_| gpl_in_play()) {
         if GfxLibs::stage_fits(&vo.bindings, 0) && po.as_ref().is_none_or(|p| GfxLibs::stage_fits(&p.bindings, GFX_PS_BASE)) {
             match l.link(f, &vo, po.as_ref(), d) {
-                Ok(p) => return Ok(BuiltGfx { pipeline: p, layout: l.layout, set_layout: l.set_layout, shared: true, bindings, made_in: t.elapsed(), translated_in, cpu_in: std::time::Duration::ZERO, marked, heavy }),
+                Ok(p) => return Ok(BuiltGfx { pipeline: p, layout: l.layout, set_layout: l.set_layout, shared: true, bindings, made_in: t.elapsed(), translated_in, cpu_in: std::time::Duration::ZERO, marked, heavy, rec_parts }),
                 Err(e) => l.refuse(format!("vs {vh:016x} ps {ph:016x}: {e}")),
             }
         } else {
@@ -875,7 +879,7 @@ pub fn build_gfx(f: &super::PipeFactory, vh: u64, ph: u64, vs: (&[rdna::Inst], &
         }
     }
     match r {
-        Ok(p) => Ok(BuiltGfx { pipeline: p, layout, set_layout, shared: false, bindings, made_in: t.elapsed(), translated_in, cpu_in: std::time::Duration::ZERO, marked, heavy }),
+        Ok(p) => Ok(BuiltGfx { pipeline: p, layout, set_layout, shared: false, bindings, made_in: t.elapsed(), translated_in, cpu_in: std::time::Duration::ZERO, marked, heavy, rec_parts }),
         Err(e) => {
             destroy();
             Err(format!("graphics pipeline: {e:?}"))
@@ -901,7 +905,7 @@ impl Exec {
     pub fn gfx_from(&self, b: BuiltGfx) -> Result<GfxPipe, String> {
         use rdna::translate::BindingKind as K;
         self.gpu.pcache_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-        let BuiltGfx { pipeline, layout, set_layout, shared, bindings, made_in, translated_in, marked, heavy, .. } = b;
+        let BuiltGfx { pipeline, layout, set_layout, shared, bindings, made_in, translated_in, marked, heavy, rec_parts, .. } = b;
         let destroy = |g: &crate::gpu::Gpu| unsafe {
             g.device.destroy_pipeline(pipeline, None);
             if !shared {
@@ -937,7 +941,7 @@ impl Exec {
                 return Err(e);
             }
         };
-        Ok(GfxPipe { pipeline, layout, set_layout, shared, pool, set, made_in, translated_in, marked, heavy })
+        Ok(GfxPipe { pipeline, layout, set_layout, shared, pool, set, made_in, translated_in, marked, heavy, rec_parts })
     }
 
     /// Set 0 of a linked graphics pipeline: one for each distinct set of bindings, made at its
@@ -1004,11 +1008,11 @@ impl Exec {
     /// own, as before 2026-11-30 (`DS_NATIVE_EXEC_BATCH=0`: every draw so).
     pub fn draw(&mut self, p: &GfxPipe, vs_rec: &[u32], ps_rec: Option<&[u32]>, t: &Targets, s: &DynState, args: DrawArgs) -> Result<(), String> {
         let at_v = self.ring_alloc(4 * vs_rec.len() as u64)?;
-        unsafe { std::ptr::copy_nonoverlapping(vs_rec.as_ptr() as *const u8, self.ring.ptr.add(at_v as usize), 4 * vs_rec.len()) };
+        self.ring_put(at_v, 0, vs_rec, super::ring::Put::Record(p.rec_parts[0]), Some(0));
         let at_p = match ps_rec {
             Some(r) => {
                 let a = self.ring_alloc(4 * r.len() as u64)?;
-                unsafe { std::ptr::copy_nonoverlapping(r.as_ptr() as *const u8, self.ring.ptr.add(a as usize), 4 * r.len()) };
+                self.ring_put(a, 0, r, super::ring::Put::Record(p.rec_parts[1]), Some(1));
                 a
             }
             None => 0,
@@ -1054,7 +1058,7 @@ impl Exec {
         let at_p = match ps_rec {
             Some(r) => {
                 let a = self.ring_alloc(4 * r.len() as u64)?;
-                unsafe { std::ptr::copy_nonoverlapping(r.as_ptr() as *const u8, self.ring.ptr.add(a as usize), 4 * r.len()) };
+                self.ring_put(a, 0, r, super::ring::Put::Record(p.rec_parts[1]), Some(1));
                 a
             }
             None => 0,
@@ -1069,12 +1073,18 @@ impl Exec {
         for u in users {
             let a = self.ring_alloc(4 * vs_rec.len() as u64)?;
             let n = u.len().min(k);
-            // SAFETY: the ring's `4 * vs_rec.len()` bytes at `a`, ours until the work reading them
-            // has run.
-            unsafe {
-                let dst = self.ring.ptr.add(a as usize);
-                std::ptr::copy_nonoverlapping(vs_rec.as_ptr() as *const u8, dst, 4 * vs_rec.len());
-                std::ptr::copy_nonoverlapping(u.as_ptr() as *const u8, dst, 4 * n);
+            if self.ring_census.is_some() {
+                let mut w = vs_rec.to_vec();
+                w[..n].copy_from_slice(&u[..n]);
+                self.ring_put(a, 0, &w, super::ring::Put::Record(p.rec_parts[0]), Some(0));
+            } else {
+                // SAFETY: the ring's `4 * vs_rec.len()` bytes at `a`, ours until the work reading
+                // them has run.
+                unsafe {
+                    let dst = self.ring.ptr.add(a as usize);
+                    std::ptr::copy_nonoverlapping(vs_rec.as_ptr() as *const u8, dst, 4 * vs_rec.len());
+                    std::ptr::copy_nonoverlapping(u.as_ptr() as *const u8, dst, 4 * n);
+                }
             }
             self.rec_load_copies(0, a, &mut copies);
             at.push((a / 4) as u32);
@@ -1082,12 +1092,21 @@ impl Exec {
         self.rec_loads = [Vec::new(), Vec::new()];
         let entry = rdna::translate::BATCH_DRAW_ENTRY_DWORDS as usize;
         let tab = self.ring_alloc(4 * (entry * of.len()) as u64)?;
-        // SAFETY: as above, the table's bytes.
-        unsafe {
-            let w = self.ring.ptr.add(tab as usize) as *mut u32;
+        if self.ring_census.is_some() {
+            let mut words = vec![0u32; entry * of.len()];
             for (j, &r) in of.iter().enumerate() {
-                std::ptr::write_unaligned(w.add(entry * j), at[r as usize]);
-                std::ptr::write_unaligned(w.add(entry * j + 1), (at_p / 4) as u32);
+                words[entry * j] = at[r as usize];
+                words[entry * j + 1] = (at_p / 4) as u32;
+            }
+            self.ring_put(tab, 0, &words, super::ring::Put::Table, None);
+        } else {
+            // SAFETY: as above, the table's bytes.
+            unsafe {
+                let w = self.ring.ptr.add(tab as usize) as *mut u32;
+                for (j, &r) in of.iter().enumerate() {
+                    std::ptr::write_unaligned(w.add(entry * j), at[r as usize]);
+                    std::ptr::write_unaligned(w.add(entry * j + 1), (at_p / 4) as u32);
+                }
             }
         }
         let mut push = [0u8; 8];

@@ -20,6 +20,8 @@ mod guard;
 mod share;
 mod images;
 mod defer;
+// (The records' ring's census, plan 2 task 4.)
+pub mod ring;
 // (Translated modules kept on disk across runs and builds, NATIVE-DESIGN.md 8.1.)
 pub mod trcache;
 pub use guard::{guard_bytes, GUARD_DISPATCH, GUARD_DRAW};
@@ -474,6 +476,8 @@ pub struct Pipe {
     binds: Vec<(u32, vk::DescriptorType, vk::Buffer, u64)>,
     marks_at: Option<usize>,
     set1: std::cell::OnceCell<(vk::DescriptorPool, vk::DescriptorSet)>,
+    /// Its record's parts (`ring::rec_parts`, the ring's census).
+    rec_parts: [u32; 5],
 }
 
 /// What a compute pipeline needs from the device, for threads other than the executor's
@@ -534,6 +538,7 @@ pub struct Built {
     heavy: usize,
     batched: bool,
     wave_sg: bool,
+    rec_parts: [u32; 5],
 }
 
 /// `DS_NATIVE_SPV_DUMP=<dir>` (diagnosis, 2026-12-13): each compute module the driver is given,
@@ -644,6 +649,7 @@ pub fn build_compute(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], plan: &rd
             heavy,
             batched: spec.batched,
             wave_sg: out.wave_sg,
+            rec_parts: ring::rec_parts(plan),
         }),
         Err(e) => {
             unsafe {
@@ -1469,6 +1475,8 @@ pub struct Stats {
     pub guard_gathers: u64,
     /// Bytes of the records' ring copied to video memory (`ring_dev`).
     pub ring_copied_bytes: u64,
+    /// The ring's census so far (`ring::Census`, `ring::CENSUS_N`).
+    pub ring_census: [u64; ring::CENSUS_N],
     /// Images cleared (`clear_image`).
     pub clears: u64,
     /// The GPU's time from each command buffer's start to its end, summed (`Exec::tq`), and the
@@ -2299,6 +2307,8 @@ pub struct Exec {
     ring_dev: Option<Buffer>,
     ring_copied: u64,
     ring_pending: Vec<vk::BufferCopy>,
+    /// The ring's census (`ring::census_on`).
+    ring_census: Option<Box<ring::Census>>,
     /// The gathers' census (`wb_owners_on`), and whether this flip's gathers are copied for it
     /// (set by the runtime at each flip).
     wbc: Option<WbCensus>,
@@ -2407,7 +2417,7 @@ impl Exec {
         let period = unsafe { gpu.instance.get_physical_device_properties(gpu.pdev) }.limits.timestamp_period as f64;
         let tq = unsafe { gpu.device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(3 * TQ_PAIRS), None) }.ok().map(|p| (p, period));
         let rc = defer::Recorder::new(gpu.device.clone(), gpu.cond.clone(), gpu.ckpt.clone(), gpu.marker.clone());
-        Ok(Exec { gpu, mirror, ring, ring_head: 0, staging, st_head: 0, st_marks: RingMarks::default(), ring_marks: RingMarks::default(), zero, zero_ready: false, lod_rb, gds, watch, debug, pool, cb: None, dirty: false, dirty_light: false, dirty_site: 0, marks_open: Vec::new(), cp_open: Vec::new(), light_uploads: true, timeline, value: 0, bind_timeline, bind_value: 0, in_flight: VecDeque::new(), retire_pending: Vec::new(), released_pins: Vec::new(), retire_queue: VecDeque::new(), retire_mem_pending: Vec::new(), retire_mem_queue: VecDeque::new(), retire_fn_pending: Vec::new(), retire_fn_queue: VecDeque::new(), scatter: None, free: Vec::new(), stats: Stats::default(), images: ImageArena::default(), img_binds: (Vec::new(), Vec::new()), bind_after_work: false, sparse_fmt: std::collections::HashMap::new(), sparse_why: std::collections::HashMap::new(), serial: false, serial_dispatches: false, when: None, rec_loads: [Vec::new(), Vec::new()], stencil_probe: false, batch: None, draw_writes: false, draw_join: (false, None, None), cb_serial: 0, gfx_state: GfxCache::default(), wb: None, wmarks: None, wbg: None, slow_fill: None, wb_head: 0, wb_inflight: VecDeque::new(), wb_released: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), marks: Vec::new(), marked: 0, guard: None, share: None, probes, probe_free: (0..PROBE_SLOTS).rev().collect(), tq, tq_next: 0, cb_slot: None, tq_covered: 0, flip_now: 0, sub_progs: [0; 10], sub_at: SubWhat::default(), sub_gn: 0, heavy: Vec::new(), gprof: None, last_groups: 0, cbind: None, crun: None, disp_writes: Vec::new(), gq: 0, batch_spare: Vec::new(), draw_copies: Vec::new(), istretch: None, rec_ctx: None, rec: None, rec_failed: false, detour: false, segs: Vec::new(), lane: 0, lane_other: None, ring_base: 0, ring_size: ring_bytes(), st_base: 0, st_size: staging_bytes(), l1_timeline: vk::Semaphore::null(), l1_value: 0, tl_done: [0; 2], idle_site: None, l1_in_flight: VecDeque::new(), waits: [None, None], waited_l1: 0, waited_sub: [0, 0], marked_since: [false, false], mdi_last_sig: 0, ring_vram, ring_dev, ring_copied: 0, ring_pending: Vec::new(), wbc: None, wbc_on: false, wbc_tag: 0, sub: None, join, bind_waited: [0, 0], rc, defer: false, label_next: None, spin: None, shared_sets: Default::default() })
+        Ok(Exec { gpu, mirror, ring, ring_head: 0, staging, st_head: 0, st_marks: RingMarks::default(), ring_marks: RingMarks::default(), zero, zero_ready: false, lod_rb, gds, watch, debug, pool, cb: None, dirty: false, dirty_light: false, dirty_site: 0, marks_open: Vec::new(), cp_open: Vec::new(), light_uploads: true, timeline, value: 0, bind_timeline, bind_value: 0, in_flight: VecDeque::new(), retire_pending: Vec::new(), released_pins: Vec::new(), retire_queue: VecDeque::new(), retire_mem_pending: Vec::new(), retire_mem_queue: VecDeque::new(), retire_fn_pending: Vec::new(), retire_fn_queue: VecDeque::new(), scatter: None, free: Vec::new(), stats: Stats::default(), images: ImageArena::default(), img_binds: (Vec::new(), Vec::new()), bind_after_work: false, sparse_fmt: std::collections::HashMap::new(), sparse_why: std::collections::HashMap::new(), serial: false, serial_dispatches: false, when: None, rec_loads: [Vec::new(), Vec::new()], stencil_probe: false, batch: None, draw_writes: false, draw_join: (false, None, None), cb_serial: 0, gfx_state: GfxCache::default(), wb: None, wmarks: None, wbg: None, slow_fill: None, wb_head: 0, wb_inflight: VecDeque::new(), wb_released: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), marks: Vec::new(), marked: 0, guard: None, share: None, probes, probe_free: (0..PROBE_SLOTS).rev().collect(), tq, tq_next: 0, cb_slot: None, tq_covered: 0, flip_now: 0, sub_progs: [0; 10], sub_at: SubWhat::default(), sub_gn: 0, heavy: Vec::new(), gprof: None, last_groups: 0, cbind: None, crun: None, disp_writes: Vec::new(), gq: 0, batch_spare: Vec::new(), draw_copies: Vec::new(), istretch: None, rec_ctx: None, rec: None, rec_failed: false, detour: false, segs: Vec::new(), lane: 0, lane_other: None, ring_base: 0, ring_size: ring_bytes(), st_base: 0, st_size: staging_bytes(), l1_timeline: vk::Semaphore::null(), l1_value: 0, tl_done: [0; 2], idle_site: None, l1_in_flight: VecDeque::new(), waits: [None, None], waited_l1: 0, waited_sub: [0, 0], marked_since: [false, false], mdi_last_sig: 0, ring_census: ring::census_on().then(Box::default), ring_vram, ring_dev, ring_copied: 0, ring_pending: Vec::new(), wbc: None, wbc_on: false, wbc_tag: 0, sub: None, join, bind_waited: [0, 0], rc, defer: false, label_next: None, spin: None, shared_sets: Default::default() })
     }
 
     /// The pipeline of a program for these group size, RSRC2 and wave size
@@ -2435,7 +2445,7 @@ impl Exec {
     pub fn pipe_from(&self, b: Built) -> Result<Pipe, String> {
         use rdna::translate::BindingKind as K;
         self.gpu.pcache_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-        let Built { pipeline, layout, set_layout, bindings, made_in, translated_in, modes, marked, heavy, batched, wave_sg, .. } = b;
+        let Built { pipeline, layout, set_layout, bindings, made_in, translated_in, modes, marked, heavy, batched, wave_sg, rec_parts, .. } = b;
         let destroy = |g: &Gpu| unsafe {
             g.device.destroy_pipeline(pipeline, None);
             g.device.destroy_pipeline_layout(layout, None);
@@ -2469,7 +2479,7 @@ impl Exec {
                 return Err(e);
             }
         };
-        Ok(Pipe { pipeline, layout, set_layout, pool, set, made_in, translated_in, marked, heavy, batched, wave_sg, modes, binds, marks_at, set1: std::cell::OnceCell::new() })
+        Ok(Pipe { pipeline, layout, set_layout, pool, set, made_in, translated_in, marked, heavy, batched, wave_sg, modes, binds, marks_at, set1: std::cell::OnceCell::new(), rec_parts })
     }
 
     /// A pipeline built by `build_compute` and never used, destroyed (the executor's thread).
@@ -3967,7 +3977,7 @@ impl Exec {
         }
         // (The ring and the guard's scratch first: either may record the open stretch and wait.)
         let at = self.ring_alloc(4 * rec.len() as u64)?;
-        unsafe { std::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, self.ring.ptr.add(at as usize), 4 * rec.len()) };
+        self.ring_put(at, 0, rec, ring::Put::Record(pipe.rec_parts), Some(0));
         self.mirror.claim(&self.gpu, a, 12)?;
         let (buf, off, job) = self.guard_alloc(a, 1, 12, 3, 1 << 24, guard::GUARD_DISPATCH, false)?;
         let mut copies: Vec<vk::BufferCopy> = Vec::new();
@@ -4048,7 +4058,7 @@ impl Exec {
     /// or a new run begun: its record into the ring, its table entries, its records' copies.
     fn dispatch_run(&mut self, pipe: &Pipe, rec: &[u32], gx: u32, label: Option<u64>) -> Result<(), String> {
         let at = self.ring_alloc(4 * rec.len() as u64)?;
-        unsafe { std::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, self.ring.ptr.add(at as usize), 4 * rec.len()) };
+        self.ring_put(at, 0, rec, ring::Put::Record(pipe.rec_parts), Some(0));
         let mut copies: Vec<vk::BufferCopy> = Vec::new();
         let mut sources: Vec<(u64, u64)> = Vec::new();
         for &(d, a, n) in &self.rec_loads[0] {
@@ -4074,15 +4084,22 @@ impl Exec {
             self.crun = Some(CsRun { pipeline: pipe.pipeline, layout: pipe.layout, set, table, groups: 0, copies: Vec::new(), writes: Vec::new(), marker: None, hash: 0, label: label.unwrap_or(0) });
         }
         let item = (at / 4) as u32;
-        let r = self.crun.as_mut().unwrap();
-        unsafe {
-            let t = self.ring.ptr.add(r.table as usize) as *mut u32;
-            for k in 0..gx {
-                let e = t.add((rdna::translate::BATCH_ENTRY_DWORDS * (r.groups + k)) as usize);
-                e.write(item);
-                e.add(1).write(k);
+        let (table, groups) = self.crun.as_ref().map(|r| (r.table, r.groups)).ok_or("no run")?;
+        if self.ring_census.is_some() {
+            let entries: Vec<u32> = (0..gx).flat_map(|k| [item, k]).collect();
+            self.ring_put(table, 4 * (rdna::translate::BATCH_ENTRY_DWORDS * groups) as u64, &entries, ring::Put::Table, None);
+        } else {
+            // SAFETY: the run's table's entries, in the ring's bytes `ring_alloc` gave it.
+            unsafe {
+                let t = self.ring.ptr.add(table as usize) as *mut u32;
+                for k in 0..gx {
+                    let e = t.add((rdna::translate::BATCH_ENTRY_DWORDS * (groups + k)) as usize);
+                    e.write(item);
+                    e.add(1).write(k);
+                }
             }
         }
+        let r = self.crun.as_mut().unwrap();
         r.groups += gx;
         // (Each range once: a run's members bring their first's again, `record::MemberParts`.)
         for x in self.disp_writes.drain(..) {
@@ -4812,7 +4829,26 @@ impl Exec {
             self.ring_marks.passed(v);
         }
         self.ring_head = hi;
+        if let Some(c) = self.ring_census.as_mut() {
+            c.alloc(self.flip_now, self.ring_base + lo, n, &mut self.stats.ring_census);
+        }
         Ok(self.ring_base + lo)
+    }
+
+    /// `words` written `off` bytes into the ring's allocation at `base` (`ring_alloc`), a `put`,
+    /// the record `rec_loads[k]` copies into on the GPU when `k` is given, seen by the ring's census
+    /// when it is on (`ring`).
+    pub(crate) fn ring_put(&mut self, base: u64, off: u64, words: &[u32], put: ring::Put, k: Option<usize>) {
+        let at = base + off;
+        if self.ring_census.is_some() {
+            let loads: Vec<(u32, u32)> = k.map_or(Vec::new(), |k| self.rec_loads[k].iter().filter(|&&(_, a, n)| n > 0 && a & 3 == 0 && self.mirror.contains(a, 4 * n as u64)).map(|&(d, _, n)| (d, n)).collect());
+            if let Some(c) = self.ring_census.as_mut() {
+                c.put(base, off, words, put, &loads, &mut self.stats.ring_census);
+            }
+        }
+        // SAFETY: the ring's bytes at `at`, allocated by `ring_alloc`, ours until the work reading
+        // them has run.
+        unsafe { std::ptr::copy_nonoverlapping(words.as_ptr() as *const u8, self.ring.ptr.add(at as usize), 4 * words.len()) };
     }
 
     fn staging_alloc(&mut self, bytes: u64) -> Result<u64, String> {
@@ -5103,7 +5139,7 @@ impl Exec {
             }
         }
         let at = self.ring_alloc(4 * rec.len() as u64)?;
-        unsafe { std::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, self.ring.ptr.add(at as usize), 4 * rec.len()) };
+        self.ring_put(at, 0, rec, ring::Put::Record(pipe.rec_parts), Some(0));
         if let Groups::Indirect(a) = groups {
             if !self.mirror.contains(a, 12) {
                 return Err(format!("indirect arguments at {a:#x} outside the mirror"));

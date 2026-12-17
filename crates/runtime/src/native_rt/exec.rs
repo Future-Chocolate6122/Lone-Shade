@@ -6804,6 +6804,8 @@ struct TimeRep {
     /// the GPU's time in the executor's command buffers (ns), dispatches joined into runs and the
     /// runs, so far.
     counts: [u64; 33],
+    /// The records' ring's census (`ring::Census`), so far.
+    ring_census: [u64; ::native::exec::ring::CENSUS_N],
 }
 
 /// The flips among `ops`.
@@ -16664,7 +16666,7 @@ impl Run {
         let st = &self.stats;
         let x = self.k.sync().ex.stats;
         let ls = |i: usize| LOOK_STATS[i].load(Ordering::Relaxed);
-        let cur = TimeRep { at: Instant::now(), flips: self.flips, queues: st.t_queues, queue_ids: st.t_queue_ids, draws: self.lsnap.draws, dispatches: self.lsnap.dispatches, busy: st.busy, idle: st.idle, blocked: st.blocked, wait_ns: x.wait_ns, flush_ns: x.flush_ns, sub_ns: x.submit_thread_ns, sub_jw: x.submit_job_wait_ns, upload_bytes: x.upload_bytes, snap_bytes: st.snap_bytes, kinds: st.t_kinds, snap_apply: st.t_snap_apply, snap_marks: st.t_snap_marks, snap_wait: st.snap_wait, snaps_missed: st.snaps_missed, frame_wait: st.t_frame_wait, full_barriers: x.full_barriers, light_barriers: x.light_barriers, draw_parts: self.lsnap.draw_parts, take_parts: st.take_parts, counts: [x.passes, x.indirect, x.guarded, st.take_looks, st.takes, ALONE_READ_WAITS[0].load(Ordering::Relaxed), ALONE_READ_WAITS[1].load(Ordering::Relaxed), x.gpu_busy_ns, x.run_dispatches, x.runs, x.run_breaks, st.waits_quiet, super::shadow::WALK_WAITS[0].load(Ordering::Relaxed), super::shadow::WALK_WAITS[1].load(Ordering::Relaxed), super::shadow::REUSED[0].load(Ordering::Relaxed), super::shadow::REUSED[1].load(Ordering::Relaxed), x.batch_why[0], x.batch_why[1], x.batch_why[2], x.batch_why[3], x.batch_why[4], x.ring_copied_bytes, st.look_waits, st.look_wait_ns, st.waits_floor, ls(0), ls(2), ls(1), ls(3), ls(7), ls(4), ls(6), ls(5)] };
+        let cur = TimeRep { at: Instant::now(), flips: self.flips, queues: st.t_queues, queue_ids: st.t_queue_ids, draws: self.lsnap.draws, dispatches: self.lsnap.dispatches, busy: st.busy, idle: st.idle, blocked: st.blocked, wait_ns: x.wait_ns, flush_ns: x.flush_ns, sub_ns: x.submit_thread_ns, sub_jw: x.submit_job_wait_ns, upload_bytes: x.upload_bytes, snap_bytes: st.snap_bytes, kinds: st.t_kinds, snap_apply: st.t_snap_apply, snap_marks: st.t_snap_marks, snap_wait: st.snap_wait, snaps_missed: st.snaps_missed, frame_wait: st.t_frame_wait, full_barriers: x.full_barriers, light_barriers: x.light_barriers, draw_parts: self.lsnap.draw_parts, take_parts: st.take_parts, counts: [x.passes, x.indirect, x.guarded, st.take_looks, st.takes, ALONE_READ_WAITS[0].load(Ordering::Relaxed), ALONE_READ_WAITS[1].load(Ordering::Relaxed), x.gpu_busy_ns, x.run_dispatches, x.runs, x.run_breaks, st.waits_quiet, super::shadow::WALK_WAITS[0].load(Ordering::Relaxed), super::shadow::WALK_WAITS[1].load(Ordering::Relaxed), super::shadow::REUSED[0].load(Ordering::Relaxed), super::shadow::REUSED[1].load(Ordering::Relaxed), x.batch_why[0], x.batch_why[1], x.batch_why[2], x.batch_why[3], x.batch_why[4], x.ring_copied_bytes, st.look_waits, st.look_wait_ns, st.waits_floor, ls(0), ls(2), ls(1), ls(3), ls(7), ls(4), ls(6), ls(5)], ring_census: x.ring_census };
         if let Some(p) = self.last_rep {
             let fl = cur.flips.saturating_sub(p.flips).max(1) as f64;
             let secs = (cur.at - p.at).as_secs_f64();
@@ -16775,6 +16777,16 @@ impl Run {
             }
             let per = |i: usize| cur.counts[i].saturating_sub(p.counts[i]) as f64 / fl;
             crate::info!("native exec: a flip's work in the last {} flips: {:.0} rendering instances begun, {:.0} indirect commands ({:.0} through the guard pass), {:.0} looks of the write watch for {:.0} takes ({:.0} passed waits left the looks as they were); the title's reads of GPU results waited {:.1} times for {:.1} ms, and for the walk {:.1} times for {:.1} ms; the GPU busy {:.1} ms in its command buffers; {:.0} dispatches joined into {:.0} runs ({:.1} begun anew for words an earlier dispatch of the run writes); the walk's records {:.0} reused, {:.0} written; batches of draws begun with none open {:.0}, in a new command buffer {:.0}, for a barrier {:.0}, for other targets {:.0}, after draws writing memory {:.0}; the records' ring copied to video memory {:.2} MiB", fl as u64, per(0), per(1), per(2), per(3), per(4), per(11), per(5), per(6) / 1e3, per(12), per(13) / 1e3, per(7) / 1e6, per(8), per(9), per(10), per(14), per(15), per(16), per(17), per(18), per(19), per(20), per(21) / 1048576.0);
+            if ::native::exec::ring::census_on() {
+                use ::native::exec::ring as rg;
+                let c: Vec<u64> = cur.ring_census.iter().zip(p.ring_census.iter()).map(|(a, b)| a.saturating_sub(*b)).collect();
+                let cf = c[0].max(1) as f64;
+                let mib = |b: u64| b as f64 / cf / 1048576.0;
+                let written: u64 = c[rg::C_WRITTEN..rg::C_WRITTEN + rg::KINDS].iter().sum();
+                let same: u64 = c[rg::C_SAME..rg::C_SAME + rg::KINDS].iter().sum();
+                let kinds: Vec<String> = (0..rg::KINDS).map(|k| format!("{} {:.2} ({:.0}% the same)", rg::KIND_NAMES[k], mib(c[rg::C_WRITTEN + k]), 100.0 * c[rg::C_SAME + k] as f64 / c[rg::C_WRITTEN + k].max(1) as f64)).collect();
+                crate::info!("native exec: ring census (DS_NATIVE_RING_CENSUS), a flip over {} flips: {:.2} MiB allocated, {:.2} MiB written ({:.0}% of the words the same as the flip before's at the same place); by kind, MiB: {}; writes {:.0}, {:.0} of them the same whole ({:.2} MiB, {:.0}% of the written bytes)", c[0], mib(c[1]), mib(written), 100.0 * same as f64 / written.max(1) as f64, kinds.join(", "), c[rg::C_PUTS] as f64 / cf, c[rg::C_PUTS + 1] as f64 / cf, mib(c[rg::C_PUTS + 2]), 100.0 * c[rg::C_PUTS + 2] as f64 / written.max(1) as f64);
+            }
             if look_census_on() {
                 crate::info!("native exec: the look thread's windows by the engine's owner, a flip in the last {} flips: {}", fl as u64, look_census_line(fl));
             }

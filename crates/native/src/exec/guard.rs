@@ -344,15 +344,23 @@ impl Exec {
     pub(crate) fn guard_gather(&mut self, gather: &[(u64, u32)], words: u32, limit: u64, counter: u32) -> Result<(vk::Buffer, u64, GuardJob), String> {
         let n = gather.len();
         let at = self.ring_alloc(16 * n as u64)?;
-        // SAFETY: the ring's `16 * n` bytes at `at`, ours until the work reading them has run.
-        unsafe {
-            let w = self.ring.ptr.add(at as usize) as *mut u32;
-            for (j, &(g, delta)) in gather.iter().enumerate() {
+        if self.ring_census.is_some() {
+            let table_words: Vec<u32> = gather.iter().flat_map(|&(g, delta)| {
                 let a = self.mirror.device_address(g);
-                std::ptr::write_unaligned(w.add(4 * j), a as u32);
-                std::ptr::write_unaligned(w.add(4 * j + 1), (a >> 32) as u32);
-                std::ptr::write_unaligned(w.add(4 * j + 2), delta);
-                std::ptr::write_unaligned(w.add(4 * j + 3), 0);
+                [a as u32, (a >> 32) as u32, delta, 0]
+            }).collect();
+            self.ring_put(at, 0, &table_words, super::ring::Put::Guard, None);
+        } else {
+            // SAFETY: the ring's `16 * n` bytes at `at`, ours until the work reading them has run.
+            unsafe {
+                let w = self.ring.ptr.add(at as usize) as *mut u32;
+                for (j, &(g, delta)) in gather.iter().enumerate() {
+                    let a = self.mirror.device_address(g);
+                    std::ptr::write_unaligned(w.add(4 * j), a as u32);
+                    std::ptr::write_unaligned(w.add(4 * j + 1), (a >> 32) as u32);
+                    std::ptr::write_unaligned(w.add(4 * j + 2), delta);
+                    std::ptr::write_unaligned(w.add(4 * j + 3), 0);
+                }
             }
         }
         let table = self.ring_dev.as_ref().map_or(self.ring.address, |b| b.address) + at;

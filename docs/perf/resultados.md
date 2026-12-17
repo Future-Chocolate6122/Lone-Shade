@@ -1670,3 +1670,116 @@ muchos sitios pequeños (ninguno pasa del 0,6 % de sus muestras), así que quita
 que pedía la tarea. Para acortar el lister haría falta quitarle trabajo, no reservas: lo que más
 pesa en su perfil (-004843) es `Lister::draw` (66 %) con `redo_tsharps` (12 %), `Exec::place`
 (6 %) e `images::Reg::prepare` (5,5 %).
+
+## Plan 2, tarea 4: menos datos por el PCIe, el anillo de registros (2026-12-17, descartado)
+
+Pregunta: ¿de qué se compone el anillo de registros que cada fotograma se copia a la VRAM por el
+PCIe 3.0 x8 (9-19 MiB por fotograma en las vistas, ~2,4 ms de GPU, plan 1 paso 4), cuánto es igual
+al del fotograma anterior en el mismo sitio, y acorta el fotograma copiar solo lo que cambia?
+
+### Censo del anillo (`DS_NATIVE_RING_CENSUS=1`, paso 1)
+
+Diagnóstico nuevo, apagado por defecto (`crates/native/src/exec/ring.rs`). Cada escritura en el
+anillo (`Exec::ring_put`: registros de dispatches y draws, tablas de los runs y de los draws
+unidos, tablas de la guarda) se clasifica por tipo de palabra con el reparto del traductor
+(`rdna::translate`: datos de usuario, cargas escalares resueltas en la CPU, bloques de recursos
+(información y direcciones), dirección del programa y palabras de LOD, handles nativos, y las
+cargas que la GPU copia desde el espejo) y se compara con la del fotograma anterior en el mismo
+lugar (dwords desde la primera reserva del flip, con las reservas redondeadas a 256 bytes como el
+anillo). Una línea `ring census` por cada informe de tiempos (por ventana de la ruta). El censo
+encarece el lister (sesión de vistas a 33,1 ms por fotograma): sus ms no valen como medida.
+
+Vistas fijas (20261217-220428), MiB por fotograma:
+
+| Vista | Reservado (= copiado hoy) | Escrito | Palabras iguales al flip anterior | Registros iguales enteros |
+| --- | --- | --- | --- | --- |
+| v01 | 13,17 | 9,42 | 37 % | 0,27 (3 %) |
+| v02 | 8,56 | 5,89 | 48 % | 0,60 (10 %) |
+| v06 | 18,97 | 13,67 | 44 % | 1,30 (9 %) |
+| v08 | 4,74 | 3,17 | 76 % | 1,03 (33 %) |
+| v10 | 8,00 | 5,18 | 49 % | 0,32 (6 %) |
+| v13 | 6,30 | 4,28 | 60 % | 0,79 (18 %) |
+| v15 | 9,89 | 6,65 | 63 % | 1,80 (27 %) |
+
+Caminando (20261217-221226, 24 ventanas de 600 flips, 15.401 flips): 6,57 MiB reservados, 4,34
+escritos, 41 % de las palabras iguales, 0,14 MiB (3 %) en registros iguales enteros.
+
+- Por tipo (v06, igual en las demás): datos de usuario 3,36 MiB (62 % iguales), cargas escalares
+  5,11 (40 %), bloques de recursos 4,35 (40 %), dirección del programa y LOD 0,21 (21 %), handles
+  0,26 (16 %), tablas 0,32 (7 %), cargas copiadas por la GPU 0,01, tablas de la guarda 0,05. Las
+  cargas escalares y los bloques de recursos son el 70 % de los bytes.
+- **Un ~30 % de lo que se copia no se escribe nunca** (32 % en las vistas, 34 % caminando): el
+  redondeo de cada registro a 256 bytes y las tablas de los runs, que reservan 8 KiB (1.024
+  entradas) aunque usen unas pocas. La copia lo lleva igual, porque copia el tramo entero del
+  anillo escrito desde el envío anterior.
+- Casi ningún registro se repite entero (3-33 %): cambian unas pocas palabras de cada uno. Una
+  copia por diferencias tiene que ir por palabras, no por registros.
+
+### Prototipo `DS_NATIVE_RING_DELTA=1` (paso 2)
+
+- Cada flip empieza el anillo desde el principio (una vuelta por flip, solo en el carril 0), así
+  que cada registro cae donde estaba el del mismo lugar del flip anterior.
+- Una sombra en la CPU guarda lo que tiene la copia en VRAM (32 MiB, más 1 MiB de bits de
+  validez). Cada escritura se compara con ella: un registro igual entero no se escribe ni se copia;
+  de uno que cambia se copian solo los tramos de palabras distintas, unidos a través de huecos de
+  hasta `DS_NATIVE_RING_DELTA_GAP` bytes (64 por defecto).
+- Las palabras que la GPU copia desde el espejo (las cargas del registro) quedan sin validez, para
+  que no se tomen por iguales en el flip siguiente.
+- No añade VRAM: usa la copia en VRAM del anillo que ya existía. Las esperas por sitio en el anillo
+  no cambiaron (2-5 por sesión, como el control).
+- Test unitario `exec::ring::tests::delta_gives_the_gpu_the_same_ring`: el contenido del anillo que
+  lee la GPU es el mismo con y sin delta en tres flips con cambios parciales (registros iguales,
+  una palabra cambiada, cargas por la GPU que desaparecen, una tabla que crece) y con huecos de 0,
+  64 y 256 bytes. Falla (RED) si las palabras cargadas por la GPU quedan válidas.
+
+Cribado en vistas fijas, dos parejas con la línea temporal en las vistas 2 y 6 (DLSS en todas,
+ningún `VK_ERROR_DEVICE_LOST`). ms por fotograma: media de las 7 ventanas. Anillo: MiB por flip en
+las ventanas de vista. `gpu_busy_cal_ms`, `sub_lead_ms` y anillo por fotograma: medianas de 118
+fotogramas.
+
+| Pareja | Sesión | ms por fotograma | En un vblank | Lister (ms) | Anillo copiado / no copiado (MiB por flip) | Anillo por fotograma (KiB) | `sub_lead_ms` | `gpu_busy_cal_ms` | Presión (drenajes) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | control -222324 | 25,40 | 55,5 % | 11,25 | 9,99 / 0 | 13.183 | 2,41 | 22,34 | 138 s (26) |
+| 1 | delta (forma 1) -222804 | 29,84 | 40,8 % | 20,66 | 3,55 / 4,40 | 4.944 | 1,32 | 20,74 | 117 s (20) |
+| 2 | delta (forma 2) -223637 | 27,70 | 46,1 % | 18,32 | 3,72 / 4,28 | 5.455 | 1,31 | 20,26 | 2 s (1) |
+| 2 | control -224327 | 25,30 | 56,0 % | 13,10 | 9,98 / 0 | 12.885 | 2,48 | 22,00 | 100 s (21) |
+
+- La copia baja un 63-64 % (10,0 a 3,6-3,7 MiB por flip): ~4,3 MiB que la VRAM ya tenía y ~2 MiB
+  de relleno que ya no se copia. `sub_lead_ms` se queda en la mitad y la GPU trabaja ~1,6-1,7 ms
+  menos por fotograma (`gpu_busy_cal_ms` 22,0-22,3 a 20,3-20,7). Para el objetivo de GPU del plan
+  (<= 14 ms) es la mayor bajada medida hasta ahora en una sola pieza, pero sola no llega.
+- El fotograma empeora: +4,4 y +2,4 ms. La comparación con la sombra corre en el hilo del lister,
+  que pasa de 11-13 a 18-21 ms por flip. El lister está en el camino crítico (pendiente ~0,37).
+  - La forma 1 comparaba palabra a palabra con los bits de validez.
+  - La forma 2 compara primero el registro entero de una vez, y los bits por rangos.
+  - Inferido: el coste es sobre todo mover ~10 MiB por flip de sombra (leer y escribir), que en
+    un 5800X compite por la caché L3 de 32 MB con el resto del lister.
+- La prueba de la pareja 2 tuvo casi sin presión de VRAM (2 s frente a 100 s) y aun así salió peor:
+  la presión no explica la pérdida.
+- Capturas por parejas (`perf-report.py <control> <prueba>`): máximo 0,4 % de píxeles en la pareja
+  1 y 0,6 % en la 2 (vista 13), como entre controles. Sin manchas, ni objetos fuera de sitio.
+- No se hicieron la tercera pareja ni las sesiones caminando. Con -2,4 y -4,4 ms en el cribado,
+  la condición (a) de la restricción 5 no se puede cumplir (como en el plan 1, paso 4).
+
+### Decisión
+
+- La copia por diferencias queda descartada y revertida. El parche con las dos formas y su test
+  está en `local-data/patches/plan2-tarea4-anillo-delta.patch`.
+- El censo se queda como diagnóstico, apagado por defecto: el módulo `exec/ring.rs` con su test
+  `census_compares_by_place`, y `Exec::ring_put` con las partes del registro (`rec_parts`) en las
+  pipelines. Sin la variable, cada escritura escribe igual que antes, con una comprobación más.
+- Lo que deja la medida:
+  - El trabajo de GPU del anillo sí se puede bajar ~1,6 ms por fotograma, pero no con la
+    comparación en el lister.
+  - La parte barata es el ~30 % que nunca se escribe. Copiar solo los bytes escritos no necesita
+    sombra ni comparación: basta con apuntar los tramos al escribir, o con tablas de los runs a su
+    medida. Sería un prototipo aparte, más pequeño.
+  - El plan 1 (paso 4) ya vio que quitar toda la copia (-2,6 ms de GPU) no acortó el fotograma,
+    porque la GPU espera al recorrido y al lister. Lo que quite este trabajo cuenta para el
+    objetivo de GPU (<= 14 ms), no para los fps de hoy.
+
+Verificación del binario final, sin variables (20261217-225412, vistas): 25,17 ms por fotograma y
+56,8 % en un vblank (controles -222324 y -224327: 25,40 / 25,30 ms y 55,5 / 56,0 %), presión 132 s
+(25 drenajes), DLSS, ningún `VK_ERROR_DEVICE_LOST`. Capturas frente a -224327: máximo 0,1 % de
+píxeles. Tests: `-p dsport` 139
+pasan, 0 fallan, 5 ignorados; `-p native` 51 pasan (50 + el test del censo).
