@@ -23,7 +23,7 @@ SPAN = re.compile(r"the GPU ran value (\d+) from (\d+) to (\d+), submitted at (\
 HAND = re.compile(r"submit timeline: the title hands over queue (0x[0-9a-f]+) \((\d+) dwords\)")
 REC = re.compile(r"timeline: queue (0x[0-9a-f]+) submission recorded")
 DONE = re.compile(r"submission (\d+) of queue (0x[0-9a-f]+) done")
-WALKED = re.compile(r"submit timeline: flip \d+: at [\d.]+ ms .*; queue (0x[0-9a-f]+), \d+ buffers")
+WALKED = re.compile(r"submit timeline: flip \d+: at [\d.]+ ms .*?walked ([\d.]+) ms.*; queue (0x[0-9a-f]+), \d+ buffers")
 
 
 def q(v, p):
@@ -64,7 +64,7 @@ def main():
             continue
         w = WALKED.search(text)
         if w:
-            ev.append((t, "walk", w.group(1), 0))
+            ev.append((t, "walk", w.group(2), float(w.group(1))))
             continue
         if "the GPU passed" in text:
             for d in DONE.finditer(text):
@@ -171,6 +171,11 @@ def main():
                     c = max(c, e)
                 return got + max(0.0, x1 - c)
             row.update({"gpu_busy_ms": busy, "gpu_idle_ms": (f1 - f0) - busy, "gpu_idle_in_stop_ms": idle_in(g0, resume), "gpu_idle_after_ms": idle_in(resume, f1), "gpu_idle_before_ms": idle_in(f0, g0)})
+            # (The walk's part 2, step 1 of the action plan: its time on the submissions handed over
+            # after the stop, and the GPU idle while it was on them.)
+            p2 = [e for e in fr if e[1] == "walk"][gi + 1:]
+            row["p2_walk_ms"] = sum(e[3] for e in p2)
+            row["p2_idle_in_walk_ms"] = sum(idle_in(e[0] - e[3], e[0]) for e in p2)
             if nxt:
                 row["gpu_idle_after_resume_ms"] = max(0.0, nxt[0] - max(resume, prior_end))
         rows.append(row)
@@ -200,7 +205,7 @@ def main():
         for r in rows:
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
     print(f"{len(rows)} frames")
-    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
+    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "p2_walk_ms", "p2_idle_in_walk_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms"):
         v = [r[k] for r in rows if k in r]
         if v:
             print(f"  {k:18} median {statistics.median(v):6.2f}  p10 {q(v, .1):6.2f}  p90 {q(v, .9):6.2f}  ({len(v)})")

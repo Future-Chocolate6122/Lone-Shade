@@ -801,3 +801,26 @@ el culling del juego. En la sesión de control (-234822) la GPU solo está parad
 parada: la CPU espera a una GPU ocupada. Lo que se puede acortar es lo que rodea a la dependencia:
 el trabajo de GPU (~18,6 ms) y los huecos de la GPU tras reanudar (~4,4 ms, sobre todo esperando
 al recorrido de la parte 2).
+
+### Plan de acción, paso 1: los huecos de la GPU en la parte 2 (2026-12-17)
+
+En la parte 2 el juego entrega los envíos en ráfagas (20 en 0,06 ms) y el recorrido los procesa
+uno tras otro. Ya los manda al ejecutor por trozos de 384 órdenes mientras los recorre
+(`DS_NATIVE_WALK_STREAM_OPS`), así que la GPU no espera a que acabe cada envío: espera al trabajo
+que el recorrido aún no ha alcanzado. Sesión de control -234822, 177 fotogramas
+(`timeline-stats.py`, indicadores nuevos `p2_walk_ms` y `p2_idle_in_walk_ms`):
+
+- Recorrido de la parte 2: 7,8 ms por fotograma (mediana); el 76 % en ~5 envíos gráficos de más
+  de 10.000 dwords (~60 µs por cada 1.000 dwords).
+- GPU parada mientras el recorrido está en la parte 2: 3,7 ms por fotograma (mediana). En los
+  envíos grandes, 4,3 de sus 7,5 ms; en los últimos de la parte 2 (posiciones 14-25) la GPU espera
+  el 60-80 % del tiempo de recorrido de cada uno: consume las órdenes más rápido de lo que el
+  recorrido las produce.
+- El lister va detrás (pendiente 0,37) y también está ocupado mientras la GPU espera (Nsight:
+  recorrido 72 %, lister 62 % del tiempo de espera de la GPU).
+- Perfil por línea de `Front::draw_end_inner` (47 % del recorrido): la línea que más pesa es
+  colocar la orden del draw en su caja reciclada (`op_box`, ~14 %); el resto está repartido.
+
+Conclusión: el tramo que domina los huecos es el rendimiento del recorrido (y del lister) en la
+segunda mitad de la parte 2. Cota: sin esa espera, ~3,7 ms por fotograma; un recorrido el doble de
+rápido en la parte 2 quitaría la mitad, si el lister lo sigue.
