@@ -765,3 +765,9 @@ reanudar, la GPU solo entrega "envío N de la cola 0x48 terminado" (sin etiqueta
 vigiladas de resultados de GPU no esperan (E6a). Falta saber qué condición comprueba el trabajo
 que espera: si se pudiera dar por cumplida antes, el juego prepararía el fotograma siguiente
 mientras la GPU acaba el anterior (cota ~4-5 ms por fotograma).
+- **Descartado: la etiqueta de fin de fotograma escrita antes de tiempo** (`DS_NATIVE_EARLY_LABELS`,
+  revertido; run 20261217-020519). Escrita en memoria cuando el lister la procesa (más de 5.000
+  veces), la parada del juego no cambia (13,17 ms frente a 13,2) ni los fps (37,3 frente a 37,7).
+  El juego no espera esa etiqueta en memoria. Sigue abierto qué condición espera: el siguiente paso
+  es muestrear el código del juego en los hilos de trabajo durante la parada (direcciones de
+  `eboot.bin`) y ver qué lee.
