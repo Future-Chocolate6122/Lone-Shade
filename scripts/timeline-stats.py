@@ -214,6 +214,11 @@ def main():
             row.update({"idle_title_ms": cause["title"], "idle_port_ms": cause["port"], "idle_submitted_ms": cause["submitted"]})
             if cspans:
                 row.update(submitted_split(cspans, hand_t, f0, f1))
+                # (`gpu_busy_ms` runs from the executor's start stamp of each submission to its
+                # end: the leading command buffers before it, the records' ring's copy above all
+                # (~2.3-2.5 ms a frame, runs 20261217-131427 to -140215), count there as idle.
+                # With the paired clocks, the busy time with them: `gpu_busy_cal_ms`.)
+                row["gpu_busy_cal_ms"] = busy + row["sub_lead_ms"]
             for k in ("walk", "exec", "record_submit"):
                 row["idle_port_" + k + "_ms"] = cause.get("port_" + k, 0.0)
             prior_end = max((e for a, e in spans if a < resume), default=resume)
@@ -259,7 +264,7 @@ def main():
         for r in rows:
             print({k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()})
     print(f"{len(rows)} frames")
-    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "p2_walk_ms", "p2_idle_in_walk_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms", "sub_cal_ms", "sub_lead_ms", "sub_wait_ms", "sub_wait_queued_ms", "sub_wait_wake_ms", "sub_gaps", "sub_queued_gaps", "sub_wake_gaps", "sub_ring_kib"):
+    for k in ("frame_ms", "stop_ms", "stop_at_ms", "part2_title_ms", "walk_tail_ms", "gpu_tail_ms", "idle_p2_first3_ms", "idle_p2_to_walk_end_ms", "idle_after_walk_end_ms", "hand_to_rec_ms", "rec_to_done_ms", "done_to_resume_ms", "gpu_busy_ms", "gpu_busy_cal_ms", "gpu_idle_ms", "gpu_idle_before_ms", "gpu_idle_in_stop_ms", "gpu_idle_after_ms", "gpu_idle_after_resume_ms", "p2_walk_ms", "p2_idle_in_walk_ms", "idle_title_ms", "idle_port_ms", "idle_port_walk_ms", "idle_port_exec_ms", "idle_port_record_submit_ms", "idle_submitted_ms", "sub_cal_ms", "sub_lead_ms", "sub_wait_ms", "sub_wait_queued_ms", "sub_wait_wake_ms", "sub_gaps", "sub_queued_gaps", "sub_wake_gaps", "sub_ring_kib"):
         v = [r[k] for r in rows if k in r]
         if v:
             print(f"  {k:18} median {statistics.median(v):6.2f}  p10 {q(v, .1):6.2f}  p90 {q(v, .9):6.2f}  ({len(v)})")

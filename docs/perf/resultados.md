@@ -865,7 +865,8 @@ era el proceso con más CPU acumulada. Se repitió la pareja (la 4).
   el recorrido está en ella (`p2_idle_in_walk_ms`) 6,32 a 5,31 ms.
 - Pero la GPU parada por fotograma no cambia (`gpu_idle_ms` 16,34 ms de media en los dos lados) ni
   el fotograma: 36,68 frente a 36,83 fps (27,27 frente a 27,15 ms, -0,12 ms, por debajo del ruido
-  de ~0,3 ms, y las series se tocan: 36,5-36,8 frente a 36,8-36,9). En un vblank, +1,0 puntos.
+  de ~0,3 ms, y las series se tocan: 36,5-36,8 frente a 36,8-36,9). En un vblank, +1,0 puntos
+  (media de las pruebas sin la sesión lenta -091609).
 - Capturas iguales que entre controles (máximo 0,7 % de píxeles en la vista 13, como control
   frente a control), sin manchas ni fallos del reescalador. Tests: 137 pasan, 0 fallan, 5
   ignorados. La ruta caminando no se midió: la condición (a) de validación ya no se cumplía.
@@ -893,6 +894,12 @@ draws sin marca se carga a la guarda o a las subidas que vienen detrás), 4 foto
 | Guarda | 0,28-0,56 | 0,37 | ~90-110 pasadas por fotograma, mediana 1,8-2 µs cada una (latencia de un dispatch pequeño y su barrera) |
 
 El total, ~3,5 ms, confirma los ~3,8 de la sesión de un solo fotograma de -121124.
+
+Nota (revisión final del plan): este perfil empieza en la primera marca del ejecutor de cada envío
+y no ve los command buffers que van antes, sobre todo la copia del anillo de registros a la VRAM
+(paso 4: ~2,3-2,5 ms por fotograma). Con ella, el trabajo de GPU que añade el port era ~6 ms por
+fotograma antes de este paso (~3,5 + ~2,4), no ~3,5-3,8. `gpu_busy_ms` tampoco la cuenta (sección
+"Revisión final del plan" al final).
 
 - **Por qué cuestan lo que cuestan: el bus.** Una recogida de 1.024 páginas tarda 0,637 ms
   (6,6 GB/s) y una copia de 4 MiB desde memoria importada 0,65 ms (6,45 GB/s), siempre igual. El
@@ -954,14 +961,31 @@ Caminando, dos parejas (4 minutos):
 | 1 | -105426 / -110140 | 41,0 / 41,9 | 59,7 / 62,7 % | 669 / 681 |
 | 2 | -110846 / -111606 | 40,2 / 41,5 | 57,8 / 61,6 % | 663 / 705 |
 
-- `perf-report.py` cuenta más "tirones" en las pruebas (+177 y +236 caminando): son fotogramas de
-  2 vblanks (34 ms) contados como tirón porque más ventanas tienen la mediana en 17 ms; los de
-  40 ms o más apenas cambian (tabla). El único de más de 250 ms (-111606) es del arranque
-  (fotograma 21).
+- `perf-report.py` cuenta más "tirones" en las pruebas (+177 y +236 caminando): son sobre todo
+  fotogramas de 2 vblanks (34 ms) contados como tirón porque más ventanas tienen la mediana en
+  17 ms. Pero los de 40 ms o más también suben en las dos parejas (669 a 681 y 663 a 705, +2 % y
+  +6 %), y los de más de 50 ms dentro de las 24 ventanas del recorrido (`dsport-frames`, sin
+  depender de la mediana) igual: 500 a 518 y 518 a 538 (+4 % en las dos). Con dos parejas no se
+  separa del ruido. El único de más de 250 ms (-111606) es del arranque (fotograma 21).
+- En las vistas pasa lo mismo con los tirones: 616 a 635, 624 a 647 y 627 a 724 por pareja. La
+  subida es de fotogramas de 34 ms (194 a 294, 210 a 238, 229 a 282); los de 40 ms o más no suben
+  de forma consistente (422 a 341, 414 a 409, 398 a 442) y los de más de 50 ms en las ventanas de
+  las vistas bajan (352 a 275, 345 a 289, 331 a 322).
 - Fallos por páginas retenidas: 57-81 por sesión de vistas con el prototipo frente a 19-35 en los
   controles, 1,5-2,4 ms de espera media (unos 0,15 s por sesión). Los de más son de hilos del
-  port: lecturas del front-end (`shadow::Guest::read`, 9-14 por sesión) y copias de memoria
-  (`VCRUNTIME140` memcpy, 7-17); cada página se libera una vez.
+  port: lecturas del front-end (`shadow::Guest::read`, 9-14 por sesión, 19 en -113203) y copias
+  de memoria (`VCRUNTIME140` memcpy, 7-17); cada página se libera una vez.
+  - Las lecturas del front-end las hace el hilo del recorrido (`native-walk`), que está en el
+    camino crítico. La espera más larga de un fallo (de cualquier hilo; el log no la da por hilo)
+    fue 8,70, 9,94 y 12,48 ms en las pruebas y 19,75, 17,31 y 8,23 en los controles; caminando,
+    5,42 y 6,60 frente a 2,95 y 23,63.
+  - Cuándo: los contadores del log (cada ~600 flips) muestran que el recorrido falla en la carga
+    del nivel (entre 65 y 82 s de sesión) y, en las vistas, en las cargas tras mover la cámara a
+    las vistas 6 y 13. Caminando (-110140, -111606) sus 13 y 9 fallos caen todos entre 65 y 82 s,
+    antes de la primera ventana del recorrido, y ninguno en los 4 minutos medidos. En ese tramo los
+    tirones de 40 ms o más no suben (31 a 31 y 30 a 23): los fallos no explican la subida de
+    tirones caminando. Para cruzar cada fallo con su fotograma haría falta registrar la hora y el
+    hilo de cada uno (pendiente, no se hace ahora).
 - Capturas: las diferencias entre control y prueba de cada pareja (máximo 0,3 % de píxeles, vista
   13, pareja 1) son del tamaño de las de control frente a control (0,7 % antes; -103552 frente a
   -104923, 0,1 %); sin manchas ni fallos del reescalador.
@@ -976,7 +1000,8 @@ ruido, gana caminando, capturas como entre controles, pruebas). Queda por defect
 (-113203: 38,1 fps, 53,0 % en un vblank, `gpu_busy_ms` 19,04, 2.192 páginas aterrizadas por
 fotograma; capturas frente a -103552 con un máximo de 0,5 % en la vista 13). La GPU trabaja ~0,56 ms menos por fotograma y el
 fotograma baja ~0,67 ms. Lo que queda del port en la GPU es sobre todo tráfico por el bus PCIe 3.0
-x8 (~1,2 ms de recogidas y ~1,3 de subidas, ~6,5 GB/s).
+x8 (~1,2 ms de recogidas y ~1,3 de subidas, ~6,5 GB/s), más la copia del anillo de registros que
+este perfil no ve (~2,4 ms, paso 4): ~5,3 ms en total con la guarda.
 
 ### Plan de acción, paso 3: el coste de los shaders traducidos (2026-12-17, sin cambios)
 
@@ -984,8 +1009,9 @@ x8 (~1,2 ms de recogidas y ~1,3 de subidas, ~6,5 GB/s).
 completo, 4 fotogramas (`DS_NATIVE_GPROF_FLIPS=4`) en las vistas 2, 6, 10 y 13. Script nuevo
 `scripts/gprof-programs.py`: ms de GPU por fotograma y programa, una columna por vista, y con una
 segunda sesión la de cada vista al lado. Por fotograma: dispatches 8,36 ms y draws 2,74 ms, de
-~19,1 ms de `gpu_busy_ms` (-113203). Los 12 dispatches más caros suman 4,70 ms (~25 % del trabajo
-de GPU):
+~19,1 ms de `gpu_busy_ms` (-113203). Los 12 dispatches más caros suman 4,70 ms (~25 % de
+`gpu_busy_ms`; ~22 % del trabajo de GPU con la copia del anillo, ~21,9 ms en `gpu_busy_cal_ms` de
+-140215):
 
 | Programa | ms por fotograma (vistas 2/6/10/13) | Media | Notas |
 | --- | --- | --- | --- |
@@ -1132,6 +1158,10 @@ Diagnóstico nuevo, activo solo con la línea temporal (`native timeline`):
 - `sub_wait_ms`: la GPU sin nada empezado, partido en `queued` (el envío llegó antes de que la GPU
   acabara el anterior) y `wake` (llegó con la GPU ya parada).
 
+La marca de cabeza es TOP_OF_PIPE: la GPU puede escribirla antes de acabar el envío anterior, así
+que `sub_lead_ms` es una cota superior del tiempo de cabeza y `sub_wait_ms` una cota inferior de la
+espera.
+
 Medianas por fotograma, 118 fotogramas por sesión (vistas 2 y 6):
 
 | Sesión | `sub_cal_ms` | `sub_lead_ms` | `sub_wait_ms` (en cola / al despertar) | Anillo copiado en esos envíos |
@@ -1157,27 +1187,37 @@ Medianas por fotograma, 118 fotogramas por sesión (vistas 2 y 6):
 - El perfil de GPU del paso 2 no la veía: su primera marca va después de la copia. El tráfico del
   port por el bus es, por tanto, ~2,3-2,5 ms de anillo más las recogidas y subidas (~2,5 ms).
 - Huecos de verdad con trabajo enviado: ~0,3 ms por fotograma.
-  - Cambio de un envío al siguiente ya en cola: ~15 µs cada uno.
+  - Cambio de un envío al siguiente ya en cola: ~6 µs cada uno (~0,25 ms en ~40 huecos).
   - Latencia al despertar la GPU: 0,08 ms en total.
   - Barreras completas, esperas de semáforos y cambios de pase no aparecen como causa aparte. Las
     esperas de los envíos se toman en el anfitrión (`sat_waits`), antes del envío, y quedan del
     lado del port. Lo mismo dice una traza antigua de Nsight (-004843, otro binario): huecos en
     cola de ~5,6 µs (0,23 ms por fotograma). Nsight cuenta la copia como trabajo, porque cronometra
     el envío entero.
-- En -131427 salió el fallo de la niebla en las vistas 6 y 13 (capturas casi enteras de un color).
-  Pinta menos y va más rápida (39,1 fps), así que no se usa como control de fps. Las otras seis
-  sesiones con la marca nueva salieron limpias (`DECISIONES.md`).
+- En -131427 salió el fallo de la niebla (corregido en la revisión final). Comparada por parejas
+  con el control -133753 difieren cinco vistas de siete: 01 5,1 %, 02 14,9 %, 06 87,8 %, 13 93,1 %
+  y 15 13,9 % de píxeles (manchas cian en 01, velos parciales en 02 y 15, capturas casi enteras de
+  un color en 06 y 13). El detector de una sola sesión solo marcó la 06. Pinta menos y va más
+  rápida (39,1 fps), así que no se usa como control de fps. La vista 01 se capturó a los 106,9 s,
+  antes de la primera `native timeline 60` (113,4 s): la marca nueva no estaba activa y queda
+  descartada como causa. Las otras seis sesiones con la marca, comparadas por parejas, están
+  limpias. Recuento antes y después de `e1d2123f` en la sección "Revisión final del plan".
 
 **Prototipos** (una sesión de cribado cada uno frente al control -133753, vistas, 38,0 fps por
 fotograma y 51,8 % en un vblank):
 
 | Prototipo | Run | `sub_lead_ms` | `sub_wait_ms` | fps (fotogramas) | En un vblank | `gpu_busy_ms` |
 | --- | --- | --- | --- | --- | --- | --- |
-| Control | -133753 | 2,50 | 0,32 | 38,0 | 51,8 % | 19,03 |
-| Anillo en VRAM mapeada (`DS_NATIVE_RING_COPY=0`, `DS_NATIVE_RING_VRAM=1`, ya existían) | -132247 | 0,10 | 0,32 | 37,7 | 52,7 % | 19,44 |
-| Anillo alineado a 16 bytes en vez de 256 (`DS_NATIVE_RING_ALIGN=16`) | -133156 | 2,23 | 0,32 | 37,5 | 52,7 % | 19,15 |
-| Copia en una cola de transferencia propia, adelantada cada 1 MiB (`DS_NATIVE_RING_ASYNC=1`) | -134645 | 0,11 | 0,82 | 37,1 | 51,3 % | 19,44 |
-| La misma, solo al enviar (`DS_NATIVE_RING_ASYNC_KIB=0`) | -135227 | 0,11 | 1,26 | 36,0 | 46,2 % | 19,25 |
+| Control | -133753 | 2,50 | 0,32 | 38,0 | 51,8 % | 19,03 (22,20) |
+| Anillo en VRAM mapeada (`DS_NATIVE_RING_COPY=0`, `DS_NATIVE_RING_VRAM=1`, ya existían) | -132247 | 0,10 | 0,32 | 37,7 | 52,7 % | 19,44 (19,55) |
+| Anillo alineado a 16 bytes en vez de 256 (`DS_NATIVE_RING_ALIGN=16`) | -133156 | 2,23 | 0,32 | 37,5 | 52,7 % | 19,15 (21,67) |
+| Copia en una cola de transferencia propia, adelantada cada 1 MiB (`DS_NATIVE_RING_ASYNC=1`) | -134645 | 0,11 | 0,82 | 37,1 | 51,3 % | 19,44 (19,58) |
+| La misma, solo al enviar (`DS_NATIVE_RING_ASYNC_KIB=0`) | -135227 | 0,11 | 1,26 | 36,0 | 46,2 % | 19,25 (19,41) |
+
+Entre paréntesis, `gpu_busy_cal_ms` (añadido en la revisión final): `gpu_busy_ms` no cuenta la
+copia del anillo. Con el anillo en VRAM, `gpu_busy_ms` sube 0,4 ms, pero la ocupación real de la
+cola gráfica baja ~2,6 ms (22,20 a 19,55); la cola de transferencia saca la copia de la cola
+gráfica (19,58).
 
 - **VRAM mapeada**: la copia desaparece, pero el ejecutor escribe los registros a través del bus.
 - **Alineación a 16**: quita el relleno hasta 256 bytes de cada registro, un 17 % de los bytes
@@ -1197,7 +1237,8 @@ fotograma y 51,8 % en un vblank):
 **Se queda (solo diagnóstico).**
 - La marca de cabeza de cada envío, los pares de relojes y el reparto `sub_*` de
   `timeline-stats.py`. Sin la línea temporal no hacen nada, salvo activar la extensión de marcas
-  calibradas.
+  calibradas (desde la revisión final, solo si el dispositivo da su propio reloj como dominio
+  calibrable; `DS_NATIVE_CALIBRATED=0` la deja apagada).
 - El indicador antiguo `idle_submitted_ms` se mantiene como estaba por continuidad. Para los huecos
   con trabajo enviado hay que usar `sub_cal_ms` y su reparto.
 - Verificado con el binario final sin variables (-140215): 38,0 fps y 52,8 % en un vblank (control
@@ -1209,3 +1250,85 @@ registros por PCIe 3.0 x8 (GPU ocupada con el bus); la parada real es ~0,3 ms. Q
 los huecos no acorta el fotograma mientras el límite sea la cadena del port (recorrido y lister).
 Con una placa PCIe 4.0 la copia costaría la mitad, pero por lo medido aquí tampoco movería los fps
 por sí sola.
+
+### Revisión final del plan: qué mide `gpu_busy_ms` y el fallo de la niebla (2026-12-17)
+
+**Qué incluye `gpu_busy_ms`.** `timeline-stats.py` cuenta la GPU ocupada desde la marca de inicio
+del ejecutor de cada envío hasta su fin. Los command buffers que van antes de esa marca, sobre todo
+la copia del anillo de registros a la VRAM (paso 4), cuentan como GPU parada en `gpu_idle_ms` y en
+`p2_idle_in_walk_ms`. El perfil de GPU del port (`native gpuprofile`, paso 2) tampoco los ve. Nuevo
+indicador `gpu_busy_cal_ms` = `gpu_busy_ms` + `sub_lead_ms`, solo cuando el log tiene los pares de
+relojes (línea temporal con el binario del paso 4 o posterior). Los indicadores de antes no cambian
+(salida idéntica en -234822 y -140215 salvo la línea nueva).
+
+Medianas por fotograma, vistas 2 y 6, 118 fotogramas por sesión. Las columnas "con la cabeza" se
+calcularon aparte (no en el script) poniendo el inicio de cada envío en su marca de cabeza:
+
+| Sesión | `gpu_busy_ms` | `gpu_busy_cal_ms` | `gpu_idle_ms` / con la cabeza | `p2_idle_in_walk_ms` / con la cabeza |
+| --- | --- | --- | --- | --- |
+| -133753 (control) | 19,03 | 22,20 | 16,07 / 12,95 | 5,44 / 4,76 |
+| -140215 (binario del paso 4) | 19,00 | 21,95 | 15,96 / 12,57 | 5,32 / 4,16 |
+| -143103 (binario de esta revisión) | 18,91 | 21,91 | - | - |
+| -132247 (anillo en VRAM) | 19,44 | 19,55 | 16,03 / 15,87 | 5,23 / 6,34 |
+
+Cifras corregidas:
+- El trabajo de GPU que añade el port no es ~3,5-3,8 ms sino ~6 ms antes del paso 2 (~3,5 +
+  ~2,4 de anillo) y ~5,3 ms después (recogidas ~1,2, subidas ~1,3, guarda ~0,4, anillo ~2,4).
+- La GPU trabaja ~22 ms por fotograma en las vistas, no ~19. Los 12 dispatches más caros del paso
+  3 son ~22 % de ese trabajo, no ~25 %.
+- La GPU parada de verdad por fotograma es ~12,6-13 ms en estas ventanas (no ~16), y en la parte 2,
+  con el recorrido en ella, ~4,2-4,8 ms (no ~5,3-5,4). Los "~6 ms de huecos" de
+  `reanudar.md` (~3,6 esperando al recorrido y ~2,3 entre envíos ya hechos) eran ~3,5 de parada
+  real: los ~2,3 eran la copia.
+- El anillo en VRAM (paso 4) sube `gpu_busy_ms` 0,4 ms pero baja la ocupación real ~2,6 ms; aun así
+  no acortó el fotograma (37,7 frente a 38,0 fps), y la GPU espera más al recorrido.
+- El objetivo de GPU del plan ("ms de trabajo de GPU por fotograma, hoy ~20, objetivo <= 14") se
+  midió con `gpu_busy_ms`, que deja fuera la copia. Medido con `gpu_busy_cal_ms`, que es lo que
+  ocupa la cola gráfica, hoy son ~22 ms: faltan ~8 ms, no ~5-6.
+
+**El fallo de la niebla antes y después de `e1d2123f`.** `DS_NATIVE_HOLD_FRONT_PAGES` (retener por
+página las páginas no leídas de un MiB que leyó el front-end) es el único cambio por defecto del
+plan que podría dar lecturas viejas de memoria. Se recontaron todas las sesiones con capturas de
+vistas de `local-data/runs` comparando por parejas (la medida de `perf-report.py <A> <B>`,
+`picture_diff`): cada captura frente a las de la misma vista de todas las demás sesiones, y se
+marca si la mediana de esas diferencias pasa del 3 %. Entre capturas limpias la mediana es
+0,0-0,7 %; las del fallo dan 2,6-94 %, así que la separación es clara.
+
+| Grupo | Sesiones | Con el fallo |
+| --- | --- | --- |
+| Sin la regla (todas las de antes de `e1d2123f`, desde 2026-12-16 16:32, más los controles del paso 2) | 49 | 1: -163201 (vistas 06 19,4 %, 13 2,6 %, 15 17,5 % y 18 3,6 %) |
+| Con la regla (pruebas del paso 2 -101153, -102240, -103125, -104007; -113203; las 7 del paso 4, -131427 a -140215; las 4 de esta revisión, -143103, -143735, -144144, -144611) | 16 | 1: -131427 (vistas 01, 02, 06, 13 y 15) |
+
+- Proporciones: ~2 % sin la regla (1 de 49) y ~6 % con ella (1 de 16). Con tan pocos fallos no se
+  pueden separar: si los dos fallos cayeran al azar entre las 65 sesiones, la probabilidad de que
+  al menos uno cayera en el grupo con la regla sería ~0,44. Para distinguir un 2 % de un 6-8 %
+  harían falta cientos de sesiones por lado; en esta revisión se hicieron 4 más con la regla (todas
+  limpias por parejas, máximo 0,3 % de píxeles).
+- Las tres sesiones más antiguas del recuento (-163201, -164111, -165018) ya no están en
+  `local-data/runs`: el juego guarda las 100 carpetas más recientes y las sesiones de esta revisión
+  las desplazaron. Sus cifras son del recuento hecho antes. -131427 lleva ahora un archivo `KEEP`
+  para que no se borre.
+- La regla no es necesaria para el fallo: -163201 (binario 8d31e038) es anterior a que existiera.
+  El censo de retenciones de -131427 no muestra nada distinto de sus vecinas con la regla (-132247,
+  -133753): fallos 32-43 a mitad de sesión, ninguna reanudación fallida.
+- La marca de cabeza del paso 4 queda descartada (vista 01 de -131427 capturada antes de encender
+  la línea temporal). La extensión de marcas calibradas sí estaba activa, pero solo se usa con la
+  línea temporal y estuvo activa en las otras seis sesiones del paso 4 y en las de esta revisión,
+  todas limpias.
+- Conclusión: con los datos que hay, nada implica a la regla, pero tampoco se puede descartar que
+  suba la frecuencia del fallo. Se mantiene por defecto. Si vuelve a salir, compararla con
+  `DS_NATIVE_HOLD_FRONT_PAGES=0`.
+
+**Límite del detector.** El detector de una sola sesión (`color_fault` en `perf-report.py`) cuenta
+píxeles verdes, cian o amarillos muy saturados. No ve el fallo cuando es de otro color o poco
+saturado: en -131427 solo marcó la vista 06 (97,9 %); las manchas cian apagadas de la 01 (0,3 %) y
+el velo azul de la 13 (0,3 %) pasaron como limpias. Hasta mejorarlo (tarea aparte), las capturas
+hay que comprobarlas por parejas frente a un control (`perf-report.py <A> <B>`), como se hizo
+aquí.
+
+**Verificación.** Binario de esta revisión (`DS_NATIVE_CALIBRATED`, la extensión solo con el
+dominio DEVICE): -143103 con la línea temporal en las vistas 2 y 6 arranca, da 41 pares de relojes
+y 37,5 fps (fotogramas) con 51,2 % en un vblank; las tres sin línea temporal, -143735, -144144 y
+-144611, 37,9, 38,3 y 37,8 fps con 52,8 % (control -140215: 38,0 fps y 52,8 %). Capturas frente a
+-140215 con un máximo de 0,3 % de píxeles. Pruebas: `-p dsport` 137 pasan, 0 fallan, 5
+ignoradas; `-p native` 50 pasan.

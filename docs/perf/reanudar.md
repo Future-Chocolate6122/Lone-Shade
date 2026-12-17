@@ -18,6 +18,10 @@ subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio camino.
   por defecto desde el commit f824424b). Caminando: ~42-43 fps, ~57-61 %.
 - El fotograma (~24 ms en las vistas) = trabajo de GPU (~18,6 ms, pendiente 0,75) + huecos de la
   GPU (~6 ms: ~3,6 esperando al recorrido, ~2,3 entre envíos ya hechos).
+  - Corrección (paso 4 y revisión final del plan, `resultados.md`): los ~2,3 ms "entre envíos ya
+    hechos" son la copia del anillo de registros, GPU ocupada. `gpu_busy_ms` no la cuenta; con
+    ella (`gpu_busy_cal_ms`) la GPU trabaja ~22 ms por fotograma en las vistas y está parada de
+    verdad ~0,3 ms entre envíos ya hechos.
 - La parada de ~13 ms está identificada (`resultados.md`): ~10 trabajos del juego esperan una
   etiqueta que la cola gráfica escribe al empezar cada fotograma, detrás del culling por GPU, y
   después leen en CPU las máscaras de culling para emitir los draws de la parte 2. Es una

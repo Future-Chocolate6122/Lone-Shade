@@ -166,10 +166,12 @@ pub struct Gpu {
     /// it: the driver's statistics of a pipeline made with `CAPTURE_STATISTICS` (`native-gpu
     /// pipe-stats`: its registers and instructions for each form of a translation).
     pub exec_props: Option<ash::khr::pipeline_executable_properties::Device>,
-    /// VK_EXT_calibrated_timestamps where the device has it (`gpu_now_ns`): the submit timeline's
-    /// GPU spans put on the port's clock exactly, not by their earliest start (whose clocks drift
-    /// apart ~80 us a second, run 20261217-113203).
-    pub calibrated: Option<ash::ext::calibrated_timestamps::Device>,
+    /// VK_EXT_calibrated_timestamps where the device has it and lists its own clock as a
+    /// calibrateable domain (`gpu_now_ns`; `DS_NATIVE_CALIBRATED=0` leaves it off), with the
+    /// timestamp period in ns a tick: the submit timeline's GPU spans put on the port's clock
+    /// exactly, not by their earliest start (whose clocks drift apart ~80 us a second, run
+    /// 20261217-113203).
+    pub calibrated: Option<(ash::ext::calibrated_timestamps::Device, f64)>,
     pub pbin_internal_off: bool,
     /// The driver's answers about pipeline binaries (`pbin::supported`), for the log.
     pub pbin_said: String,
@@ -2694,7 +2696,9 @@ impl Gpu {
             ext_names.push(ash::khr::pipeline_executable_properties::NAME.as_ptr());
         }
         let mut stats_f = vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR::default().pipeline_executable_info(true);
-        let want_calibrated = has_ext(ash::ext::calibrated_timestamps::NAME);
+        let want_calibrated = std::env::var("DS_NATIVE_CALIBRATED").ok().as_deref() != Some("0")
+            && has_ext(ash::ext::calibrated_timestamps::NAME)
+            && unsafe { ash::ext::calibrated_timestamps::Instance::new(&entry, &instance).get_physical_device_calibrateable_time_domains(pick) }.is_ok_and(|d| d.contains(&vk::TimeDomainEXT::DEVICE));
         if want_calibrated {
             ext_names.push(ash::ext::calibrated_timestamps::NAME.as_ptr());
         }
@@ -2982,7 +2986,7 @@ impl Gpu {
             let _ = LABEL_FNS.set(ash::ext::debug_utils::Device::new(&instance, &device));
         }
         let exec_props = want_stats.then(|| ash::khr::pipeline_executable_properties::Device::new(&instance, &device));
-        let calibrated = want_calibrated.then(|| ash::ext::calibrated_timestamps::Device::new(&instance, &device));
+        let calibrated = want_calibrated.then(|| (ash::ext::calibrated_timestamps::Device::new(&instance, &device), props.limits.timestamp_period as f64));
         if !want_abr {
             if let Some((du, m)) = book.take() {
                 unsafe { du.destroy_debug_utils_messenger(m, None) };
@@ -3597,8 +3601,7 @@ impl Gpu {
     /// clock (`exec::clock_ns`) at it, the middle of the call (None without
     /// VK_EXT_calibrated_timestamps).
     pub fn gpu_now_ns(&self) -> Option<(u64, u64)> {
-        let c = self.calibrated.as_ref()?;
-        let period = unsafe { self.instance.get_physical_device_properties(self.pdev) }.limits.timestamp_period as f64;
+        let (c, period) = self.calibrated.as_ref()?;
         let info = [vk::CalibratedTimestampInfoEXT::default().time_domain(vk::TimeDomainEXT::DEVICE)];
         let a = crate::exec::clock_ns();
         let (t, _) = unsafe { c.get_calibrated_timestamps(&info) }.ok()?;
