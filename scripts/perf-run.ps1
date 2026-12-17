@@ -86,7 +86,10 @@ param(
     # With -Nsys as administrator: the CPU's samples and thread switches and Windows' GPU queues
     # too (they slow the game's CPU side: v06 from 24.7 to 19.7 fps). Without it, as
     # administrator: the GPU's metrics (its units' activity) instead.
-    [switch]$NsysCpu
+    [switch]$NsysCpu,
+    # With -NsysCpu: the samples' call stacks, `auto` (by frame pointers on Windows: a build made
+    # with -Cforce-frame-pointers, the profile release-fp) or `none`.
+    [string]$NsysBacktrace = 'none'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -260,7 +263,7 @@ if ($Nsys) {
     $nsysOut = Join-Path $runs "nsys-$stamp"
     $launch = $nsysExe
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $what = if ($admin -and $NsysCpu) { @('--trace=vulkan,wddm', '--sample=process-tree', '--cpuctxsw=process-tree', '--backtrace=none') }
+    $what = if ($admin -and $NsysCpu) { @('--trace=vulkan,wddm', '--sample=process-tree', '--cpuctxsw=process-tree', "--backtrace=$NsysBacktrace") }
             elseif ($admin) { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none', '--gpu-metrics-devices=0', '--gpu-metrics-frequency=10000') }
             else { @('--trace=vulkan', '--sample=none', '--cpuctxsw=none') }
     $launchArgs = @('profile', '-o', "`"$nsysOut`"") + $what + @('--vulkan-gpu-workload=individual', '--kill=false', '--delay', $delay, '--duration', $span, "`"$exe`"") + $argv

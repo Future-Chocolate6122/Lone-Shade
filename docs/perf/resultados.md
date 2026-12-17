@@ -718,3 +718,20 @@ menos) el fotograma bajaría ~2,5 ms (24,4 a ~21,9); sin huecos del port, al tie
   revertido; run 20261217-001926). Las recogidas bajan un 36 % (370.595 a 235.823) pero los fps
   (36,7 frente a 36,6), la GPU (18,6 ms) y los huecos no cambian: el coste de las recogidas es el
   volumen de páginas, no su número.
+
+### Paso 2: pendientes por eslabón (2026-12-17)
+
+Retrasos de diagnóstico del autor (`native set slowlist|slowexec`) sobre las 7 vistas, frente al
+control -234822 (24,4 ms por fotograma, 48,2 % en un vblank):
+
+| Eslabón | Trabajo añadido | Fotograma | En un vblank | Pendiente |
+| --- | --- | --- | --- | --- |
+| Recorrido (`native-walk`, +200 µs por envío; -235900) | +8,6 ms | 28,4 ms | 31,7 % | ~0,47 |
+| Lister (`native-list`, +500 ns por elemento; -003030) | +10,5 ms (11,8 a 22,3) | 28,3 ms | 33,2 % | ~0,37 |
+| Ejecutor (+800 ns por orden; -003513) | ≥5 ms | 25,6 ms | 45,0 % | ≤0,24 |
+| Trabajo de GPU (DLSS Ultra Rendimiento; -001112) | -3,85 ms | 21,5 ms | 62,2 % | ~0,75 |
+| Entrega al juego (`DS_NATIVE_GUEST_DELAY_US`, fase 1a) | +2 ms | +2,2-2,8 ms | | ~1,1-1,4 |
+
+Los dos hilos de CPU que marcan el ritmo son el recorrido (~10,8 ms por fotograma) y el lister
+(~12 ms por fotograma, ~18.000 elementos). Cota: cada uno a la mitad daría ~2,5 y ~2,2 ms. El
+ejecutor apenas cuenta. Siguiente paso: un perfil con pilas de llamadas de los dos hilos.

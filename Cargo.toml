@@ -33,6 +33,11 @@ inherits = "release-lto"
 [profile.release-pgo]
 inherits = "release-lto"
 
+# Profiling build (perf-run.ps1 -Profile release-fp -NsysCpu -NsysBacktrace auto): release with the
+# frame pointers kept (built with -Cforce-frame-pointers=yes), so the samples carry call stacks.
+[profile.release-fp]
+inherits = "release"
+
 # The player package (scripts/package.ps1): release-lto, built with the profile release-pgo uses
 # (dsport) and the release flags (a static C runtime, this machine's paths remapped). Its line
 # tables go into a PDB that stays here (dist/symbols, never in the package; the program names

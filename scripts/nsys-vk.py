@@ -118,7 +118,7 @@ def short(name):
     return re.sub(r"::closure\$\d+.*", "::closure", name)
 
 
-def cpu_report(db, s, names, gaps, exe, top=8, lines_of=None):
+def cpu_report(db, s, names, gaps, exe, top=8, lines_of=None, inclusive=()):
     """Each port thread's time running during the GPU's gaps for a submission (from the thread
     switches), and its busiest functions (from the CPU samples)."""
     group = lambda tid: re.sub(r"(CPU)?\d*#*$", "", names.get(tid, str(tid))).strip()
@@ -164,6 +164,20 @@ def cpu_report(db, s, names, gaps, exe, top=8, lines_of=None):
         print(f"  {th} ({alln[th]} samples):")
         for k, v in per[th].most_common(top):
             print(f"    {100 * v / alln[th]:5.1f} %  {k[:110]}")
+    for want in inclusive:
+        # (A trace with call stacks, -NsysBacktrace fp on a release-fp build: each function's share
+        # of the thread's samples with it anywhere on the stack.)
+        ids = {i for i, _, _ in rows if group(tid_of.get(i)) == want}
+        incl, stacks = collections.Counter(), collections.defaultdict(set)
+        for i, m, ip in db.execute("select id, module, originalIP from SAMPLING_CALLCHAINS order by id, stackDepth"):
+            if i in ids and m == dsp:
+                stacks[i].add(short(sy.at(ip - base)[0] or "?"))
+        for st in stacks.values():
+            incl.update(st)
+        n = max(len(ids), 1)
+        print(f"\n{want}: functions on the stack, % of its {len(ids)} samples ({len(stacks)} with frames in dsport.exe):")
+        for k, v in incl.most_common(top):
+            print(f"    {100 * v / n:5.1f} %  {k[:110]}")
     if lines_of:
         # (The samples inside the functions named so, by source line: where in them the time goes.)
         by_line, n = collections.Counter(), 0
@@ -190,6 +204,7 @@ def main():
     ap.add_argument('--gap-us', type=float, default=20, help='gaps shorter than this count as busy')
     ap.add_argument('--cpu', action='store_true', help='threads and functions in the gaps (a trace taken as administrator)')
     ap.add_argument('--top', type=int, default=8, help='functions listed for each port thread (--cpu)')
+    ap.add_argument('--inclusive', action='append', default=[], help='with --cpu on a trace with call stacks: that thread group\'s functions by inclusive share')
     ap.add_argument('--lines', help='with --cpu: the samples in functions whose names end so, by source line')
     ap.add_argument('--exe', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'target', 'release', 'dsport.exe'))
     a = ap.parse_args()
@@ -274,7 +289,7 @@ def main():
 
     if a.cpu:
         sub_gaps = [(g0, g1) for g0, g1, c in gaps if c == 'submission']
-        cpu_report(db, s, names, sub_gaps, a.exe, a.top, a.lines)
+        cpu_report(db, s, names, sub_gaps, a.exe, a.top, a.lines, a.inclusive)
 
     print('\nblocking Vulkan calls by thread (ms a second):')
     rows = []
