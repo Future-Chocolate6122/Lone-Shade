@@ -1508,3 +1508,90 @@ texturas en uso cuando todos los slabs las tienen (4-57 de 4+ vblanks por sesió
 es memoria, no ritmo: bajar la VRAM por debajo del umbral (texturas reducidas de inicio en tarjetas
 de 8 GB, pendiente del usuario) o rehacer las texturas sin rellenarlas desde la memoria del juego
 (copiarlas en la GPU de slab a slab) serían los siguientes pasos.
+
+## Plan 2, tarea 2: cuánto trabajo se repite entre fotogramas (2026-12-17)
+
+Pregunta: ¿qué parte del trabajo del recorrido (`native-walk`) y de los registros procesa órdenes
+idénticas a las del fotograma anterior? Decide la tarea 3 (caché del recorrido) con la regla del
+plan: "caché: sí" si en las dos rutas al menos el 50 % del tiempo del recorrido cae en fragmentos
+repetidos y al menos el 30 % de los registros son idénticos.
+
+### El diagnóstico que ya existía no medía nada (paso 1)
+
+Vistas fijas con `DS_NATIVE_STREAM_REUSE=1` (run 20261217-193218, binario `fff41cc0`): todas sus
+líneas dicen "0 of 0 chunks". El diagnóstico estaba solo en `walk()`, que el camino por defecto ya
+no usa: con la lista del recorrido (`DS_NATIVE_WALK_LIST`, por defecto) el pre-recorrido decodifica
+los fragmentos y el recorrido trabaja sobre la lista (`walk_list`). Ahora el pre-recorrido marca en
+la lista el comienzo de cada fragmento encadenado (y la vuelta a él tras una llamada) con el hash
+de sus dwords, y el recorrido cuenta sobre esas marcas: `DS_NATIVE_STREAM_REUSE` vuelve a funcionar
+con la lista y `DS_NATIVE_CMD_REUSE` se apoya en lo mismo.
+
+### `DS_NATIVE_CMD_REUSE=1` (paso 2)
+
+Solo diagnóstico, sin coste si no está puesta. Por cada 600 flips, la línea fija que usará la
+tarea 3 (`native shadow: reuse over the last 600 flips: chunks a/b, dwords c/d, commands same
+stream e/f, same record g/f, walk ms on same-stream chunks h of i`): fragmentos y dwords iguales a
+uno del flip anterior, draws y dispatches dentro de esos fragmentos, draws y dispatches cuyo
+registro (las palabras de `native::record` de todas sus etapas, con su programa) es el del mismo
+comando del flip anterior (clave: hash del fragmento e índice del comando en él), y el tiempo del
+recorrido en fragmentos repetidos (el de cada fragmento, sin el de sus llamadas). Añade:
+
+- `records by place`: el registro del n-ésimo draw o dispatch del flip comparado con el n-ésimo
+  del flip anterior, y si aparece en cualquier parte del flip anterior. Hace falta porque los
+  fragmentos no se repiten nunca (abajo) y entonces la clave de la tarea da 0 por construcción.
+- `reuse over window "<vista>"`: la misma línea por ventana de la ruta (600 flips por vista).
+- En el pre-recorrido, cada fragmento contra el del mismo lugar del flip anterior si mide lo mismo:
+  dwords que cambian y en qué paquetes (op y, en los SET_*_REG, el registro).
+
+El diagnóstico encarece el recorrido (hash de cada registro, mapas por flip): v01 14,0 → 24,7 ms
+por flip, v06 23,5 → 34,3 (-193218 frente a -200020). Los porcentajes no dependen de eso; los ms
+absolutos de estas sesiones no sirven como medida del recorrido. El tiempo que reparten las marcas
+cubre casi todo el del recorrido (v01: 24,3 de 24,7 ms por flip).
+
+### Medido (paso 4)
+
+Sesiones con `DS_NATIVE_STREAM_REUSE=1` y `DS_NATIVE_CMD_REUSE=1`, DLSS Calidad, sin presión de
+VRAM (ninguna ronda de drenaje en el log), sin `VK_ERROR_DEVICE_LOST`: vistas fijas
+20261217-200020 y caminando 20261217-200853 (binario final de la tarea). Sesiones previas con el
+diagnóstico a medias, mismas cifras: -194247 (sin las líneas por lugar) y -194943 (sin las de
+ventana).
+
+Vistas fijas, por ventana (-200020):
+
+| Vista | Draws y dispatches por flip | Fragmentos repetidos | Registros iguales (clave fragmento + índice) | Tiempo del recorrido en fragmentos repetidos | Registro igual al del mismo lugar del flip anterior | Registro presente en el flip anterior |
+| --- | --- | --- | --- | --- | --- | --- |
+| v01 | 18.121 | 0 de 23.400 | 0,0 % | 0,0 % | 28,1 % | 71,2 % |
+| v02 | 10.658 | 0 de 26.400 | 0,0 % | 0,0 % | 39,0 % | 61,0 % |
+| v06 | 26.614 | 0 de 23.400 | 0,0 % | 0,0 % | 29,1 % | 75,2 % |
+| v08 | 7.495 | 0 de 22.800 | 0,0 % | 0,0 % | 54,6 % | 64,2 % |
+| v10 | 9.937 | 0 de 25.800 | 0,0 % | 0,0 % | 34,3 % | 52,1 % |
+| v13 | 9.654 | 0 de 23.400 | 0,0 % | 0,0 % | 47,9 % | 61,3 % |
+| v15 | 11.735 | 0 de 21.600 | 0,0 % | 0,0 % | 55,0 % | 69,5 % |
+
+Caminando (-200853, 24 líneas de 600 flips en partida): fragmentos repetidos 0 en todas,
+registros iguales por la clave 0,0 %, tiempo del recorrido en fragmentos repetidos 0,0 %;
+registro igual al del mismo lugar 3,0-18,6 % (9,0 % en conjunto) y presente en el flip anterior
+30,8-64,2 % (45,3 %); ~7.500 draws y dispatches por flip. En las vistas, en conjunto: 35,1 % y
+66,9 %.
+
+Por qué ningún fragmento se repite: de los fragmentos del mismo tamaño que el del mismo lugar del
+flip anterior (90 % en las vistas, 78 % caminando) cambia el ~8,5 % de los dwords en cada flip.
+Los que más cambian, por este orden: SET_SH_REG del registro 0x240 (los datos de usuario del
+cómputo), los paquetes 0x63, 0x9f y 0x5e, SET_SH_REG 0x8c y 0xc, WAIT_REG_MEM (0x3c) y WRITE_DATA
+(0x37). Son direcciones y valores que el juego cambia en cada fotograma: cada fragmento (de miles
+de dwords) lleva alguno.
+
+### Decisión (paso 5): caché: no
+
+Regla del plan, en las dos rutas:
+
+| Ruta | Tiempo del recorrido en fragmentos repetidos (≥ 50 %) | Registros idénticos (≥ 30 %) |
+| --- | --- | --- |
+| Vistas fijas (-200020) | 0,0 % | 0,0 % |
+| Caminando (-200853) | 0,0 % | 0,0 % |
+
+No se cumple ninguna de las dos condiciones: caché: no. Una caché por fragmento no acertaría
+nunca. Aun midiendo los registros por su lugar en el flip, caminando solo el 9 % es igual al del
+flip anterior (35 % en las vistas). Que el 45-67 % de los registros aparezca en algún sitio del
+flip anterior apunta a otra cosa: el mismo programa con los mismos datos repetido dentro del
+fotograma (no medido aquí), no recorridos que se repitan de un fotograma a otro.

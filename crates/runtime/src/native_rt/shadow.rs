@@ -679,12 +679,46 @@ struct State {
     /// The verify executor's title side (`DS_NATIVE_EXEC=verify`, `exec`).
     exec: Option<super::exec::Front>,
     /// `DS_NATIVE_STREAM_REUSE=1` (diagnosis): the command chunks walked this flip by their
-    /// contents' hash (dwords), those of the flip before, and since the last report the chunks
-    /// and dwords walked and those unchanged from the flip before.
+    /// contents' hash (dwords) and those of the flip before.
     chunks_now: crate::gpu::fx::Map<u64, u32>,
     chunks_before: crate::gpu::fx::Set<u64>,
-    chunk_counts: [u64; 4],
+    /// `DS_NATIVE_CMD_REUSE=1` (diagnosis, `cmd_reuse`): each draw's and dispatch's record hash
+    /// (`fold_record`) by its chunk's hash and its index in the chunk, this flip and the flip
+    /// before; the command being listed's hash; the chunks the walk is in by call depth (hash,
+    /// unchanged, commands so far); and when the walk's time was last given to one.
+    cmds_now: crate::gpu::fx::Map<(u64, u32), u64>,
+    cmds_before: crate::gpu::fx::Map<(u64, u32), u64>,
+    cmd_hash: u64,
+    chunk_stack: Vec<(u64, bool, u32)>,
+    chunk_mark: Option<Instant>,
+    /// `DS_NATIVE_CMD_REUSE`: the record hashes by place in the flip (its n-th draw or dispatch),
+    /// this flip's and the flip before's, and the flip before's as a set.
+    pos_now: Vec<u64>,
+    pos_before: Vec<u64>,
+    pos_any: crate::gpu::fx::Set<u64>,
+    /// Both diagnoses' counts so far (`R_*`), and their values at the last 600-flip line and at
+    /// the last route window's mark with its flip (`REUSE_WINDOW`).
+    reuse: [u64; R_LEN],
+    reuse_at: [[u64; R_LEN]; 2],
+    reuse_win_flip: u64,
 }
+
+/// `State::reuse`'s counts: the chunks and those unchanged from the flip before, their dwords and
+/// those unchanged, the draws and dispatches in unchanged chunks and those whose record is the
+/// flip before's at their key, all of them, the walk's ns in unchanged chunks and in all, and the
+/// records the flip before's at the same place in the flip and those found anywhere in it.
+const R_CHUNKS: usize = 0;
+const R_CHUNKS_SAME: usize = 1;
+const R_DW: usize = 2;
+const R_DW_SAME: usize = 3;
+const R_CMD_STREAM: usize = 4;
+const R_CMD_REC: usize = 5;
+const R_CMDS: usize = 6;
+const R_NS_SAME: usize = 7;
+const R_NS: usize = 8;
+const R_PLACE: usize = 9;
+const R_ANY: usize = 10;
+const R_LEN: usize = 11;
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -837,6 +871,10 @@ enum PreCmd {
     Lod(pm4::Words),
     /// Alone mode: WaitUntilSafeForRendering (handle, display buffer index), `Front::safe_wait`.
     SafeWait(i32, i32),
+    /// `DS_NATIVE_STREAM_REUSE` / `DS_NATIVE_CMD_REUSE` (diagnosis): a command buffer chunk begun at
+    /// a call depth (its words' hash and dwords), or with `None` that depth's chunk going on after
+    /// a call (`chunk_enter`).
+    Chunk { depth: u32, hash: Option<(u64, u32)> },
 }
 
 /// The flip the walk walks now: when the pre-walk and the records' thread handed its chunk on
@@ -2928,11 +2966,11 @@ fn walk(st: &mut State, queue: u32, addr: u64, dwords: u32, depth: u32) {
             let mut h = crate::gpu::fx::FxHasher::default();
             std::hash::Hash::hash_slice(words, &mut h);
             let k = std::hash::Hasher::finish(&h);
-            st.chunk_counts[0] += 1;
-            st.chunk_counts[2] += dwords as u64;
+            st.reuse[R_CHUNKS] += 1;
+            st.reuse[R_DW] += dwords as u64;
             if st.chunks_before.contains(&k) {
-                st.chunk_counts[1] += 1;
-                st.chunk_counts[3] += dwords as u64;
+                st.reuse[R_CHUNKS_SAME] += 1;
+                st.reuse[R_DW_SAME] += dwords as u64;
             }
             st.chunks_now.insert(k, dwords);
         }
@@ -3117,6 +3155,10 @@ fn walk_list(st: &mut State, _queue: u32, list: Vec<PreCmd>) {
     let t0 = Instant::now();
     let mut in_records = 0u64;
     let kinds = walk_kinds_on();
+    let cr = cmd_reuse();
+    if cr {
+        st.chunk_mark = Some(t0);
+    }
     for cmd in list {
         match cmd {
             PreCmd::Dispatch { stage, groups, initiator, local, rsrc2 } => {
@@ -3124,7 +3166,11 @@ fn walk_list(st: &mut State, _queue: u32, list: Vec<PreCmd>) {
                 st.frame.dispatches += 1;
                 let member = kinds && matches!(&stage, PreStage::Done { rec, .. } if rec.member.is_some());
                 let t = super::exec::Tick::now();
+                st.cmd_hash = 0;
                 list_stage(st, stage, Some((groups, initiator, local, rsrc2)));
+                if cr {
+                    cmd_note(st);
+                }
                 let ns = t.elapsed().as_nanos() as u64;
                 in_records += ns;
                 st.frame.record_ns.push(ns.min(u32::MAX as u64) as u32);
@@ -3143,8 +3189,12 @@ fn walk_list(st: &mut State, _queue: u32, list: Vec<PreCmd>) {
                     f.draw_begin();
                 }
                 let t = super::exec::Tick::now();
+                st.cmd_hash = 0;
                 for s in stages {
                     list_stage(st, s, None);
+                }
+                if cr {
+                    cmd_note(st);
                 }
                 let ns = t.elapsed().as_nanos() as u64;
                 in_records += ns;
@@ -3165,8 +3215,12 @@ fn walk_list(st: &mut State, _queue: u32, list: Vec<PreCmd>) {
                     f.draw_begin();
                 }
                 let t = super::exec::Tick::now();
+                st.cmd_hash = 0;
                 for s in stages {
                     list_stage(st, s, None);
+                }
+                if cr {
+                    cmd_note(st);
                 }
                 let ns = t.elapsed().as_nanos() as u64;
                 in_records += ns;
@@ -3208,7 +3262,12 @@ fn walk_list(st: &mut State, _queue: u32, list: Vec<PreCmd>) {
                     f.safe_wait(h, i);
                 }
             }
+            PreCmd::Chunk { depth, hash } => chunk_enter(st, depth as usize, hash),
         }
+    }
+    if cr {
+        chunk_time(st);
+        st.chunk_mark = None;
     }
     st.frame.walk_ns += (t0.elapsed().as_nanos() as u64).saturating_sub(in_records);
 }
@@ -3257,6 +3316,9 @@ fn list_stage(st: &mut State, stage: PreStage, disp: Option<(::native::exec::Gro
             if rec.outcome.guarded > 0 {
                 note_guarded(prog.hash, rec.outcome.guarded);
             }
+            if cmd_reuse() {
+                st.cmd_hash = fold_record(st.cmd_hash, kind, addr, &rec.rec);
+            }
             if let Some(f) = st.exec.as_mut() {
                 f.image_owners(&rec.owners);
                 views(f);
@@ -3295,6 +3357,9 @@ fn list_stage(st: &mut State, stage: PreStage, disp: Option<(::native::exec::Gro
             if let Ok(o) = &r {
                 add(st, o);
             }
+            if cmd_reuse() {
+                st.cmd_hash = fold_record(st.cmd_hash, kind, addr, if r.is_ok() { &buf } else { &[] });
+            }
             if let Some(f) = st.exec.as_mut() {
                 f.image_owners(&owners);
                 views(f);
@@ -3327,15 +3392,181 @@ fn stream_reuse() -> bool {
     *ON.get_or_init(|| std::env::var("DS_NATIVE_STREAM_REUSE").ok().as_deref() == Some("1"))
 }
 
+/// `DS_NATIVE_CMD_REUSE=1` (diagnosis): beside `stream_reuse`'s chunks, the walk's time in chunks
+/// unchanged from the flip before and the draws and dispatches whose records (`native::record`'s
+/// words) are the flip before's for the same command, keyed by its chunk's hash and its index in
+/// the chunk: what a cache of the walk's work could skip (plan 2, task 2). Both diagnoses count
+/// the walk's lists' chunks (`PreCmd::Chunk`, `DS_NATIVE_WALK_LIST`, on by default); `walk`'s
+/// own decode (`DS_NATIVE_WALK_LIST=0`) counts only `stream_reuse`'s chunks.
+fn cmd_reuse() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_CMD_REUSE").ok().as_deref() == Some("1"))
+}
+
+fn reuse_diag() -> bool {
+    stream_reuse() || cmd_reuse()
+}
+
+/// One stage's record folded into its command's hash (`DS_NATIVE_CMD_REUSE`): the stage kind,
+/// its program's address and the record's words, in the order the stages are listed.
+fn fold_record(acc: u64, kind: u8, addr: u64, rec: &[u32]) -> u64 {
+    let mut h = crate::gpu::fx::FxHasher::default();
+    std::hash::Hash::hash(&(acc, kind, addr, rec), &mut h);
+    std::hash::Hasher::finish(&h)
+}
+
+/// The walk's list enters a command buffer chunk at a call depth, or goes on in that depth's
+/// chunk after a call (`PreCmd::Chunk`): the walk's time since the last mark to the chunk it was
+/// in, and the new chunk counted against the flip before's.
+fn chunk_enter(st: &mut State, depth: usize, hash: Option<(u64, u32)>) {
+    if cmd_reuse() {
+        chunk_time(st);
+    }
+    let Some((h, dwords)) = hash else {
+        st.chunk_stack.truncate(depth + 1);
+        return;
+    };
+    st.chunk_stack.truncate(depth);
+    let same = st.chunks_before.contains(&h);
+    st.reuse[R_CHUNKS] += 1;
+    st.reuse[R_DW] += dwords as u64;
+    if same {
+        st.reuse[R_CHUNKS_SAME] += 1;
+        st.reuse[R_DW_SAME] += dwords as u64;
+    }
+    st.chunks_now.insert(h, dwords);
+    st.chunk_stack.push((h, same, 0));
+}
+
+/// The walk's time since its last mark (`State::chunk_mark`) to the chunk it is in.
+fn chunk_time(st: &mut State) {
+    let now = Instant::now();
+    if let Some(m) = st.chunk_mark.replace(now) {
+        let ns = now.duration_since(m).as_nanos() as u64;
+        st.reuse[R_NS] += ns;
+        if st.chunk_stack.last().is_some_and(|c| c.1) {
+            st.reuse[R_NS_SAME] += ns;
+        }
+    }
+}
+
+/// A draw's or dispatch's record hash (`State::cmd_hash`) against the flip before's at its key.
+fn cmd_note(st: &mut State) {
+    let h = st.cmd_hash;
+    st.reuse[R_PLACE] += (st.pos_before.get(st.pos_now.len()) == Some(&h)) as u64;
+    st.reuse[R_ANY] += st.pos_any.contains(&h) as u64;
+    st.pos_now.push(h);
+    st.reuse[R_CMDS] += 1;
+    let Some(c) = st.chunk_stack.last_mut() else { return };
+    let (key, same) = ((c.0, c.2), c.1);
+    c.2 += 1;
+    st.reuse[R_CMD_STREAM] += same as u64;
+    st.reuse[R_CMD_REC] += (st.cmds_before.get(&key) == Some(&h)) as u64;
+    st.cmds_now.insert(key, h);
+}
+
+/// `DS_NATIVE_CMD_REUSE` on the pre-walk: a chunk's words against the flip before's chunk at the
+/// same place in the pre-walk's order when the two are the same length, its differing dwords by
+/// packet (op, and the first register for the SET_*_REG packets): what keeps chunks from repeating.
+fn chunk_diff(ps: &mut PreState, words: &[u32]) {
+    // (The pre-walk's slabs are its chunks' (`recslab`): these live from flip to flip.)
+    let _p = crate::recslab::Pause::new();
+    ps.diff_counts[0] += 1;
+    if let Some(b) = ps.words_before.get(ps.words_now.len()).filter(|b| b.len() == words.len()) {
+        ps.diff_counts[1] += 1;
+        ps.diff_counts[2] += words.len() as u64;
+        ps.diff_counts[3] += words.iter().zip(b).filter(|(x, y)| x != y).count() as u64;
+        for p in Walk::new(words).map_while(Result::ok) {
+            let end = (p.at + 1 + p.payload.len()).min(words.len());
+            let d = (p.at..end).filter(|&k| words[k] != b[k]).count() as u64;
+            if d > 0 {
+                let reg = if matches!(p.op, 0x68 | 0x69 | 0x76 | 0x79) { p.payload.first().map_or(0, |r| r & 0xFFFF) } else { 0 };
+                *ps.diff_ops.entry((p.op, reg)).or_default() += d;
+            }
+        }
+    }
+    ps.words_now.push(words.to_vec());
+}
+
+/// The pre-walk's flip for `chunk_diff`: this flip's chunks become the flip before's, and every
+/// 600 flips a line.
+fn chunk_diff_flip(ps: &mut PreState) {
+    let _p = crate::recslab::Pause::new();
+    ps.words_before = std::mem::take(&mut ps.words_now);
+    if ps.flips % 600 == 0 {
+        let c = ps.diff_counts;
+        let mut ops: Vec<_> = ps.diff_ops.iter().collect();
+        ops.sort_by(|a, b| b.1.cmp(a.1));
+        let ops: Vec<String> = ops.iter().take(8).map(|((op, reg), n)| format!("op {op:#x} reg {reg:#x} {n}")).collect();
+        crate::info!("native shadow: chunks against the flip before's at the same place over the last 600 pre-walk flips: {} of {} the same length, {} of {} of their dwords differ ({:.2}%); differing dwords by packet: {}", c[1], c[0], c[3], c[2], 100.0 * c[3] as f64 / c[2].max(1) as f64, ops.join(", "));
+        ps.diff_counts = [0; 4];
+        ps.diff_ops.clear();
+    }
+}
+
+/// A route window's name as the executor's front takes its mark on the walk's thread, for
+/// `DS_NATIVE_CMD_REUSE`'s line over it (`flip`).
+pub(super) static REUSE_WINDOW: Mutex<Option<String>> = Mutex::new(None);
+
+fn reuse_since(now: &[u64; R_LEN], then: &[u64; R_LEN]) -> [u64; R_LEN] {
+    std::array::from_fn(|i| now[i].saturating_sub(then[i]))
+}
+
+fn pct(a: u64, b: u64) -> f64 {
+    100.0 * a as f64 / b.max(1) as f64
+}
+
+/// `DS_NATIVE_CMD_REUSE`'s line (plan 2, task 2; task 3 compares with it): its format is fixed.
+fn reuse_text(d: &[u64; R_LEN]) -> String {
+    format!(
+        "chunks {}/{} ({:.1}%), dwords {}/{} ({:.1}%), commands same stream {}/{} ({:.1}%), same record {}/{} ({:.1}%), walk ms on same-stream chunks {:.1} of {:.1} ({:.1}%)",
+        d[R_CHUNKS_SAME], d[R_CHUNKS], pct(d[R_CHUNKS_SAME], d[R_CHUNKS]),
+        d[R_DW_SAME], d[R_DW], pct(d[R_DW_SAME], d[R_DW]),
+        d[R_CMD_STREAM], d[R_CMDS], pct(d[R_CMD_STREAM], d[R_CMDS]),
+        d[R_CMD_REC], d[R_CMDS], pct(d[R_CMD_REC], d[R_CMDS]),
+        d[R_NS_SAME] as f64 / 1e6, d[R_NS] as f64 / 1e6, pct(d[R_NS_SAME], d[R_NS]),
+    )
+}
+
+/// The records by place in the flip (`State::pos_now`): the chunks change every flip
+/// (`chunk_diff`), so the chunk keys of `reuse_text` find none.
+fn place_text(d: &[u64; R_LEN]) -> String {
+    format!(
+        "the flip before's at the same place (its n-th draw or dispatch) {}/{} ({:.1}%), found anywhere in the flip before {}/{} ({:.1}%)",
+        d[R_PLACE], d[R_CMDS], pct(d[R_PLACE], d[R_CMDS]),
+        d[R_ANY], d[R_CMDS], pct(d[R_ANY], d[R_CMDS]),
+    )
+}
+
 fn flip(st: &mut State) {
     st.flips += 1;
-    if stream_reuse() {
+    if reuse_diag() {
         st.chunks_before = st.chunks_now.keys().copied().collect();
         st.chunks_now.clear();
+        std::mem::swap(&mut st.cmds_before, &mut st.cmds_now);
+        st.cmds_now.clear();
+        if cmd_reuse() {
+            st.pos_any = st.pos_now.iter().copied().collect();
+            std::mem::swap(&mut st.pos_before, &mut st.pos_now);
+            st.pos_now.clear();
+        }
         if st.flips % 600 == 0 {
-            let c = st.chunk_counts;
-            crate::info!("native shadow: command chunks unchanged from the flip before over the last 600 flips: {} of {} chunks ({:.1}%), {} of {} dwords ({:.1}%)", c[1], c[0], 100.0 * c[1] as f64 / c[0].max(1) as f64, c[3], c[2], 100.0 * c[3] as f64 / c[2].max(1) as f64);
-            st.chunk_counts = [0; 4];
+            let d = reuse_since(&st.reuse, &st.reuse_at[0]);
+            st.reuse_at[0] = st.reuse;
+            if stream_reuse() {
+                crate::info!("native shadow: command chunks unchanged from the flip before over the last 600 flips: {} of {} chunks ({:.1}%), {} of {} dwords ({:.1}%)", d[R_CHUNKS_SAME], d[R_CHUNKS], pct(d[R_CHUNKS_SAME], d[R_CHUNKS]), d[R_DW_SAME], d[R_DW], pct(d[R_DW_SAME], d[R_DW]));
+            }
+            if cmd_reuse() {
+                crate::info!("native shadow: reuse over the last 600 flips: {}", reuse_text(&d));
+                crate::info!("native shadow: records by place over the last 600 flips: {}", place_text(&d));
+            }
+        }
+        // (A route window's mark taken by the executor's front this flip, `exec::Front::flip`.)
+        if let Some(n) = cmd_reuse().then(|| REUSE_WINDOW.lock().take()).flatten() {
+            let d = reuse_since(&st.reuse, &st.reuse_at[1]);
+            crate::info!("native shadow: reuse over window \"{n}\" ({} flips): {}; records by place: {}", st.flips - st.reuse_win_flip, reuse_text(&d), place_text(&d));
+            st.reuse_at[1] = st.reuse;
+            st.reuse_win_flip = st.flips;
         }
     }
     if prewalk_mode() != 0 && st.flips % 100 == 0 {
@@ -3545,6 +3776,13 @@ struct PreState {
     plan_stats: [u64; 3],
     /// `rec_cost_on`'s counts since this worker's last chunk.
     cost: HashMap<(u64, u8), [u64; 8]>,
+    /// `DS_NATIVE_CMD_REUSE` (`chunk_diff`): this flip's chunks' words in the pre-walk's order and
+    /// the flip before's; since the last report the chunks, those the same length as the flip
+    /// before's at the same place, their dwords and those that differ; and those by packet.
+    words_now: Vec<Vec<u32>>,
+    words_before: Vec<Vec<u32>>,
+    diff_counts: [u64; 4],
+    diff_ops: crate::gpu::fx::Map<(u32, u32), u64>,
 }
 
 /// What a draw's state is made from (`plan_keep`): the register file and its context's version,
@@ -4041,6 +4279,14 @@ fn pre_walk(ps: &mut PreState, queue: u32, addr: u64, dwords: u32, depth: u32, s
             break;
         }
         let words: &[u32] = unsafe { std::slice::from_raw_parts(addr as *const u32, dwords as usize) };
+        if ps.list_on && reuse_diag() {
+            let mut h = crate::gpu::fx::FxHasher::default();
+            std::hash::Hash::hash_slice(words, &mut h);
+            ps.list.push(PreCmd::Chunk { depth, hash: Some((std::hash::Hasher::finish(&h), dwords)) });
+            if cmd_reuse() {
+                chunk_diff(ps, words);
+            }
+        }
         let mut next: Option<(u64, u32)> = None;
         // (The walk's list: the dword a COND_EXEC's packets end before, as `walk` keeps it.)
         let mut cond_end: Option<usize> = None;
@@ -4152,6 +4398,9 @@ fn pre_walk(ps: &mut PreState, queue: u32, addr: u64, dwords: u32, depth: u32, s
                 }
                 Some(Command::Private { op: 1, args }) => {
                     ps.flips += 1;
+                    if ps.list_on && cmd_reuse() {
+                        chunk_diff_flip(ps);
+                    }
                     if ps.flips % 100 == 0 {
                         if let Some(c) = ps.census.as_mut() {
                             c.report(ps.flips);
@@ -4175,6 +4424,9 @@ fn pre_walk(ps: &mut PreState, queue: u32, addr: u64, dwords: u32, depth: u32, s
                 Some(Command::Call { addr: a, dwords: n, chain: false }) => {
                     ps.queues.insert(queue, (std::mem::take(&mut regs), ds));
                     pre_walk(ps, queue, a, n, depth + 1, sub);
+                    if ps.list_on && reuse_diag() {
+                        ps.list.push(PreCmd::Chunk { depth, hash: None });
+                    }
                     let (r, d) = ps.queues.remove(&queue).unwrap_or_default();
                     regs = r;
                     ds = d;
@@ -4184,6 +4436,9 @@ fn pre_walk(ps: &mut PreState, queue: u32, addr: u64, dwords: u32, depth: u32, s
                     if let Some((a, n)) = branch_pick(&args) {
                         ps.queues.insert(queue, (std::mem::take(&mut regs), ds));
                         pre_walk(ps, queue, a, n, depth + 1, sub);
+                        if ps.list_on && reuse_diag() {
+                            ps.list.push(PreCmd::Chunk { depth, hash: None });
+                        }
                         let (r, d) = ps.queues.remove(&queue).unwrap_or_default();
                         regs = r;
                         ds = d;
@@ -4977,5 +5232,33 @@ fn submit_locked(g: &mut Option<State>, queue: u32, buffers: &[(u64, u32)]) {
             // (Sent at the check, once main is idle and every wait's snapshot is taken.)
             f.keep_views(views, samplers);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_record_tells_records_apart() {
+        let a = fold_record(fold_record(0, 2, 0x1000, &[1, 2, 3]), 1, 0x2000, &[4]);
+        assert_eq!(a, fold_record(fold_record(0, 2, 0x1000, &[1, 2, 3]), 1, 0x2000, &[4]));
+        // (A changed word, program, stage order or split between the stages makes another hash.)
+        assert_ne!(a, fold_record(fold_record(0, 2, 0x1000, &[1, 2, 7]), 1, 0x2000, &[4]));
+        assert_ne!(a, fold_record(fold_record(0, 2, 0x1100, &[1, 2, 3]), 1, 0x2000, &[4]));
+        assert_ne!(a, fold_record(fold_record(0, 1, 0x2000, &[4]), 2, 0x1000, &[1, 2, 3]));
+        assert_ne!(a, fold_record(fold_record(0, 2, 0x1000, &[1, 2]), 1, 0x2000, &[3, 4]));
+    }
+
+    #[test]
+    fn reuse_line_keeps_its_format() {
+        let mut d = [0u64; R_LEN];
+        (d[R_CHUNKS_SAME], d[R_CHUNKS], d[R_DW_SAME], d[R_DW]) = (1, 4, 30, 120);
+        (d[R_CMD_STREAM], d[R_CMD_REC], d[R_CMDS]) = (5, 2, 10);
+        (d[R_NS_SAME], d[R_NS]) = (2_500_000, 10_000_000);
+        assert_eq!(
+            reuse_text(&reuse_since(&d, &[0; R_LEN])),
+            "chunks 1/4 (25.0%), dwords 30/120 (25.0%), commands same stream 5/10 (50.0%), same record 2/10 (20.0%), walk ms on same-stream chunks 2.5 of 10.0 (25.0%)"
+        );
     }
 }

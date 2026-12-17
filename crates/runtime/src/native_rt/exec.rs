@@ -13991,6 +13991,8 @@ impl Front {
         }
         let mark = WINDOW_MARK_WALK.lock().take();
         if let Some(n) = mark {
+            // (`DS_NATIVE_CMD_REUSE`'s line over the window, `shadow::flip` after this.)
+            *super::shadow::REUSE_WINDOW.lock() = Some(n.clone());
             use super::shadow::{SEND_BLOCKED_NS, SUBMIT_N, SUBMIT_NS};
             let now = [SUBMIT_NS.load(Ordering::Relaxed), SUBMIT_N.load(Ordering::Relaxed), self.stats.ns, self.flips, SEND_BLOCKED_NS.load(Ordering::Relaxed), self.stats.draws, self.stats.draws_joined, self.stats.draws_items];
             let p = self.stats.window_prev;
