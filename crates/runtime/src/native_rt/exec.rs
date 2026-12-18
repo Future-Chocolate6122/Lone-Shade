@@ -4792,7 +4792,8 @@ fn nolock_for(hash: u64) -> bool {
 /// and `Spec::lane_votes` off, main's per-lane programs translated in the form their code gives,
 /// as one subgroup where lockstep mode takes them; `nogroups`, `Spec::smem_groups` off, each
 /// scalar load checked alone; `now2`, `Spec::wave_sg` off, the programs lockstep mode takes in
-/// lockstep mode's own form). Each form
+/// lockstep mode's own form; `fma`, multiplies and adds the driver may fuse; `nonan`, no NaN and
+/// infinity rules declared; `same`, no change, an A/A's). Each form
 /// a pipeline of its own (`FORM_KEY`), made at its first use: a run uses every form once first.
 pub static AB_FORM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// The dispatches made through those forms.
@@ -4810,16 +4811,97 @@ fn form_for(hash: u64) -> bool {
     *all || set.contains(&hash)
 }
 
-/// Form `n`'s changes (`DS_NATIVE_FORMS`, `AB_FORM`) made to `spec`.
-fn apply_form(spec: &mut rdna::translate::Spec, n: u8) {
+/// `DS_NATIVE_FORM_ALT=<n>,<n>,...` (an A/B within one run, `scripts/prog-ab.py`): the form
+/// (`AB_FORM`) changed every flip, the list there and back (0,1,1,0,...: each variant on as many
+/// even flips as odd ones, and at the same mean time in each round), its position the variant the
+/// programs' timer writes.
+fn form_alternate() -> &'static [u8] {
+    static L: OnceLock<Vec<u8>> = OnceLock::new();
+    L.get_or_init(|| std::env::var("DS_NATIVE_FORM_ALT").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).take(16).collect())
+}
+
+/// The variant (position in an alternation of `n`) of flip `flip`: there and back.
+fn alternate_at(flip: u64, n: usize) -> usize {
+    let k = (flip % (2 * n as u64)) as usize;
+    if k < n { k } else { 2 * n - 1 - k }
+}
+
+/// `DS_NATIVE_PROG_TIMER=<hash>+<hash>` (`tail`: the costliest programs of the frame's tail,
+/// docs/perf/plan-shaders.md): two GPU timestamps around each dispatch of those programs, and the
+/// GPU's busy time a flip, to `prog-timer.tsv` in the run folder (`Exec::ptimer_start`).
+fn timed_progs() -> &'static [u64] {
+    static L: OnceLock<Vec<u64>> = OnceLock::new();
+    L.get_or_init(|| {
+        let v = std::env::var("DS_NATIVE_PROG_TIMER").unwrap_or_default();
+        let v = if v.trim() == "tail" { "b65ee39a31c6fa92+61c638df4c69edb5+cb83739fea041817+7761ec896045ec47+923c122b30d4a7d1+52d0f685f98e5777+bf0460d47979f8d3+3dfa62e0bca80b80+a91aab21188b3a2a" } else { v.as_str() };
+        v.split('+').filter_map(|h| u64::from_str_radix(h.trim(), 16).ok()).collect()
+    })
+}
+
+/// The flip's part of the programs' timer and the forms' alternation (`timed_progs`,
+/// `form_alternate`), with the flip's work submitted: `flip` is the flip recorded next.
+fn prog_timer_flip(ex: &mut ::native::exec::Exec, flip: u64) {
+    use std::io::Write;
+    static OUT: parking_lot::Mutex<Option<std::io::BufWriter<std::fs::File>>> = parking_lot::Mutex::new(None);
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    let alt = form_alternate();
+    let mut variant = 0;
+    if !alt.is_empty() {
+        let k = alternate_at(flip, alt.len());
+        AB_FORM.store(alt[k], Ordering::Relaxed);
+        variant = k as u8;
+    }
+    if timed_progs().is_empty() {
+        return;
+    }
+    if !STARTED.swap(true, Ordering::Relaxed) {
+        let Some(dir) = crate::run_dir() else { return };
+        let made = std::fs::File::create(dir.join("prog-timer.tsv")).map_err(|e| e.to_string()).and_then(|f| ex.ptimer_start(timed_progs()).map(|()| f));
+        match made {
+            Ok(f) => {
+                let mut w = std::io::BufWriter::new(f);
+                let _ = writeln!(w, "flip\tvariant\tprogram\tns");
+                *OUT.lock() = Some(w);
+                crate::info!("native exec: the programs' timer on {} programs, the forms by variant {alt:?}", timed_progs().len());
+            }
+            Err(e) => crate::warn!("native exec: the programs' timer not started: {e}"),
+        }
+    }
+    let rows = ex.ptimer_flip(flip, variant);
+    if let Some(w) = OUT.lock().as_mut() {
+        for r in rows {
+            let _ = writeln!(w, "{}\t{}\t{:016x}\t{}", r.flip, r.variant, r.hash, r.ns);
+        }
+        // (The process may end without dropping it.)
+        if flip % 120 == 0 {
+            let _ = w.flush();
+        }
+    }
+}
+
+/// The float rules form `n` gives up (`fma`, `nonan` among its changes, `apply_form`).
+fn form_relax(n: u8) -> ::native::gpu::Relax {
+    let has = |c: &str| n != 0 && forms().get(n as usize - 1).is_some_and(|f| f.iter().any(|x| x == c));
+    ::native::gpu::Relax { fma: has("fma"), nan: has("nonan") }
+}
+
+/// `DS_NATIVE_FORMS`: each form's changes.
+fn forms() -> &'static [Vec<String>] {
     static FORMS: OnceLock<Vec<Vec<String>>> = OnceLock::new();
-    let forms = FORMS.get_or_init(|| {
+    FORMS.get_or_init(|| {
         let v = std::env::var("DS_NATIVE_FORMS").unwrap_or_default();
         v.split(['/', ';']).map(|f| f.split([',', '+']).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect()).collect()
-    });
-    let Some(f) = (n as usize).checked_sub(1).and_then(|i| forms.get(i)) else { return };
+    })
+}
+
+/// Form `n`'s changes (`DS_NATIVE_FORMS`, `AB_FORM`) made to `spec`.
+fn apply_form(spec: &mut rdna::translate::Spec, n: u8) {
+    let Some(f) = (n as usize).checked_sub(1).and_then(|i| forms().get(i)) else { return };
     for c in f {
         match c.as_str() {
+            // (No change of the spec's: a pipeline of its own all the same, an A/A's, or the
+            // module's float rules, `form_relax`.)
+            "same" | "fma" | "nonan" => {}
             "noguards" => spec.lane_guards = false,
             "nolod" => spec.lod_stats = false,
             "nolock" => spec.lockstep_off = true,
@@ -4832,7 +4914,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8) {
                 spec.per_lane = false;
                 spec.lane_votes = false;
             }
-            _ => crate::warn!("native exec: form {n}: no change named {c} (noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
+            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
         }
     }
 }
@@ -20768,6 +20850,7 @@ impl Run {
                 if continuous() {
                     let _ = self.k.sync().ex.flush();
                     self.frame_values.push_back(self.k.sync().ex.submitted());
+                    prog_timer_flip(&mut self.k.sync().ex, self.flips + 1);
                     while self.frame_values.len() > FRAMES_IN_FLIGHT {
                         let v = self.frame_values.pop_front().unwrap();
                         let t = Instant::now();
@@ -25677,7 +25760,7 @@ impl Lister {
                     }
                     r.and_then(|b| self.ex.pipe_from(b))
                 }
-                None => self.ex.pipe(d.prog.hash, &d.prog.insts, &d.prog.plan, &spec),
+                None => self.ex.pipe_relaxed(d.prog.hash, &d.prog.insts, &d.prog.plan, &spec, form_relax(form)),
             };
             let p = match made {
                 Ok(p) => {
@@ -27243,6 +27326,22 @@ fn run(rx: Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::Pages;
+
+    /// The forms' alternation: there and back, each variant once on an even flip and once on an odd
+    /// one of every round, all at the same mean place in it.
+    #[test]
+    fn forms_alternate_there_and_back() {
+        let seq: Vec<usize> = (0..8).map(|f| super::alternate_at(f, 2)).collect();
+        assert_eq!(seq, [0, 1, 1, 0, 0, 1, 1, 0]);
+        for n in 1..=6usize {
+            for v in 0..n {
+                let at: Vec<u64> = (0..2 * n as u64).filter(|&f| super::alternate_at(f, n) == v).collect();
+                assert_eq!(at.len(), 2);
+                assert_ne!(at[0] % 2, at[1] % 2);
+                assert_eq!(at[0] + at[1], 2 * n as u64 - 1);
+            }
+        }
+    }
 
     #[test]
     fn written_word_runs_match_the_word_by_word_rule() {

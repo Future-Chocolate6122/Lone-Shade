@@ -1971,6 +1971,8 @@ pub struct Decl {
     /// value for a NaN or an infinity, where the title's code makes and tests them. On the designs
     /// not checked (`DS_NATIVE_NAN_PRESERVE=1` / `0` forces it).
     pub nan_widths: u32,
+    /// `DS_NATIVE_FMA=1`: every module's multiplies and adds may be fused (`allow_contraction`).
+    pub fma: bool,
     /// What was decided, for the log.
     pub said: String,
 }
@@ -2000,7 +2002,7 @@ pub fn decl() -> &'static Decl {
             unsafe { instance.destroy_instance(None) };
             d
         })();
-        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, said: format!("no device to decide by ({e}): the portable modes") })
+        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, fma: false, said: format!("no device to decide by ({e}): the portable modes") })
     })
 }
 
@@ -2043,15 +2045,17 @@ fn decide(instance: &ash::Instance, p: vk::PhysicalDevice) -> Decl {
     unsafe { instance.get_physical_device_properties2(p, &mut p2) };
     let nan_offered = (fc.shader_signed_zero_inf_nan_preserve_float16 == vk::TRUE) as u32 | ((fc.shader_signed_zero_inf_nan_preserve_float32 == vk::TRUE) as u32) << 1 | ((fc.shader_signed_zero_inf_nan_preserve_float64 == vk::TRUE) as u32) << 2;
     let nan_widths = if forced("DS_NATIVE_NAN_PRESERVE").unwrap_or(!checked) { nan_offered } else { 0 };
+    let fma = forced("DS_NATIVE_FMA").unwrap_or(false);
     let said = format!(
-        "device {:04x}:{:04x} {} for the lane modes; {}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
+        "device {:04x}:{:04x} {} for the lane modes; {}; multiplies and adds {}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
         pr.vendor_id,
         pr.device_id,
         if seen { "seen right" } else { "not checked" },
         if checked { "the lane modes by program" } else { "the portable modes" },
+        if fma { "fused where the driver likes" } else { "never fused" },
         if max_reconv { "declared" } else { "not declared" },
     );
-    Decl { checked, max_reconv, nan_widths, said }
+    Decl { checked, max_reconv, nan_widths, fma, said }
 }
 
 /// What an upscaler's SDK asks of the instance and the device beyond native's own (DLSS through
@@ -3974,6 +3978,41 @@ fn with_source_extension(spirv: &[u32], text: &str) -> Option<Vec<u32>> {
 /// NaN rules where decided, else as translated. Every translated module passes here
 /// (`exec::trcache::translate`), before the store keys it by its code.
 pub fn device_code(spirv: &[u32]) -> std::borrow::Cow<'_, [u32]> {
+    device_code_relaxed(spirv, Relax::default())
+}
+
+/// Float rules a module is given up beyond the device's own (`decl`), an A/B's (`device_code`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Relax {
+    /// The multiplies and adds may be fused (`allow_contraction`).
+    pub fma: bool,
+    /// No NaN, infinity and signed-zero rules declared (`Decl::nan_widths`).
+    pub nan: bool,
+}
+
+/// `spirv` without its `NoContraction` decorations (the driver may fuse multiplies and adds into
+/// FMAs, which round once: the last bit differs from the console's); None when it has none.
+pub fn allow_contraction(spirv: &[u32]) -> Option<Vec<u32>> {
+    const OP_DECORATE: u32 = 71;
+    const NO_CONTRACTION: u32 = 42;
+    let mut out = Vec::with_capacity(spirv.len());
+    out.extend_from_slice(spirv.get(..5)?);
+    let mut i = 5;
+    while i < spirv.len() {
+        let (wc, op) = ((spirv[i] >> 16) as usize, spirv[i] & 0xffff);
+        if wc == 0 || i + wc > spirv.len() {
+            return None;
+        }
+        if !(op == OP_DECORATE && wc == 3 && spirv[i + 2] == NO_CONTRACTION) {
+            out.extend_from_slice(&spirv[i..i + wc]);
+        }
+        i += wc;
+    }
+    (out.len() < spirv.len()).then_some(out)
+}
+
+/// `device_code` with the float rules of `relax` given up too.
+pub fn device_code_relaxed(spirv: &[u32], relax: Relax) -> std::borrow::Cow<'_, [u32]> {
     let d = decl();
     let mut code = std::borrow::Cow::Borrowed(spirv);
     if d.max_reconv && max_reconv_stage_ok(spirv) {
@@ -3981,7 +4020,12 @@ pub fn device_code(spirv: &[u32]) -> std::borrow::Cow<'_, [u32]> {
             code = std::borrow::Cow::Owned(v);
         }
     }
-    if d.nan_widths != 0 {
+    if d.fma || relax.fma {
+        if let Some(v) = allow_contraction(&code) {
+            code = std::borrow::Cow::Owned(v);
+        }
+    }
+    if d.nan_widths != 0 && !relax.nan {
         if let Some(v) = declare_nan_rules(&code, d.nan_widths) {
             code = std::borrow::Cow::Owned(v);
         }
@@ -4160,6 +4204,21 @@ mod decl_tests {
 
     /// The feature tables' names at their members' places in ash's structures, the members one
     /// Bool32 after another (`bools12`, `bools13`).
+    /// The contraction rule taken off a module: its `NoContraction` decorations alone, the others
+    /// and the code as they were; nothing to do where it has none.
+    #[test]
+    fn contraction_allowed_drops_only_its_decorations() {
+        let head = [0x0723_0203, 0x0001_0600, 0, 10, 0];
+        let no_contraction = [(3 << 16) | 71, 7, 42];
+        let relaxed = [(3 << 16) | 71, 8, 0];
+        let binding = [(4 << 16) | 71, 9, 33, 42];
+        let fmul = [(5 << 16) | 133, 1, 7, 2, 3];
+        let with: Vec<u32> = [&head[..], &no_contraction, &relaxed, &binding, &no_contraction, &fmul].concat();
+        let without: Vec<u32> = [&head[..], &relaxed, &binding, &fmul].concat();
+        assert_eq!(super::allow_contraction(&with), Some(without.clone()));
+        assert_eq!(super::allow_contraction(&without), None);
+    }
+
     #[test]
     fn the_feature_tables_match_ash() {
         use std::mem::offset_of;

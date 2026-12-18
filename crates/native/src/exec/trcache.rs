@@ -141,8 +141,13 @@ fn unpack(v: &[u8]) -> Option<Output> {
 /// device takes it (`gpu::device_code`: the declarations of the designs not checked here, kept
 /// out of the cache's own records).
 pub fn translate(hash: u64, insts: &[rdna::Inst], plan: &rdna::analysis::Plan, spec: &rdna::translate::Spec) -> Result<Output, String> {
+    translate_relaxed(hash, insts, plan, spec, crate::gpu::Relax::default())
+}
+
+/// `translate` with the module's float rules relaxed by `relax` beyond the device's own.
+pub fn translate_relaxed(hash: u64, insts: &[rdna::Inst], plan: &rdna::analysis::Plan, spec: &rdna::translate::Spec, relax: crate::gpu::Relax) -> Result<Output, String> {
     let mut out = translate_kept(hash, insts, plan, spec)?;
-    if let std::borrow::Cow::Owned(v) = crate::gpu::device_code(&out.spirv) {
+    if let std::borrow::Cow::Owned(v) = crate::gpu::device_code_relaxed(&out.spirv, relax) {
         out.spirv = v;
     }
     Ok(out)
