@@ -77,7 +77,7 @@ hecho sobre 12835f4c, no aplica directamente sobre HEAD). Del plan 1: `plan1-pas
 ## Decisiones del usuario pendientes
 
 (Resuelta el 2026-12-18: texturas reducidas por defecto hasta 10 GB, completas desde 12 GB,
-`TEX_AUTO_BELOW_MIB` = 10240. Desde entonces las mediciones sin `DS_NATIVE_TEX_LESS` ya van con
+por el tamaño físico de la VRAM, no por lo que quede libre: `TEX_AUTO_BELOW_MIB` = 11264. Desde entonces las mediciones sin `DS_NATIVE_TEX_LESS` ya van con
 texturas reducidas en esta tarjeta.)
 
 - DLSS Rendimiento o Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms por fotograma).

@@ -8770,6 +8770,13 @@ fn device_budget() -> Option<(u64, u64)> {
     b.map(|(u, b)| (u, b.min(sim_vram_budget())))
 }
 
+/// The size of the device's largest device-local heap (its video memory), bytes, at most
+/// `DS_NATIVE_VRAM_BUDGET_MIB` (a smaller card simulated on this one): Texture Detail's Automatic.
+fn device_heap_size() -> Option<u64> {
+    let s = if super::own() { NATIVE_BUDGET.get()?.device_and_size()?.1 } else { crate::gpu::vk::try_ctx()?.device_heap_size() };
+    Some(s.min(sim_vram_budget()))
+}
+
 /// The memory thread's ticks (half seconds) with video memory short in a session after which
 /// Texture Detail's Automatic takes Reduced: a minute (`DS_NATIVE_TEX_AUTO_SHORT_S=<s>` for tests).
 fn tex_auto_short_ticks() -> u64 {
@@ -26746,15 +26753,17 @@ fn run(rx: Receiver<Msg>) {
                     refused_seen = refused;
                     refused_until = ticks + 4;
                 }
-                // (Texture Detail's Automatic, decided at the first look at the budget: Reduced
-                // under `TEX_AUTO_BELOW_MIB`, the textures made before then made again.)
+                // (Texture Detail's Automatic, decided at the first look at the budget: Reduced on
+                // a card of less video memory than `TEX_AUTO_BELOW_MIB`, the textures made before
+                // then made again.)
                 if let Some((_, b)) = budget.filter(|_| !tex_auto_done) {
                     tex_auto_done = true;
-                    let less = ::native::exec::tex_auto_reduced(b);
+                    let heap = device_heap_size().unwrap_or(0);
+                    let less = ::native::exec::tex_auto_reduced(heap);
                     if ::native::exec::set_tex_auto(less) {
                         request_tex_remake();
                     }
-                    crate::info!("native exec: Texture Detail's Automatic: {} (the video memory budget {} MiB at the start; textures held without their top level now: {})", if less { "Reduced" } else { "Full" }, b >> 20, ::native::exec::tex_less());
+                    crate::info!("native exec: Texture Detail's Automatic: {} (video memory {} MiB, budget {} MiB at the start; textures held without their top level now: {})", if less { "Reduced" } else { "Full" }, heap >> 20, b >> 20, ::native::exec::tex_less());
                 }
                 let hard = commit_short || ticks <= refused_until && refused_seen > 0;
                 // (On above `pressure_vram_pct` of the budget, off below `vram_target_pct`: on and

@@ -1114,7 +1114,7 @@ pub fn block_of(f: vk::Format) -> Option<(u32, u32, u32)> {
 /// NaN at its first frames over the level, kept by its frame-to-frame state; NATIVE.md), which
 /// main's nested blocks made more frequent.
 /// Texture Detail, the PC setting (`set_tex_detail`): 0 Automatic, 1 Full, 2 Reduced. Reduced, and
-/// Automatic on a card whose video memory budget at the start is under `TEX_AUTO_BELOW_MIB`
+/// Automatic on a card with less video memory than `TEX_AUTO_BELOW_MIB`
 /// (`set_tex_auto`): block-compressed textures of 512x512 and more held without their top level,
 /// sampled from their second (a view's lowest level, VK_EXT_image_view_min_lod), the top level
 /// neither filled nor given video memory: close up they look as the game's next level down. A
@@ -1125,17 +1125,18 @@ pub fn block_of(f: vk::Format) -> Option<(u32, u32, u32)> {
 static TEX_DETAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static TEX_AUTO_LESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A budget under this many MiB at the start makes Automatic Reduced: a 6 GB card's is ~4.8-5.6
-/// GB beside Chrome and Discord, an 8 GB card's ~6.8-7.4 (7,123 MiB on the RTX 5060 Ti measured),
-/// a 10 GB card's under ~9.3, a 12 GB card's ~10.5-11.3. 8 GB cards start Reduced since
-/// 2026-12-18 (the user's choice): at Full the images peaked at 8.6-9.0 GB of a 7.1 GB budget,
-/// DLSS fell to TAA at 72-183 s, and one session sank to ~4 fps (runs -094057 and -095611).
-pub const TEX_AUTO_BELOW_MIB: u64 = 10240;
+/// A card whose video memory (its largest device-local heap, not the budget left beside other
+/// programs) is under this many MiB starts Automatic at Reduced: 6, 8 and 10 GB cards (heaps of
+/// ~5,900-6,100, ~7,900-8,150 (7,891 on the RTX 5060 Ti measured) and ~9,900-10,240 MiB) Reduced, 12 GB cards (~12,000-12,280) and larger Full, whatever
+/// Chrome or Discord hold (the user's choice, 2026-12-18). At Full on an 8 GB card the images
+/// peaked at 8.6-9.0 GB of a 7.1 GB budget, DLSS fell to TAA at 72-183 s, and one session sank to
+/// ~4 fps (runs -094057 and -095611).
+pub const TEX_AUTO_BELOW_MIB: u64 = 11264;
 
-/// Automatic's choice for a video memory budget of `budget` bytes at the start: Reduced under
-/// `TEX_AUTO_BELOW_MIB`, Full at or over it (and Full if the driver gave no budget, 0).
-pub fn tex_auto_reduced(budget: u64) -> bool {
-    budget > 0 && budget >> 20 < TEX_AUTO_BELOW_MIB
+/// Automatic's choice for a card of `heap` bytes of video memory: Reduced under
+/// `TEX_AUTO_BELOW_MIB`, Full at or over it (and Full if the size is unknown, 0).
+pub fn tex_auto_reduced(heap: u64) -> bool {
+    heap > 0 && heap >> 20 < TEX_AUTO_BELOW_MIB
 }
 
 fn tex_less_forced() -> Option<bool> {
@@ -2562,13 +2563,14 @@ mod slab_tests {
     #[test]
     fn automatic_texture_detail_reduced_up_to_10_gb_cards() {
         let mib = |m: u64| m << 20;
-        assert!(tex_auto_reduced(mib(5200)), "6 GB card");
-        assert!(tex_auto_reduced(mib(7123)), "8 GB card (the RTX 5060 Ti measured)");
-        assert!(tex_auto_reduced(mib(9200)), "10 GB card");
-        assert!(!tex_auto_reduced(mib(10240)));
-        assert!(!tex_auto_reduced(mib(10800)), "12 GB card");
-        assert!(!tex_auto_reduced(mib(15000)), "16 GB card");
-        assert!(!tex_auto_reduced(0), "no budget from the driver");
+        assert!(tex_auto_reduced(mib(6144)), "6 GB card");
+        assert!(tex_auto_reduced(mib(7891)), "8 GB card (the RTX 5060 Ti measured)");
+        assert!(tex_auto_reduced(mib(10240)), "10 GB card");
+        assert!(!tex_auto_reduced(mib(11264)));
+        assert!(!tex_auto_reduced(mib(12010)), "12 GB card, some of it held by the driver");
+        assert!(!tex_auto_reduced(mib(12288)), "12 GB card");
+        assert!(!tex_auto_reduced(mib(16376)), "16 GB card");
+        assert!(!tex_auto_reduced(0), "size unknown");
     }
 
     #[test]
