@@ -1143,6 +1143,45 @@ fn runs_for(hash: u64) -> bool {
 /// `DS_NATIVE_GPROF_FLIPS=<n>` (diagnosis): the GPU profile spans n executor flips from the one
 /// asked for (default 1), each flip's start among its syncs (`flip`): how one flip's work meets
 /// the next's on the GPU.
+/// `DS_NATIVE_HAZARD_CENSUS=<walk flip>[:<flips>]` (diagnosis): from that walk flip, for that many
+/// flips (3 by default, at most 8), the memory of every walked dispatch and draw as the walk met it
+/// (each buffer range and scalar load read or written, each image handle's base sampled or
+/// stored, each draw's colour and depth targets, indirect arguments and indices), the title's
+/// label writes, the DMA copies and fills, the submissions' starts and the flips, in order, to the
+/// run folder (`hazard-<flip>.tsv`): which work of one frame touches what another frame's work
+/// does (`scripts/hazard-census.py`).
+fn hazard_census() -> Option<(u64, u64)> {
+    static V: OnceLock<Option<(u64, u64)>> = OnceLock::new();
+    *V.get_or_init(|| {
+        let v = std::env::var("DS_NATIVE_HAZARD_CENSUS").ok()?;
+        let mut it = v.split(':');
+        let from = it.next()?.trim().parse().ok()?;
+        let n = it.next().and_then(|s| s.trim().parse().ok()).unwrap_or(3u64).clamp(1, 8);
+        Some((from, n))
+    })
+}
+
+/// `native hazard` (control): the hazard census from the walk's next flip, 3 flips
+/// (`hazard_census`).
+pub fn request_hazard_census() {
+    HZ_REQ.store(true, Ordering::Relaxed);
+}
+
+static HZ_REQ: AtomicBool = AtomicBool::new(false);
+/// The walk flip `native hazard` asked for (0: none).
+static HZ_FROM: AtomicU64 = AtomicU64::new(0);
+
+/// A row of the hazard census (`hazard_census`): its kind, the submission's queue and index, a
+/// range (an image's base as one byte) and a program or value.
+struct HzRow {
+    kind: u8,
+    queue: u32,
+    sub: u64,
+    lo: u64,
+    hi: u64,
+    prog: u64,
+}
+
 fn gprof_flips() -> u64 {
     static N: OnceLock<u64> = OnceLock::new();
     *N.get_or_init(|| std::env::var("DS_NATIVE_GPROF_FLIPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 8))
@@ -10597,6 +10636,9 @@ pub struct Front {
     own_memo: HashSet<(u64, u64, u64, usize)>,
     own_now_ver: u64,
     dead: bool,
+    /// The hazard census's rows while it runs (`hazard_census`).
+    hz: Vec<HzRow>,
+    hz_on: bool,
     stats: FStats,
 }
 
@@ -10625,7 +10667,7 @@ impl Front {
         if ww_wanted() {
             super::ww::enable(SPAN_BASE, SPAN_END);
         }
-        Front { safe_from: 0, safe_said: 0, draw_pool: Vec::new(), disp_pool: Vec::new(), stretch_no: 1, take_pages: Vec::new(), take_seen: vec![(0, 0, 0); 1024].into_boxed_slice(), take_gen: 1, stretch_takes: Vec::new(), stretch_start: 0, take_stamp: 0, early_sent: 0, early_stamp: 0, load_h: 0, tx, rule: Rule::default(), queue: 0, ops: Vec::new(), ops_hint: HashMap::new(), upload_bytes: 0, flips: 0, check_due: None, checks: 0, compare_next: false, resync: false, resync_now: false, paused: false, pending: None, exact: false, dumps_done: false, target_dumped: false, depth_frames: 0, dumped: HashSet::new(), frame_ids: Vec::new(), last_unreadable: 0, flips_sent: 0, cmd_owners: Vec::new(), image_census: HashMap::new(), idx_base: HashMap::new(), stages: Default::default(), cond: None, traced_ranges: Vec::new(), metas: BTreeMap::new(), meta_at: HashMap::new(), meta_blocks: Default::default(), image_bases: BTreeSet::new(), conds: 0, cond_effects: 0, held: Vec::new(), frame_read: Pages::default(), release_due: false, rewritten: false, pending_views: (Vec::new(), Vec::new()), snap_of: HashMap::new(), sub_index: 0, sub_snap: None, own_memo: HashSet::new(), own_now_ver: 0, dead: false, stats: FStats::default() }
+        Front { safe_from: 0, safe_said: 0, draw_pool: Vec::new(), disp_pool: Vec::new(), stretch_no: 1, take_pages: Vec::new(), take_seen: vec![(0, 0, 0); 1024].into_boxed_slice(), take_gen: 1, stretch_takes: Vec::new(), stretch_start: 0, take_stamp: 0, early_sent: 0, early_stamp: 0, load_h: 0, tx, rule: Rule::default(), queue: 0, ops: Vec::new(), ops_hint: HashMap::new(), upload_bytes: 0, flips: 0, check_due: None, checks: 0, compare_next: false, resync: false, resync_now: false, paused: false, pending: None, exact: false, dumps_done: false, target_dumped: false, depth_frames: 0, dumped: HashSet::new(), frame_ids: Vec::new(), last_unreadable: 0, flips_sent: 0, cmd_owners: Vec::new(), image_census: HashMap::new(), idx_base: HashMap::new(), stages: Default::default(), cond: None, traced_ranges: Vec::new(), metas: BTreeMap::new(), meta_at: HashMap::new(), meta_blocks: Default::default(), image_bases: BTreeSet::new(), conds: 0, cond_effects: 0, held: Vec::new(), frame_read: Pages::default(), release_due: false, rewritten: false, pending_views: (Vec::new(), Vec::new()), snap_of: HashMap::new(), sub_index: 0, sub_snap: None, own_memo: HashSet::new(), own_now_ver: 0, dead: false, hz: Vec::new(), hz_on: false, stats: FStats::default() }
     }
 
     /// Whether the checked frame's flip was walked and its held submissions
@@ -10974,6 +11016,7 @@ impl Front {
         // coming first in `gpu::submit`.)
         self.sub_index = crate::gpu::queue_counts(queue).map_or(0, |c| c.0) + 1;
         self.sub_snap = None;
+        self.hz(b'S', 0, 0, 0);
         // (The mirror's pages the executor proposes to give back, untouched since: the rule
         // forgets them, so the walk uploads them again when next met, and the executor unbinds
         // them in this submission's order, `Op::MirrorRelease`.)
@@ -12059,6 +12102,9 @@ impl Front {
             return;
         }
         let groups = if initiator & (1 << 5) != 0 { thread_groups(prog.hash, groups, local, initiator) } else { groups };
+        if self.hz_on {
+            self.hz_dispatch(prog, &pre, groups);
+        }
         slow_spin(&AB_SLOW_WALK, 2);
         // (A run's member right after its run's dispatch: only what is its own, `dispatch_member`.)
         let tm = Tick::now();
@@ -12936,6 +12982,38 @@ impl Front {
                 self.rule.tainted_bases.remove(&b);
             }
         }
+        if self.hz_on {
+            self.hz(b'G', 0, 0, draw_prog);
+            for s in &stages {
+                let h = s.prog.hash;
+                for &(r, base, size) in &s.sources().ranges {
+                    let w = s.prog.plan.resources.get(r).is_some_and(|x| x.written);
+                    self.hz(if w { b'W' } else { b'R' }, base, base + size, h);
+                }
+                for &(_, a, n) in &s.sources().loads {
+                    self.hz(b'R', a & !3, (a & !3) + 4 * n as u64, h);
+                }
+                let (read, stored) = self.handle_bases(s.prog, &s.pre.rec);
+                for b in read {
+                    self.hz(b'I', b, b + 1, h);
+                }
+                for b in stored {
+                    self.hz(b'J', b, b + 1, h);
+                }
+            }
+            for &(a, n) in &plan.reads {
+                self.hz(b'R', a, a + n, draw_prog);
+            }
+            if let Some((a, n)) = plan.indices {
+                self.hz(b'R', a, a + n, draw_prog);
+            }
+            for b in plan.colors.iter().flatten().map(|c| c.key.base) {
+                self.hz(b'C', b, b + 1, draw_prog);
+            }
+            if let Some((d, _)) = plan.depth.as_ref() {
+                self.hz(b'Z', d.key.base, d.key.base + 1, draw_prog);
+            }
+        }
         let mut ups = Vec::new();
         // (Each stage's buffer ranges once, for the snapshot and the rule.)
         // (Borrowed from the stages, not copied: the walk's copies and allocations were ~35% of its
@@ -13717,6 +13795,66 @@ impl Front {
         }
     }
 
+    /// The hazard census's row (`hazard_census`), while it runs.
+    fn hz(&mut self, kind: u8, lo: u64, hi: u64, prog: u64) {
+        if self.hz_on {
+            self.hz.push(HzRow { kind, queue: self.queue, sub: self.sub_index, lo, hi, prog });
+        }
+    }
+
+    /// A dispatch's rows in the hazard census: `T` for the title's TAA (the upscaler's place), `D`
+    /// for others, then its memory.
+    fn hz_dispatch(&mut self, prog: &'static Prog, pre: &super::shadow::PreRec, groups: Groups) {
+        let h = prog.hash;
+        self.hz(if super::upscale::post_index(h) == Some(0) { b'T' } else { b'D' }, 0, 0, h);
+        for &(r, base, size) in &pre.srcs.ranges {
+            let w = prog.plan.resources.get(r).is_some_and(|x| x.written);
+            self.hz(if w { b'W' } else { b'R' }, base, base + size, h);
+        }
+        for &(_, a, n) in &pre.srcs.loads {
+            self.hz(b'R', a & !3, (a & !3) + 4 * n as u64, h);
+        }
+        if let Groups::Indirect(a) = groups {
+            self.hz(b'R', a, a + 12, h);
+        }
+        let (read, stored) = self.handle_bases(prog, &pre.rec);
+        for b in read {
+            self.hz(b'I', b, b + 1, h);
+        }
+        for b in stored {
+            self.hz(b'J', b, b + 1, h);
+        }
+    }
+
+    /// The hazard census on from its flip; off and written to the run folder after its flips.
+    fn hz_at_flip(&mut self) {
+        if HZ_REQ.swap(false, Ordering::Relaxed) {
+            HZ_FROM.store(self.flips + 1, Ordering::Relaxed);
+        }
+        let (from, n) = match (hazard_census(), HZ_FROM.load(Ordering::Relaxed)) {
+            (Some(v), _) => v,
+            (None, 0) => return,
+            (None, f) => (f, 3),
+        };
+        if self.flips == from {
+            self.hz_on = true;
+            self.hz.reserve(1 << 20);
+        }
+        self.hz(b'F', 0, 0, self.flips);
+        if self.hz_on && self.flips >= from + n {
+            self.hz_on = false;
+            let rows = std::mem::take(&mut self.hz);
+            if let Some(dir) = crate::run_dir() {
+                let mut t = String::from("kind\tqueue\tsub\tlo\thi\tprogram\n");
+                for r in &rows {
+                    t.push_str(&format!("{}\t{:#x}\t{}\t{:#x}\t{:#x}\t{:016x}\n", r.kind as char, r.queue, r.sub, r.lo, r.hi, r.prog));
+                }
+                let _ = std::fs::write(dir.join(format!("hazard-{from}.tsv")), t);
+            }
+            crate::info!("native exec: hazard census from walk flip {from}: {} rows over {n} flips (hazard-{from}.tsv)", rows.len());
+        }
+    }
+
     pub fn effect(&mut self, opc: u32, p: &[u32]) {
         let _slab = walk_slab();
         if !self.active() {
@@ -13732,6 +13870,9 @@ impl Front {
                 let data_sel = (w(1) >> 29) & 7;
                 let a = a64(w(2) & !3, w(3));
                 let data = a64(w(4), w(5));
+                if matches!(data_sel, 1 | 2) {
+                    self.hz(b'L', a, a + 4 * data_sel as u64, data);
+                }
                 match data_sel {
                     1 => self.cp_write(a, vec![data as u32], false),
                     2 => self.cp_write(a, vec![data as u32, (data >> 32) as u32], false),
@@ -13768,6 +13909,7 @@ impl Front {
                         cpw_trace_note(self.flips, self.queue, "WRITE_DATA", a64(w(1), w(2)), 4 * vals.len() as u64, Some(&vals), None);
                     }
                     let guest = alone().then(|| vals.clone());
+                    self.hz(b'L', a64(w(1), w(2)), a64(w(1), w(2)) + 4 * vals.len() as u64, vals[0] as u64);
                     self.cp_write(a64(w(1), w(2)), vals, true);
                     if let Some(data) = guest {
                         self.ops.push(Op::Guest(Box::new(GuestOp { addr: a64(w(1), w(2)), data, timestamp: false, interrupt: None, flip: None, copy: None, lod: None })));
@@ -13872,6 +14014,10 @@ impl Front {
                     let fill = (src_sel == 2).then(|| vec![src as u32; (bytes / 4).min(4096) as usize]);
                     cpw_trace_note(self.flips, self.queue, if src_sel == 2 { "DMA_DATA fill" } else { "DMA_DATA copy" }, dst, bytes, fill.as_deref(), (src_sel != 2).then_some(src));
                 }
+                if src_sel != 2 {
+                    self.hz(b'R', src, src + bytes, 0);
+                }
+                self.hz(b'W', dst, dst + bytes, 0);
                 let mut ups = Vec::new();
                 match src_sel {
                     2 => {
@@ -14017,6 +14163,7 @@ impl Front {
         }
         self.flips += 1;
         WALK_FLIP.store(self.flips, Ordering::Relaxed);
+        self.hz_at_flip();
         if self.flips % 1000 == 0 && self.stats.rec_takes[0] + self.stats.rec_takes[1] > 0 {
             let [n, again] = self.stats.rec_takes;
             crate::info!("native exec: the walk's stage records by walk flip {}: {} listed, {} met again in their stretch and not listed again ({:.1}%, lean_walk)", self.flips, n, again, 100.0 * again as f64 / (n + again).max(1) as f64);

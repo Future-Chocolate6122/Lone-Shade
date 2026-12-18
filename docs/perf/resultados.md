@@ -2237,3 +2237,60 @@ En Calidad, 0,49 ms son subidas, 0,34 recogidas y solo 0,42 dispatches del culli
   Eso pide saber qué protege esa espera: si el arranque de N+1 escribe algo que la cola de N lee.
   El juego alterna dos estructuras por fotograma (las dos etiquetas del culling), una pista de
   que sus datos por fotograma van por duplicado.
+
+### Núcleos apartados para el port (2026-12-18, descartado)
+
+¿Le quita el port CPU al juego mientras produce la parte 2? Hilos del port en las CPU lógicas
+10-15 (`DS_NATIVE_AFFINITY=fc00`, el recorrido en su núcleo 14-15) y el juego en las 0-9
+(`DS_GUEST_CPUS=1023`), frente al reparto por defecto. Vistas sin límite, DLSS Calidad, líneas
+temporales de 30 fotogramas por vista, en orden C, S, S, C (`local-data/cpu-sep-runs.txt`),
+medianas de 203 fotogramas:
+
+| | Control -191227 / -192526 | Apartados -191640 / -192057 |
+| --- | --- | --- |
+| Fotograma | 22,67 / 22,27 | 26,44 / 25,83 |
+| El juego produce la parte 2 | 7,47 / 7,23 | 9,12 / 9,35 |
+| Última entrega → grabada | 3,76 / 3,57 | 5,14 / 4,71 |
+| Grabada → terminada en GPU | 7,63 / 7,76 | 8,07 / 7,93 |
+| GPU ocupada | 19,20 / 19,13 | 19,01 / 18,95 |
+
+Con 10 CPU lógicas para sus 13 trabajadores, el juego tarda ~1,9 ms más en la parte 2. Con 4 para
+sus hilos (más el núcleo del recorrido), el port tarda ~1,3 ms más en la última entrega. Compartir
+todas las CPU es mejor que apartarlas. Se descarta esta línea; el reparto por defecto se queda.
+
+### ¿Puede ir el arranque del fotograma N+1 antes que el DLSS y la interfaz del N? (2026-12-18, no)
+
+Cuando el ejecutor graba el arranque gráfico de N+1 (hasta la etiqueta del culling), a la GPU le
+queda aún la cola de N. Mediana del tramo ocupado por delante, que incluye ~1,4 ms del propio
+arranque: 4,76 ms en Calidad (-141744) y 2,15 en Ultra Rendimiento (-142138). Ponerlo antes del
+DLSS, el posproceso a tamaño de salida y la interfaz de N (~2,4 ms) adelantaría la etiqueta que
+espera la CPU unos 1,5-2,5 ms en Calidad. Eso pide que los dos tramos no compartan memoria.
+
+**Censo nuevo** (`DS_NATIVE_HAZARD_CENSUS=<flip del recorrido>[:<flips>]` o la orden de control
+`native hazard`; apagado por defecto). En cada dispatch y draw recorrido anota:
+- los rangos de búfer leídos y escritos y las cargas escalares;
+- las bases de las imágenes muestreadas y escritas;
+- los render targets de color y profundidad, los argumentos indirectos y los índices;
+- las escrituras de etiquetas, las copias y rellenos DMA, los inicios de envío y los flips.
+
+Lo escribe en `hazard-<flip>.tsv` del run. `scripts/hazard-census.py` separa dos tramos en el
+orden del recorrido y lista sus solapes:
+- A: de N, del dispatch del TAA del juego (donde entra DLSS) al flip;
+- B: de N+1, del flip a la etiqueta del culling.
+
+Sesión -193211 (vistas 2, 6 y 15, Calidad sin límite), los tres censos iguales:
+- A tiene ~1.300 filas y B ~5.500. Hay 162-184 solapes, todos en búferes, ninguno en imágenes ni
+  render targets.
+- B escribe lo que A lee: `9bd4e2b821404a17` escribe en B un bloque de constantes en
+  0x100ed7fcb0 (+0x2d0). Lo leen 11 programas de draws de A, la interfaz y el posproceso a tamaño
+  de salida. El mismo programa escribe ese bloque también en A. Toca además
+  0x1008880000, 0x1007b00000 (4 MiB) y 0x10090b0000.
+- B lee lo que A escribe: `a451ee412d10a29e` lee en B 126-138 rangos de 0x1008880000 que A
+  escribe.
+
+Conclusión: el juego reutiliza, de un fotograma al siguiente, búferes que escribe la GPU (un
+bloque de constantes por pase, sin duplicar). Para que valgan, cuenta con que su cola gráfica va
+en orden. Adelantar el arranque de N+1 a la cola de N, en la misma cola de Vulkan o en otra en
+paralelo, haría que la interfaz de N leyera constantes de N+1. Se descarta sin prototipo.
+Renombrar esos búferes en el port sería un cambio de fondo en la memoria espejo, sin una cota
+que lo justifique.

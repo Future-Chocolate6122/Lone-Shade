@@ -1101,6 +1101,12 @@ fn poll_control(path: &Path, offset: &mut u64) {
                         native_rt::exec::request_gpu_profile();
                         Ok(())
                     }
+                    // (`native hazard`: the walk's next 3 flips' memory, op by op, to the run folder,
+                    // `DS_NATIVE_HAZARD_CENSUS`, diagnosis.)
+                    (Some("hazard"), _) => {
+                        native_rt::exec::request_hazard_census();
+                        Ok(())
+                    }
                     // (`native counts`: the execution counts of the programs `DS_NATIVE_COUNT_PROGS`
                     // names, taken at the executor's next flip into the run folder, diagnosis.)
                     (Some("counts"), _) => {
