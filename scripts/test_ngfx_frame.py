@@ -27,7 +27,8 @@ class FrameTable(unittest.TestCase):
             "GPUTrace.lts__throughput.avg.pct_of_peak_sustained_elapsed\t4",
             "GPUTrace.l1tex__throughput.avg.pct_of_peak_sustained_elapsed\t8",
             "tpc__warps_active_shader_ps_realtime.avg.pct_of_peak_sustained_elapsed\t3",
-            "tpc__warps_active_shader_cs_queue_sync_realtime.avg.pct_of_peak_sustained_elapsed\t9",
+            # (A traced frame a column: three frames, their mean.)
+            "tpc__warps_active_shader_cs_queue_sync_realtime.avg.pct_of_peak_sustained_elapsed\t8\t9\t10",
             "pcie__write_bytes.sum\t2097152",
             "GPUTrace.PCSampler.tpc__warps_issue_stalled_long_scoreboard_pipe_l1tex.avg.per_cycle_elapsed\t3",
             "GPUTrace.PCSampler.tpc__warps_issue_stalled_selected.avg.per_cycle_elapsed\t1",

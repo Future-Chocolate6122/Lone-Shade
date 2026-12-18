@@ -62,17 +62,19 @@ MCP_TIMEOUT_S = 300
 
 
 def read_kv_table(path):
-    """The export's one-row tables (`GPUTRACE_FRAME.xls`): `<metric>\\t<value>` a line."""
+    """The export's per-frame tables (`GPUTRACE_FRAME.xls`, `FRAME.xls`): `<metric>\\t<value>...`
+    a line, a value a traced frame; the frames' mean (a sum's mean is its amount a frame)."""
     out = {}
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.readlines()
     for line in lines:
-        k, _, v = line.rstrip("\r\n").partition("\t")
+        k, *vs = line.rstrip("\r\n").split("\t")
         try:
-            out[k] = float(v)
+            nums = [float(v) for v in vs if v != ""]
+            out[k] = sum(nums) / len(nums) if nums else None
         except ValueError:
             if k:
-                out[k] = v
+                out[k] = "\t".join(vs)
     return out
 
 
@@ -406,9 +408,12 @@ def trace_summary(m, path, top, nshaders, nlines, spv=None):
             g["w"][name] += per_range[name][i] * d
         g["wt"] += d
         if key[0] == "pipe" and markers:
-            k = bisect.bisect_right(mstarts, r[0]) - 1
-            if k >= 0 and markers[k][1] >= r[1]:
+            # (The label ranges inside the pipeline's range: a pipeline is bound before the
+            # label of its first dispatch begins.)
+            k = bisect.bisect_left(mstarts, r[0])
+            while k < len(markers) and markers[k][0] < r[1]:
                 g["programs"][markers[k][2]] += 1
+                k += 1
     nframes = max(len(frames), 1)
     out_groups = []
     for key, g in groups.items():
@@ -507,8 +512,12 @@ def main():
     fpath = os.path.join(base, "GPUTRACE_FRAME.xls")
     if os.path.exists(fpath):
         fs = frame_summary(read_kv_table(fpath))
+        fr = os.path.join(base, "FRAME.xls")
+        if os.path.exists(fr):
+            fs["gpu_frame_ms"] = read_kv_table(fr).get("GPU frame time")
         out["frame"] = fs
         print(f"frame (the export, {fpath}):")
+        print(f"  {'gpu_frame_ms':22s} {fmt(fs.get('gpu_frame_ms'), '{:.2f}')} ms (the traced frames' mean)")
         for k in ("sm__throughput", "dram__throughput", "lts__throughput", "l1tex__throughput", "pcie__throughput", "sm__warps_active", "issue_pct", "warps_unallocated_pct"):
             print(f"  {k:22s} {fmt(fs.get(k))} %")
         print(f"  {'pcie__write_bytes':22s} {fmt(fs['pcie__write_bytes'] and fs['pcie__write_bytes'] / 2**20)} MiB   (read {fmt(fs['pcie__read_bytes'] and fs['pcie__read_bytes'] / 2**20)} MiB)")
@@ -518,10 +527,10 @@ def main():
         regs = read_regimes(rpath)
         out["regimes"] = regs
         if regs:
-            print(f"regimes ({len(regs)}):")
-            for r in regs:
-                vals = [first(r, keys)[1] for _, keys in FRAME_METRICS]
-                print(f"  {r['name'][:40]:40s} " + " ".join(fmt(v) for v in vals))
+            # (With DS_NATIVE_LABELS=all, a row a label range: ~4,000-4,400 in a 3-frame trace of
+            # view 15, 2026-12-18. Only counted here: the rows carry no duration.)
+            names = collections.Counter(r["name"] for r in regs)
+            print(f"regimes: {len(regs)} rows, {len(names)} names (the label ranges; their time is in the trace section)")
     traces = sorted(glob.glob(os.path.join(a.run, "ngfx", "*.ngfx-gputrace")))
     if traces and not a.no_trace:
         t = read_trace(traces[-1], a.top, a.shaders, a.lines, spv_index(a.spv) if a.spv else None)

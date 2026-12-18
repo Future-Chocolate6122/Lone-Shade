@@ -70,6 +70,11 @@ juego. Lo que hizo falta para que funcione:
   -231101). La salida de `ngfx.exe` queda en `ngfx\ngfx-stdout.txt`.
 - `-RouteView <n> -RouteDwell <s>`: una sola vista durante `s` segundos, para que el arranque por
   tiempo de la traza caiga dentro.
+- Con Nsight el juego arranca más lento y la vista 15 empezó entre 132 y 269 s: con
+  `-RouteView 15 -RouteDwell 150`, un arranque de la traza a 250 s cayó dentro (plan 2, tarea 5).
+- `:noshader` no apaga el perfilador de shaders en la 2026.4.1 (REPRO_INFO lo da por activo):
+  sus muestras salen por el PCIe (~3,7 GB/s de TX) y encarecen lo que el port escribe en el
+  anfitrión (recogidas).
 - `python scripts\ngfx-frame.py <run> [--spv local-data\spv]`: el fotograma de la exportación y
   los rangos de la traza (por el servidor de consultas `ngfx-mcp.exe`): ms, métricas por unidad,
   motivos de parada y líneas calientes de los shaders (plan 2, tarea 5 en `resultados.md`).

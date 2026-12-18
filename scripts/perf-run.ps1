@@ -284,8 +284,11 @@ if ($Ngfx) {
     if ($Nsys) { throw '-Ngfx and -Nsys: one at a time' }
     $delayMs, $frames, $ngfxMode = $Ngfx -split ':'
     if (-not $frames) { $frames = '1' }
-    # ('<delay_ms>:<frames>:noshader' leaves out the real-time shader profiler: its sample buffer
-    # (4000 MB) on top of the game's ~19 GB of commit ran the PC's commit out, 2026-12-17.)
+    # ('<delay_ms>:<frames>:noshader' leaves out the real-time shader profiler's flag: its sample
+    # buffer (4000 MB) ran the PC's commit out before the pagefile grew, 2026-12-17. With
+    # Nsight Graphics 2026.4.1 the traces still had it (REPRO_INFO "Enabled", also with a
+    # per-architecture settings file turning it off, 2026-12-18): their PCIe TX is mostly its
+    # samples, ~3.7 GB/s.)
     $shaderProfiler = $(if ($ngfxMode -eq 'noshader') { @() } else { @('--real-time-shader-profiler') })
     $ngfxExe = if ($env:NGFX_EXE) { $env:NGFX_EXE } else { Get-ChildItem "$env:ProgramFiles\NVIDIA Corporation" -Directory -Filter 'Nsight Graphics*' | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { Join-Path $_.FullName 'host\windows-desktop-nomad-x64\ngfx.exe' } }
     if (-not $ngfxExe -or -not (Test-Path $ngfxExe)) { throw '-Ngfx: ngfx.exe not found (set NGFX_EXE)' }
@@ -297,7 +300,10 @@ if ($Ngfx) {
     # (No --platform: Qt takes it as its own platform plugin's name and ngfx fails to start.)
     $launchArgs = @('--activity', '"GPU Trace Profiler"', '--exe', "`"$exe`"", '--dir', "`"$bin`"",
         '--args', "`"$($argv -join ' ')`"", '--env', "`"$envArg;`"", '--output-dir', "`"$ngfxOut`"", '--no-timeout',
-        '--start-after-ms', $delayMs, '--limit-to-frames', $frames, '--max-duration-ms', '5000', '--auto-export') + $shaderProfiler
+        '--start-after-ms', $delayMs, '--limit-to-frames', $frames, '--max-duration-ms', '5000', '--auto-export', '--verbose',
+        # (A trace started 200 s in never came, 2026-12-18; one at 90 s did. The 240 s default
+        # timeout is taken to count the wait before the start: raised.)
+        '--trace-timeout', '900') + $shaderProfiler
     $meta['ngfx'] = [ordered]@{ exe = $ngfxExe; delay_ms = $delayMs; frames = $frames; out = $ngfxOut }
 }
 # (ngfx.exe starts in its own folder: elsewhere its Qt platform plugin fails to load and it waits
@@ -341,8 +347,22 @@ if ($Route -and $runDir) {
 # The frame-time windows (the game's process ends the loop).
 $windows = 0
 $next = (Get-Date).AddSeconds([Math]::Max($FrameWindow, 1))
+$gameSeen = $false
+$gameGoneAt = $null
 while (-not $proc.HasExited) {
     Start-Sleep -Milliseconds 250
+    if ($Ngfx) {
+        # (Nsight stayed up after the game ended without a trace, 2026-12-18: once the game has
+        # been gone 60 s, its session has nothing left to trace and is ended.)
+        if (Get-Process -Name dsport -ErrorAction SilentlyContinue) { $gameSeen = $true; $gameGoneAt = $null }
+        elseif ($gameSeen) {
+            if (-not $gameGoneAt) { $gameGoneAt = Get-Date }
+            elseif (((Get-Date) - $gameGoneAt).TotalSeconds -gt 60) {
+                Write-Warning 'perf-run: the game ended 60 s ago and Nsight is still up: ending Nsight'
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
     if (-not $ViaLauncher -and $FrameWindow -gt 0 -and (Get-Date) -ge $next) {
         Add-Content -Path $control -Value 'frametimes' -Encoding ascii
         $windows++
