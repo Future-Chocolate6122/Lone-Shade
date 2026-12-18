@@ -197,9 +197,11 @@ plan 2), sobre los programas ya con lo aceptado en las fases 1-2:
 - [ ] **3a. Coste por instrucción del juego.**
   - Muestras y motivos de parada por línea de SPIR-V. Con `--lines`, cada `OpLine` nombra la
     instrucción del juego de la que sale.
-  - Si el servidor da el código máquina por línea, también. Si no, `nvdisasm` del CUDA Toolkit
-    sobre el `ucode.elf` que deja Nsight: **pide al usuario** instalarlo. El
-    `local-data/native-tools/sass.sh` que cita `native-gpu` no existe; el script se escribe aquí.
+  - Si el servidor da el código máquina por línea, también. Si no, `nvdisasm` sobre el
+    `ucode.elf` que deja Nsight. CUDA Toolkit 13.5 instalado por el usuario (2026-12-18):
+    `%CUDA_PATH%\bin\nvdisasm.exe`, admite SM120 (la RTX 5060 Ti). Sin probar aún con un
+    `ucode.elf` del juego. El `local-data/native-tools/sass.sh` que cita `native-gpu` no existe;
+    el script se escribe aquí.
   - Script `scripts/sass-cost.py`: coste por código de operación y por sobrecoste de la
     traducción (guardas, selects de EXEC, conversiones, direcciones, cadena de descriptores,
     movimientos).
@@ -274,7 +276,7 @@ Jornadas de trabajo autónomo con el PC libre: cada medida en partida ocupa el j
 - En la fase 2: las opciones del juego con sus ms y capturas, para que decida.
 - Al cerrar la fase 3: el margen real y el orden de la fase 4.
 - Si una mejora solo funciona con un glitch: capturas, y decide él.
-- Para la sesión con la app elevada (fase 3) y, si hace falta, instalar el CUDA Toolkit.
+- Para la sesión con la app elevada (fase 3).
 - Si una fase no llega a su comprobación tras 3 intentos.
 
 ## Diferencias visuales pendientes
