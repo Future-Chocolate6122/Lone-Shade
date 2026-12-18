@@ -1,58 +1,97 @@
 # Reanudar el trabajo de rendimiento
 
-Estado al parar (2026-12-17, ~02:30). Rama `perf/herramientas` en `C:\dev\Regaliant\src`, sin
-subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio camino.
+Estado al parar (2026-12-18, tras el plan 2 y su revisión final). Rama `perf/herramientas` en
+`C:\dev\Regaliant\src`, sin subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio
+camino.
 
 ## Antes de empezar
 
-1. Abrir la app de Claude como administrador si hacen falta trazas de Nsight con muestreo de CPU
-   (`whoami /groups` debe dar nivel alto).
-2. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el
+1. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el
    commit actual.
-3. Leer `CLAUDE.md` (tareas), `docs/perf/metodologia-rediseno.md` (método) y el final de
-   `docs/perf/resultados.md` (paso 1c, paso 2, walkcore).
+2. Leer `C:\dev\Regaliant\CLAUDE.md` (tareas), `docs/perf/metodologia-rediseno.md` (método),
+   `docs/perf/plan-accion-2.md` (plan 2, con su resultado por tarea) y las secciones "Plan 2" del
+   final de `docs/perf/resultados.md`.
+3. Para los contadores de GPU de Nsight Graphics (GPU Trace) y la traza de Vulkan con muestreo de
+   CPU de Nsight Systems, la app de Claude tiene que ir elevada: salir desde la bandeja y
+   "Ejecutar como administrador" (`whoami /groups` debe dar nivel alto). El panel de NVIDIA de
+   esta máquina no ofrece "permitir a todos los usuarios".
 
 ## Dónde estamos
 
-- 7 vistas: ~37-38 fps, ~49-50 % de fotogramas en un vblank (con el recorrido en núcleo propio,
-  por defecto desde el commit f824424b). Caminando: ~42-43 fps, ~57-61 %.
-- El fotograma (~24 ms en las vistas) = trabajo de GPU (~18,6 ms, pendiente 0,75) + huecos de la
-  GPU (~6 ms: ~3,6 esperando al recorrido, ~2,3 entre envíos ya hechos).
-  - Corrección (paso 4 y revisión final del plan, `resultados.md`): los ~2,3 ms "entre envíos ya
-    hechos" son la copia del anillo de registros, GPU ocupada. `gpu_busy_ms` no la cuenta; con
-    ella (`gpu_busy_cal_ms`) la GPU trabaja ~22 ms por fotograma en las vistas y está parada de
-    verdad ~0,3 ms entre envíos ya hechos.
-- La parada de ~13 ms está identificada (`resultados.md`): ~10 trabajos del juego esperan una
-  etiqueta que la cola gráfica escribe al empezar cada fotograma, detrás del culling por GPU, y
-  después leen en CPU las máscaras de culling para emitir los draws de la parte 2. Es una
-  dependencia de datos del juego: no se puede dar por cumplida antes. Censo: `DS_VALUE_WAIT=1`.
-- Pendientes por eslabón: recorrido ~0,47 (~10,8 ms por fotograma), lister ~0,37 (~12 ms),
-  ejecutor ≤0,24, entrega al juego ~1,1-1,4. El coste de CPU de recorrido y lister está repartido.
-- Descartado con medidas: LTO, PGO (aparcado), fines de envío gráficos sin recogida, etiqueta
-  temprana, núcleo propio + juego fuera de él, y todo lo de `resultados.md`.
+- Vistas fijas: ~37-38 fps, ~25 ms por fotograma. GPU ~22 ms por fotograma (`gpu_busy_cal_ms`), de
+  ellos ~5,3 ms que añade el port. Recorrido (`native-walk`) y lister ~11-12 ms cada uno, coste
+  repartido; acelerar solo uno no acorta el fotograma (planes 1 y 2).
+- Trabajo real sin el límite de 60: ~17-21 ms en 5 de las 7 vistas, ~29 y ~37 ms en v01 y v06.
+- Los fotogramas de 3-4 vblanks con el límite de 60 no son el ritmo: son los drenajes de slabs con
+  la VRAM sobre el 90 % del presupuesto (tarea 1 del plan 2).
 
-## Siguientes pasos posibles
+## Valor por defecto nuevo: drenaje por uso
 
-- Decisiones del usuario: DLSS Rendimiento/Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms
-  por fotograma) y texturas reducidas de inicio en tarjetas de 8 GB.
-- Plan de acción tras la parada: ver las tareas de `CLAUDE.md` (huecos de la GPU tras reanudar y
-  trabajo de GPU que añade el port). Para desensamblar en local: `llvm-objdump` de
-  `local-data\tools`; desplazamiento del archivo = dirección `eboot+` + 0x4000 (el 0xff50 de antes
-  era de otra zona). Nada de eso va a Git.
-- Acortar recorrido y lister (cota realista 1-2 ms): reservas de memoria del lister (~10 %).
+- Con presión de VRAM se drena el slab con menos bytes de texturas usadas en los últimos flips, y
+  después el más vacío (fff41cc0; `Reg::evict_slabs`, `images::drain_key`).
+- Se quita con `DS_NATIVE_DRAIN_BY_USE=0` (antes `DS_PACE_FIX=0`, que se sigue aceptando).
+- Validado con `DS_NATIVE_TEX_LESS=1` (-1,4 a -2,8 ms por flip) y, en la revisión final, sin esa
+  variable (texturas completas, como un usuario normal): -0,38 ms, 3+ vblanks 566 → 513, sin
+  errores (-081510 / -080853, `resultados.md`, tarea 1). Sin `DS_NATIVE_TEX_LESS`, la VRAM llega a
+  8,6-9,0 GB de 7,1 y DLSS cae a TAA a los 1-3 min (`eWarnOutOfVRAM`), con o sin la política.
+
+## Plan 2, por tarea
+
+| Tarea | Commit | Resultado |
+| --- | --- | --- |
+| 1, fotogramas de 3-4 vblanks | fff41cc0 | Causa: drenajes con presión. Drenaje por uso, por defecto (vistas -1,4 a -2,8 ms; 1 % bajo 15 a 29,8 fps). Repartir el drenaje, descartado |
+| 2, trabajo repetido | ce5d3bbf | Ningún fragmento de órdenes se repite entre flips: "caché: no" |
+| 3, recorrido y lister a la vez | 12835f4c | Recorrido -9,5 %, el fotograma no se acorta. Descartado |
+| 4, anillo por PCIe | c4e97518 | ~30 % de la copia nunca se escribe. Copia por diferencias: GPU -1,7 ms, fotograma +2,4/+4,4 ms. Descartada |
+| 5, shaders (Nsight Graphics) | a2737bbe, 32f53177, c5414daa | Catálogo con dos trazas DLSS: latencia de textura con baja ocupación. Sin prototipo del traductor |
+| 6, tirones de páginas retenidas | 018eee12 | 5 de 24 fallos del recorrido en fotogramas de 40 ms o más. Sin prototipo |
+
+Parches de lo descartado en `local-data/patches`: `pace-fix-1-spread-drain.patch` (tarea 1),
+`plan2-tarea3-recorrido-y-lister.patch` (tarea 3) y `plan2-tarea4-anillo-delta.patch` (tarea 4;
+hecho sobre 12835f4c, no aplica directamente sobre HEAD). Del plan 1: `plan1-paso1-recorrido.patch`,
+`plan3-lane-guards.patch`, `plan4-anillo-alineado-y-asincrono.patch`.
+
+## Diagnósticos y herramientas nuevos
+
+- `DS_PACE_TRACE=1`: una línea por flip con su ritmo (entrega, vblank, presentación) y las rondas
+  de memoria.
+- `DS_NATIVE_CMD_REUSE=1`: cuánto se repite entre flips (fragmentos, registros).
+- `DS_NATIVE_RING_CENSUS=1`: composición del anillo por tipo de palabra y lo igual al flip
+  anterior.
+- `DS_NATIVE_HOLD_FAULT_LOG=1` y `scripts/hold-faults.py`: fallos en páginas retenidas cruzados con
+  los tirones.
+- `scripts/ngfx-frame.py`: lee una traza de GPU Trace por rangos (`perf-run.ps1 -Ngfx`).
+- `perf-run.ps1 -RouteView <n>` (con `-RouteViews`) y `-RouteDwell`: una sola vista, larga.
+
+## Candidatos abiertos
+
+- Juntar los dispatches de la guarda de argumentos indirectos (~640-800 dispatches de un grupo por
+  fotograma): ~1,0-1,4 ms de GPU.
+- Copiar del anillo solo los bytes escritos, sin comparar con el flip anterior: ~0,7 ms de GPU.
+- Modelo de carriles sin lockstep: cota ~0,6 ms de GPU; riesgo de cuelgues de GPU.
+- Quitar trabajo al lister (`Lister::draw`, `redo_tsharps`, `place`): las reservas son solo el
+  6,7 %. Hay que acortar recorrido y lister a la vez.
+- Lo que quite GPU cuenta para el objetivo de GPU (<= 14 ms); hoy no mueve los fps mientras la GPU
+  espere al recorrido y al lister.
+
+## Decisiones del usuario pendientes
+
+- Texturas reducidas de inicio en tarjetas de 8 GB (`TEX_AUTO_BELOW_MIB` = 6144; esta tarjeta
+  arranca con 7.123 MiB de presupuesto): quitaría casi toda la presión de VRAM.
+- DLSS Rendimiento o Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms por fotograma).
+- VRR del monitor (desactivado) y PresentMon.
 
 ## Cómo medir
 
 - Vistas fijas (repetibles, ~6 min): `scripts\perf-run.ps1 -Label X -Save prueba -Route 1-1
-  -RouteViews -RouteShots -Silent -Env @{ DS_NATIVE_TEX_LESS = '1' }`.
-- Caminando: `-Route 1-1 -RouteMinutes 4` en lugar de `-RouteViews`.
-- Comparar: `python scripts\perf-report.py <run A> <run B>`.
-- Línea temporal: `-RouteControl '2:native timeline 60','6:native timeline 60',
-  '10:native timeline 60'` y `python scripts\timeline-stats.py <run>` (GPU por fotograma y huecos
-  por causa).
-- Pendiente de un eslabón: `-RouteControl '1:native set slowlist 1'` (o `slowexec`, `slowwalk`)
-  con `DS_NATIVE_SLOW_*_NS`; recorrido con `DS_NATIVE_WALK_DELAY_US`.
-- Nsight: `-Nsys '<retardo>:<duración>' -NsysCpu`; con pilas, compilar `release-fp`
-  (`CARGO_ENCODED_RUSTFLAGS=-Cforce-frame-pointers=yes`, `--target x86_64-pc-windows-msvc`,
-  copiar a `target\release-fp`) y `-Profile release-fp -NsysBacktrace auto`; luego
-  `python scripts\nsys-vk.py <run> --cpu --exe target\release-fp\dsport.exe --inclusive native-walk`.
+  -RouteViews -RouteShots -Silent -Env @{ DS_NATIVE_TEX_LESS = '1' }`. Sin `DS_NATIVE_TEX_LESS`
+  para ver lo que ve un usuario con texturas completas (más presión de VRAM).
+- Caminando: `-Route 1-1 -RouteMinutes 4` en lugar de `-RouteViews -RouteShots`.
+- Comparar: `python scripts\perf-report.py <control> <prueba>` (las capturas, siempre por parejas).
+- Línea temporal: `-RouteControl '2:native timeline 60','6:native timeline 60'` y
+  `python scripts\timeline-stats.py <run>` (`gpu_busy_cal_ms` incluye la copia del anillo).
+- Nsight Systems: `-Nsys '<retardo>:<duración>' -NsysCpu`, `python scripts\nsys-vk.py <run>`.
+- Nsight Graphics: `-Ngfx '<retardo_ms>:<fotogramas>'` y `python scripts\ngfx-frame.py <run>`
+  (con la app elevada).
+- Cada sesión debe arrancar DLSS; no cerrar nunca el juego a la fuerza en su primer minuto
+  (`local-data\dlss-left-out.txt`). Crear `KEEP` en cada run citado.

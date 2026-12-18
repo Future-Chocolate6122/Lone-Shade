@@ -30,8 +30,15 @@ Estado medido (vistas fijas, binario `7fb4c3e5`):
   ~10-11 % de su pico.
 - Sin el límite de 60 (pareja 20261217-163144 / -162513, sección "El límite de 60 y el trabajo
   real por fotograma"): el trabajo real es de ~17-21 ms en 5 de las 7 vistas y ~29 / ~37 ms en v01
-  / v06; el límite de 60 añade fotogramas de 50 y 67 ms que sin límite no existen (1 % bajo 15
-  frente a 34,5 fps).
+  / v06. Con límite hubo fotogramas de 50 y 67 ms que sin límite no aparecieron (1 % bajo 15
+  frente a 34,5 fps). **Corregido por la tarea 1:** no los añade el límite, sino los drenajes de
+  slabs con presión de VRAM; la sesión sin límite casi no tuvo presión (`resultados.md`, "Plan 2,
+  tarea 1").
+
+**Resultado (2026-12-18):** tarea 1, drenaje por uso por defecto (fff41cc0,
+`DS_NATIVE_DRAIN_BY_USE`); tareas 2, 3 y 4 descartadas con sus cifras (ce5d3bbf, 12835f4c,
+c4e97518); tarea 5, catálogo sin prototipo (a2737bbe, 32f53177, c5414daa); tarea 6, sin prototipo
+(018eee12). Resumen en `docs/perf/reanudar.md`.
 
 ## Global Constraints
 
@@ -124,20 +131,24 @@ largo que el máximo de la misma vista sin límite redondeado al vblank siguient
   entrega al presentador y el `vkQueuePresentKHR`, más el número de vblanks que ocupó.
 - Produce: la variable del arreglo, `DS_PACE_FIX=1`, y su resultado en `resultados.md`.
 
-- [ ] **Paso 1:** añadir `DS_PACE_TRACE=1`, sin coste si no está puesta. Tests `-p dsport`.
-- [ ] **Paso 2:** una sesión de vistas con límite y `DS_PACE_TRACE=1`. Para cada fotograma de 50
+- [x] **Paso 1:** añadir `DS_PACE_TRACE=1`, sin coste si no está puesta. Tests `-p dsport`.
+- [x] **Paso 2:** una sesión de vistas con límite y `DS_PACE_TRACE=1`. Para cada fotograma de 50
   ms o más, en qué tramo se pierde el tiempo: el juego pide el flip tarde (trabajo), el flip
   espera más de un vblank del temporizador, o la presentación espera (FIFO lleno, el temporizador
   de 59,94 Hz frente al monitor a 239,99 Hz, el reloj de pantalla que no puede esperar los
   vblanks del monitor con estado 0xc01e0006 en pantalla completa exclusiva).
-- [ ] **Paso 3:** prototipo `DS_PACE_FIX=1` que quite la causa dominante (p. ej. tomar el vblank
+- [x] **Paso 3:** prototipo `DS_PACE_FIX=1` que quite la causa dominante (p. ej. tomar el vblank
   del presentador en lugar del temporizador propio, o no esperar un vblank más cuando el flip
   llega tarde dentro del mismo intervalo). Sin cambiar la velocidad del juego (`pace_step`).
-- [ ] **Paso 4:** restricción 5 con límite de 60, añadiendo a (a) el recuento de fotogramas de 3
+- [x] **Paso 4:** restricción 5 con límite de 60, añadiendo a (a) el recuento de fotogramas de 3
   o más vblanks y el 1 % bajo; caminando, lo mismo. Capturas por parejas.
 
 **Hecho cuando:** causa de los fotogramas de 3-4 vblanks medida, arreglo mantenido o revertido y
 documentado; tests; commit.
+
+> Resultado (fff41cc0): la causa no es el ritmo sino los drenajes de slabs con presión de VRAM.
+> `DS_PACE_FIX=1` (repartir el drenaje) descartado; el slab con menos bytes de texturas en uso,
+> por defecto (`DS_NATIVE_DRAIN_BY_USE=0` lo quita; `DS_PACE_FIX=0` se sigue aceptando).
 
 ### Task 2: Cuánto trabajo se repite entre fotogramas (decide la tarea 3)
 
@@ -157,26 +168,29 @@ las del fotograma anterior.
 - Produce: la decisión escrita en `resultados.md`: "caché: sí" o "caché: no", con la regla de
   abajo.
 
-- [ ] **Paso 1:** sesión de vistas fijas con `DS_NATIVE_STREAM_REUSE=1` (el diagnóstico que ya
+- [x] **Paso 1:** sesión de vistas fijas con `DS_NATIVE_STREAM_REUSE=1` (el diagnóstico que ya
   existe) y anotar su línea `command chunks unchanged from the flip before` por vista.
-- [ ] **Paso 2:** añadir `DS_NATIVE_CMD_REUSE=1` en `shadow.rs`:
+- [x] **Paso 2:** añadir `DS_NATIVE_CMD_REUSE=1` en `shadow.rs`:
   - por fragmento encadenado, el tiempo de recorrido dedicado a fragmentos cuyo hash coincide
     con uno del flip anterior;
   - por draw y dispatch, si su registro de comando (los bytes que escribe `native::record`) es
     idéntico al del mismo comando en el flip anterior (clave: hash del fragmento más el índice
     del comando dentro de él).
   Sin coste cuando la variable no está puesta.
-- [ ] **Paso 3:** `scripts\cargo.ps1 test --release -p dsport` → 137/0/5.
-- [ ] **Paso 4:** sesión de vistas fijas y otra caminando con `DS_NATIVE_CMD_REUSE=1`; anotar
+- [x] **Paso 3:** `scripts\cargo.ps1 test --release -p dsport` → 137/0/5.
+- [x] **Paso 4:** sesión de vistas fijas y otra caminando con `DS_NATIVE_CMD_REUSE=1`; anotar
   las líneas por vista y caminando.
-- [ ] **Paso 5:** aplicar la regla y escribir la decisión:
+- [x] **Paso 5:** aplicar la regla y escribir la decisión:
   - "caché: sí" si en las dos rutas al menos el 50 % del tiempo del recorrido cae en fragmentos
     repetidos y al menos el 30 % de los registros son idénticos;
   - "caché: no" en otro caso, con las cifras.
-- [ ] **Paso 6:** sección en `resultados.md`, `DECISIONES.md` y commit.
+- [x] **Paso 6:** sección en `resultados.md`, `DECISIONES.md` y commit.
 
 **Hecho cuando:** las dos líneas medidas en vistas y caminando, la decisión escrita con la
 regla, tests pasando, commit.
+
+> Resultado (ce5d3bbf): "caché: no" (ningún fragmento se repite entre flips; registros iguales
+> 35 % en vistas, 9 % caminando).
 
 ### Task 3: Caché del recorrido para fragmentos repetidos (o, con "caché: no", recorrido y lister a la vez)
 
@@ -192,7 +206,7 @@ regla, tests pasando, commit.
   {m}` en la línea de estado del recorrido; la tarea 4 lo usa para saber qué registros no
   cambiaron.
 
-Rama "caché: sí":
+Rama "caché: sí" (no aplica: la tarea 2 dio "caché: no").
 - [ ] **Paso 1:** diseño, en `resultados.md` antes de programar: la clave de la caché es (cola,
   hash del fragmento, hash del estado de registros a la entrada del fragmento); el valor, la
   lista `PreCmd` que produce el fragmento y el estado de registros a la salida. Los registros
@@ -213,14 +227,17 @@ Rama "caché: sí":
   puntos 1, 2, 3 y 5 del Review Focus.
 
 Rama "caché: no":
-- [ ] **Paso 1:** aplicar a la vez el parche del recorrido del plan 1
+- [x] **Paso 1:** aplicar a la vez el parche del recorrido del plan 1
   (`local-data\patches\plan1-paso1-recorrido.patch`, `DS_NATIVE_LEAN_DRAW`,
   `DS_NATIVE_WALK_SUMS`, `DS_NATIVE_WALK_PREFETCH`) y un recorte del lister (las reservas de
   memoria, ~10 % de su CPU: reutilizar los búferes por envío en vez de reservarlos), detrás de
   `DS_NATIVE_LIST_REUSE=1`.
-- [ ] **Paso 2:** tests y validación con la restricción 5.
+- [x] **Paso 2:** tests y validación con la restricción 5.
 
 **Hecho cuando:** prototipo medido, mantenido o revertido y documentado; tests pasando; commit.
+
+> Resultado (12835f4c): recorrido -9,5 %, el fotograma no se acorta; descartado, parche en
+> `local-data/patches`.
 
 ### Task 4: Menos datos por el PCIe: el anillo de registros
 
@@ -236,20 +253,23 @@ Rama "caché: no":
 - Consume: con "caché: sí", los registros reutilizados de la tarea 3 (`walk cache: hits`).
 - Produce: `DS_NATIVE_RING_DELTA=1` y en la línea de copias `ring: copied {x} MiB, kept {y} MiB`.
 
-- [ ] **Paso 1:** medir de qué se compone el anillo por fotograma: bytes por tipo de registro
+- [x] **Paso 1:** medir de qué se compone el anillo por fotograma: bytes por tipo de registro
   (datos de usuario, cargas escalares resueltas, bloques de recursos, handles) y cuántos bytes
   son idénticos al fotograma anterior en la misma posición. Diagnóstico detrás de
   `DS_NATIVE_RING_CENSUS=1`.
-- [ ] **Paso 2:** con ese dato, prototipo `DS_NATIVE_RING_DELTA=1`: dejar en VRAM los registros
+- [x] **Paso 2:** con ese dato, prototipo `DS_NATIVE_RING_DELTA=1`: dejar en VRAM los registros
   que no cambiaron (Resizable BAR está activo, la CPU puede escribir en VRAM directamente) y
   copiar solo los que cambian. Test unitario de que el contenido final del anillo en GPU es igual
   con y sin delta para una secuencia de dos fotogramas con cambios parciales.
-- [ ] **Paso 3:** tests y validación con la restricción 5. Recordar que en el plan 1 quitar la
+- [x] **Paso 3:** tests y validación con la restricción 5. Recordar que en el plan 1 quitar la
   copia no acortó el fotograma mientras el recorrido y el lister limitaban: si la tarea 3 no
   los acortó, documentar el resultado aunque los fps no se muevan y medir `gpu_busy_cal_ms`.
 
 **Hecho cuando:** composición del anillo medida, prototipo medido, mantenido o revertido;
 tests; commit.
+
+> Resultado (c4e97518): ~30 % de lo copiado nunca se escribe; la copia por diferencias baja la
+> GPU ~1,7 ms pero el fotograma sube 2,4-4,4 ms: descartada tras el cribado de dos parejas.
 
 ### Task 5: Por qué tardan los shaders: perfilador de Nsight Graphics
 
@@ -265,21 +285,24 @@ tests; commit.
 - Produce: catálogo en `resultados.md` de los 10 rangos de GPU más caros con su motivo de parada
   dominante, incluidos los draws (2,74 ms) que el plan 1 no analizó.
 
-- [ ] **Paso 1:** comprobar el límite de commit (restricción 8). GPU Trace de 3 fotogramas en
+- [x] **Paso 1:** comprobar el límite de commit (restricción 8). GPU Trace de 3 fotogramas en
   una vista media con `:noshader` y con el perfilador si el commit llega.
-- [ ] **Paso 2:** `scripts/ngfx-frame.py <run>`: por rango, ms y las métricas `sm__throughput`,
+- [x] **Paso 2:** `scripts/ngfx-frame.py <run>`: por rango, ms y las métricas `sm__throughput`,
   `dram__throughput`, `lts__throughput`, `l1tex__throughput`, `sm__warps_active` y
   `pcie__write_bytes`. Explicar por qué el SM está al ~10-11 %.
-- [ ] **Paso 3:** con el perfilador de shaders, los 5 programas más caros: líneas calientes y
+- [x] **Paso 3:** con el perfilador de shaders, los 5 programas más caros: líneas calientes y
   motivo de parada. Comparar con lo que el plan 1 supuso (lockstep ~0,6 ms, cargas escalares
   repetidas por carril).
-- [ ] **Paso 4:** si un motivo es claro y corregible en el traductor, prototipo detrás de una
+- [x] **Paso 4:** si un motivo es claro y corregible en el traductor, prototipo detrás de una
   variable `DS_*`, ms por programa, `gpu_busy_cal_ms` y restricción 5 (punto 4 del Review Focus).
   Si el remedio es el modelo de carriles sin lockstep, documentar la cota medida y dejarlo como
   tarea propia: no se hace dentro de esta.
 
 **Hecho cuando:** catálogo con motivos documentado, cada prototipo medido y decidido; tests;
 commit.
+
+> Resultado (a2737bbe, 32f53177, c5414daa): catálogo con dos trazas DLSS; latencia de textura
+> con baja ocupación; sin prototipo del traductor. Candidato nuevo: la guarda indirecta.
 
 ### Task 6: Tirones de las páginas retenidas en el recorrido
 
@@ -294,11 +317,13 @@ commit.
 - Produce: línea de log por fallo `held page fault: t {ms} thread {name} page {addr} waited {ms}`
   (solo con `DS_NATIVE_HOLD_FAULT_LOG=1`).
 
-- [ ] **Paso 1:** añadir el registro y 2 sesiones caminando con él.
-- [ ] **Paso 2:** cruzar cada fallo del recorrido con los fotogramas de 40 ms o más
+- [x] **Paso 1:** añadir el registro y 2 sesiones caminando con él.
+- [x] **Paso 2:** cruzar cada fallo del recorrido con los fotogramas de 40 ms o más
   (`perf-report.py`). Si al menos la mitad de los fallos del recorrido caen en un fotograma de
   40 ms o más, prototipo `DS_NATIVE_HOLD_SKIP_WALK=1`: no retener las páginas que el recorrido
   leyó en los últimos 60 fotogramas; restricción 5 con el recuento de tirones.
-- [ ] **Paso 3:** si no coinciden, documentarlo y cerrar la duda del plan 1.
+- [x] **Paso 3:** si no coinciden, documentarlo y cerrar la duda del plan 1.
 
 **Hecho cuando:** cruce documentado, prototipo (si lo hubo) decidido; tests; commit.
+
+> Resultado (018eee12): 5 de 24 fallos en fotogramas de 40 ms o más: sin prototipo.

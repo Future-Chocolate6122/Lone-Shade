@@ -1371,6 +1371,9 @@ Lo que dice (una pareja; las diferencias son mucho mayores que el ruido de ±0,4
 - El límite de 60 añade fotogramas de 3 y 4 vblanks (50 y 67 ms) que sin límite no existen: en la
   sesión con límite hay 603 tirones (144 de 50 ms y 157 de 66-67 ms, casi todos sin causa larga
   anotada) frente a 77 sin límite. Ese ritmo, no el trabajo, es lo que hunde el 1 % bajo a 15 fps.
+  **Corregido en la tarea 1 del plan 2** (sección siguiente): no es el ritmo del límite. Esta
+  pareja mezcló el límite con la presión de VRAM (la sesión sin límite casi no la tuvo); los
+  fotogramas de 3-4 vblanks son los drenajes de slabs con la VRAM sobre el 90 % del presupuesto.
 - Con VRR (G-SYNC o FreeSync) activo, el port mostraría cada fotograma a su tiempo real con el
   límite de 60, como en la fila "sin límite" pero sin pasar de 60. El port no ha podido saber si
   este monitor lo tiene.
@@ -1433,7 +1436,7 @@ intervalo entre flips bajó de 16,61 ms: nunca más de 60 por segundo.
   el arreglo (-180620); con DLSS Ultra Rendimiento y sin presión (-185639), v08 y v13 dan el 100 %
   de los fotogramas en un vblank.
 
-### Prototipos (`DS_PACE_FIX`)
+### Prototipos (`DS_PACE_FIX`, hoy `DS_NATIVE_DRAIN_BY_USE`)
 
 1. Repartir el drenaje: una quinceava parte cada flip (5 MiB y 5 imágenes) en lugar de la ronda
    cada 15 flips. Quita casi todos los de 4+ vblanks pero el coste de rehacer las texturas en uso
@@ -1501,13 +1504,62 @@ con Ultra Rendimiento).
 
 ### Decisión
 
-El arreglo 2 pasa a ser el valor por defecto (`DS_PACE_FIX=0` vuelve al slab más vacío); el 1
+El arreglo 2 pasa a ser el valor por defecto (`DS_NATIVE_DRAIN_BY_USE=0`, antes `DS_PACE_FIX=0`,
+que se sigue aceptando, vuelve al slab más vacío); el 1
 queda descartado. La meta de la tarea (ningún fotograma más largo que el máximo de la vista sin
 límite redondeado al vblank) se cumple solo sin presión: con presión quedan rondas que rehacen
 texturas en uso cuando todos los slabs las tienen (4-57 de 4+ vblanks por sesión). Lo que queda
 es memoria, no ritmo: bajar la VRAM por debajo del umbral (texturas reducidas de inicio en tarjetas
 de 8 GB, pendiente del usuario) o rehacer las texturas sin rellenarlas desde la memoria del juego
 (copiarlas en la GPU de slab a slab) serían los siguientes pasos.
+
+### Revisión final: sin `DS_NATIVE_TEX_LESS` (2026-12-18)
+
+La validación de arriba usó `DS_NATIVE_TEX_LESS=1` en todas las sesiones. Un usuario normal no la
+pone: con 7.123 MiB de presupuesto (más que `TEX_AUTO_BELOW_MIB`, 6.144) las texturas empiezan
+completas y se reducen en marcha, así que la VRAM pasa más del presupuesto. Pareja de vistas
+fijas sin esa variable, binario c213a8e3 (la política ya renombrada): control con
+`DS_NATIVE_DRAIN_BY_USE=0` (el slab más vacío), prueba por defecto.
+
+| Sesión | ms por flip (7 vistas) | 3+ / 4+ vblanks | Presión (rondas de drenaje) | VRAM pico | Texturas reducidas | DLSS a TAA (sin VRAM) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pareja 1, control -075352 (no vale) | 35,24 | 1.157 / 206 | 331 s (43) | 8.697 MiB | a 209 s | a 183 s |
+| Pareja 1, prueba -080225 | 30,46 | 643 / 95 | 276 s (46) | 8.599 MiB | a 136 s | a 81 s |
+| Pareja 2, prueba -080853 | 29,69 | 513 / 64 | 265 s (46) | 8.897 MiB | a 131 s | a 77 s |
+| Pareja 2, control -081510 | 30,07 | 566 / 101 | 279 s (44) | 8.976 MiB | a 131 s | a 72 s |
+
+Por vista (pareja 2, control → prueba): ms por flip y fotogramas de 3+ vblanks.
+
+| Vista | ms por flip | 3+ vblanks |
+| --- | --- | --- |
+| v01 | 34,9 → 34,8 | 70 → 72 |
+| v02 | 30,1 → 27,9 | 62 → 24 |
+| v06 | 43,4 → 43,5 | 327 → 321 |
+| v08 | 23,1 → 22,6 | 29 → 20 |
+| v10 | 26,5 → 27,1 | 24 → 41 |
+| v13 | 24,0 → 23,9 | 16 → 7 |
+| v15 | 28,5 → 28,0 | 38 → 28 |
+
+- La pareja 1 no vale: el control fue la primera sesión tras compilar, arrancó lento (pantalla de
+  título a 48 s frente a 14 s), con 106 tirones por shaders y 110 de más de 250 ms (28 y 42 en la
+  prueba) y 3 avisos de `stall watch`. Se repitió en orden inverso (pareja 2), con presión igual
+  en los dos lados (265 y 279 s).
+- Pareja 2: la prueba no empeora. -0,38 ms por flip, 3+ vblanks 566 → 513 y 4+ 101 → 64, 1 % bajo
+  de la ventana mediana 14,9 → 19,8 fps, tirones 487 → 457. Por vista va en los dos sentidos
+  (v10 peor, v02 mejor). La ganancia es mucho menor que con `DS_NATIVE_TEX_LESS=1` (-1,4 a
+  -2,8 ms): con texturas completas la VRAM pasa el presupuesto toda la sesión (pico 8,6-9,0 GB
+  de 7,1) y casi todos los slabs tienen texturas en uso.
+- Seguridad: ningún `VK_ERROR_DEVICE_LOST`, ningún cierre ni error del driver en las cuatro
+  sesiones, a pesar de ir 1,5-1,9 GB sobre el presupuesto.
+- Capturas por parejas (`perf-report.py <control> <prueba>`): máximo 0,2 % de píxeles en la
+  pareja 2 y 0,7 % en la 1 (vista 6). Sin manchas.
+- En las cuatro sesiones DLSS arrancó y a los 72-183 s cayó a TAA por falta de VRAM
+  (`slEvaluateFeature(DLSS) failed (eWarnOutOfVRAM)`), antes o durante la primera vista: las vistas
+  se midieron con TAA en los dos lados. No depende de la política de drenaje. Es la tarea abierta
+  de reintentar DLSS, ligada a la decisión del usuario sobre las texturas en tarjetas de 8 GB.
+
+Decisión: el drenaje por uso se queda por defecto también sin `DS_NATIVE_TEX_LESS`: no empeora ni
+es menos seguro, aunque ahí gana poco.
 
 ## Plan 2, tarea 2: cuánto trabajo se repite entre fotogramas (2026-12-17)
 
@@ -1764,7 +1816,8 @@ fotogramas.
 ### Decisión
 
 - La copia por diferencias queda descartada y revertida. El parche con las dos formas y su test
-  está en `local-data/patches/plan2-tarea4-anillo-delta.patch`.
+  está en `local-data/patches/plan2-tarea4-anillo-delta.patch` (hecho sobre 12835f4c: no aplica
+  directamente sobre HEAD).
 - El censo se queda como diagnóstico, apagado por defecto: el módulo `exec/ring.rs` con su test
   `census_compares_by_place`, y `Exec::ring_put` con las partes del registro (`rec_parts`) en las
   pipelines. Sin la variable, cada escritura escribe igual que antes, con una comprobación más.
@@ -1778,8 +1831,8 @@ fotogramas.
     porque la GPU espera al recorrido y al lister. Lo que quite este trabajo cuenta para el
     objetivo de GPU (<= 14 ms), no para los fps de hoy.
 
-Verificación del binario final, sin variables (20261217-225412, vistas): 25,17 ms por fotograma y
-56,8 % en un vblank (controles -222324 y -224327: 25,40 / 25,30 ms y 55,5 / 56,0 %), presión 132 s
+Verificación del binario final, sin las variables de diagnóstico (20261217-225412, vistas): 25,17
+ms por fotograma y 56,8 % en un vblank (controles -222324 y -224327: 25,40 / 25,30 ms y 55,5 / 56,0 %), presión 132 s
 (25 drenajes), DLSS, ningún `VK_ERROR_DEVICE_LOST`. Capturas frente a -224327: máximo 0,1 % de
 píxeles. Tests: `-p dsport` 139
 pasan, 0 fallan, 5 ignorados; `-p native` 51 pasan (50 + el test del censo).
