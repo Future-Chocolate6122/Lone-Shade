@@ -8,7 +8,7 @@
 - In the launcher: the **Display** page sets the window mode, monitor, resolution, refresh rate, render scale and frame rate limit before the game starts.
 - Motion Blur Fix is No Blur by default: the game's motion blur is off, so plants and detail stay sharp while the camera moves. Game's Blur uses the game's own Motion Blur setting, which smears every camera move. Reduced Blur keeps a tenth of it.
 - Shadow Distance (Graphics & Display) shortens how far the sun's shadows reach. A shorter distance raises the frame rate in busy places.
-- Texture Detail (Graphics & Display): Full keeps every texture at full size. Reduced draws large textures at half size, which saves video memory on 6 GB cards. Automatic picks Reduced on cards with 6 GB or less and Full on larger ones.
+- Texture Detail (Graphics & Display): Full keeps every texture at full size. Reduced draws large textures at half size, which saves video memory on 6 GB cards. Automatic picks Reduced on cards with up to 10 GB (8 GB included) and Full on cards with 12 GB or more.
 - Performance Overlay (Graphics & Display) shows in the bottom-right corner the frame rate and its 1% and 0.1% lows over the last 20 seconds, the CPU use of the game's busiest thread (100% is a whole core, the limit when one thread holds the frame rate back), the GPU's use and clock, and video memory and memory, the game's and all in use. With frame generation on, the overlay shows the frames shown and the game's own. Frame Rate shows the first line only. The GPU clock needs an NVIDIA card.
 
 ## Frame rate and refresh rate

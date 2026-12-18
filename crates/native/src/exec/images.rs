@@ -1125,9 +1125,18 @@ pub fn block_of(f: vk::Format) -> Option<(u32, u32, u32)> {
 static TEX_DETAIL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static TEX_AUTO_LESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A budget under this many MiB at the start makes Automatic Reduced: an 8 GB card's is ~6.8-7.4
-/// GB beside Chrome and Discord, a 6 GB card's ~4.8-5.6.
-pub const TEX_AUTO_BELOW_MIB: u64 = 6144;
+/// A budget under this many MiB at the start makes Automatic Reduced: a 6 GB card's is ~4.8-5.6
+/// GB beside Chrome and Discord, an 8 GB card's ~6.8-7.4 (7,123 MiB on the RTX 5060 Ti measured),
+/// a 10 GB card's under ~9.3, a 12 GB card's ~10.5-11.3. 8 GB cards start Reduced since
+/// 2026-12-18 (the user's choice): at Full the images peaked at 8.6-9.0 GB of a 7.1 GB budget,
+/// DLSS fell to TAA at 72-183 s, and one session sank to ~4 fps (runs -094057 and -095611).
+pub const TEX_AUTO_BELOW_MIB: u64 = 10240;
+
+/// Automatic's choice for a video memory budget of `budget` bytes at the start: Reduced under
+/// `TEX_AUTO_BELOW_MIB`, Full at or over it (and Full if the driver gave no budget, 0).
+pub fn tex_auto_reduced(budget: u64) -> bool {
+    budget > 0 && budget >> 20 < TEX_AUTO_BELOW_MIB
+}
 
 fn tex_less_forced() -> Option<bool> {
     static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
@@ -2549,6 +2558,18 @@ impl Exec {
 mod slab_tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn automatic_texture_detail_reduced_up_to_10_gb_cards() {
+        let mib = |m: u64| m << 20;
+        assert!(tex_auto_reduced(mib(5200)), "6 GB card");
+        assert!(tex_auto_reduced(mib(7123)), "8 GB card (the RTX 5060 Ti measured)");
+        assert!(tex_auto_reduced(mib(9200)), "10 GB card");
+        assert!(!tex_auto_reduced(mib(10240)));
+        assert!(!tex_auto_reduced(mib(10800)), "12 GB card");
+        assert!(!tex_auto_reduced(mib(15000)), "16 GB card");
+        assert!(!tex_auto_reduced(0), "no budget from the driver");
+    }
 
     #[test]
     fn chain_levels_stop_at_one_texel() {

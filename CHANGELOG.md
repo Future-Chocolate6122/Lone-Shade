@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Texture Detail on Automatic now picks Reduced textures on cards with up to 10 GB, 8 GB cards
+  included. With Full textures an 8 GB card ran out of video memory: DLSS turned itself off, and
+  once the game fell to about 4 fps. Cards with 12 GB or more keep Full textures.
+
 ## 0.2.3
 
 - A stutter that came back about every second is fixed. It came on PCs with less than about 4 GB

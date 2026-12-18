@@ -26750,7 +26750,7 @@ fn run(rx: Receiver<Msg>) {
                 // under `TEX_AUTO_BELOW_MIB`, the textures made before then made again.)
                 if let Some((_, b)) = budget.filter(|_| !tex_auto_done) {
                     tex_auto_done = true;
-                    let less = b > 0 && b >> 20 < ::native::exec::TEX_AUTO_BELOW_MIB;
+                    let less = ::native::exec::tex_auto_reduced(b);
                     if ::native::exec::set_tex_auto(less) {
                         request_tex_remake();
                     }

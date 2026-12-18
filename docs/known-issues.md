@@ -17,7 +17,7 @@
 - HDR has not been seen on an HDR screen yet.
 - AMD and Intel graphics cards have not been tested with the native renderer.
 - Frame generation's 3x and 4x need an RTX 50 card and have not been tested.
-- On 8 GB cards the game gives back textures it is not using and makes them again when needed, which costs a few frames a second and some short stutters. On 6 GB cards Texture Detail on Automatic picks Reduced textures. Cards with less than 6 GB have not been tested with the native renderer.
+- On cards with up to 10 GB, Texture Detail on Automatic picks Reduced textures. Choosing Full on an 8 GB card can go over its video memory: DLSS then turns itself off, and the frame rate can fall very low. Cards with less than 6 GB have not been tested with the native renderer.
 - PCs with 16 GB of memory have not been tested on a real PC. A simulation of one with Chrome and Discord open played the tested levels at full speed. 32 GB is recommended.
 - Online features (messages, bloodstains, co-op and invasions) are not available. The game plays offline.
 - Linux, Proton and the Steam Deck are not supported yet.

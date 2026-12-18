@@ -76,8 +76,10 @@ hecho sobre 12835f4c, no aplica directamente sobre HEAD). Del plan 1: `plan1-pas
 
 ## Decisiones del usuario pendientes
 
-- Texturas reducidas de inicio en tarjetas de 8 GB (`TEX_AUTO_BELOW_MIB` = 6144; esta tarjeta
-  arranca con 7.123 MiB de presupuesto): quitaría casi toda la presión de VRAM.
+(Resuelta el 2026-12-18: texturas reducidas por defecto hasta 10 GB, completas desde 12 GB,
+`TEX_AUTO_BELOW_MIB` = 10240. Desde entonces las mediciones sin `DS_NATIVE_TEX_LESS` ya van con
+texturas reducidas en esta tarjeta.)
+
 - DLSS Rendimiento o Ultra Rendimiento (Ultra Rendimiento midió -2,9 ms por fotograma).
 - VRR del monitor (desactivado) y PresentMon.
 

@@ -15,8 +15,8 @@ Measured on that PC: the game reserves about 24 to 32 GB of memory and page file
 The card needs Vulkan 1.3. Only an RTX 4090 was tested. Smaller cards were simulated on it by giving the game less video memory.
 
 - **12 GB or more:** the game fits.
-- **8 GB:** the game gives back textures it is not using and makes them again when needed. In the simulation it played the tested walks at 2 to 4 fps below the 4090's own rate, with some more short stutters.
-- **6 GB:** Texture Detail on Automatic picks Reduced, smaller textures that fit. In the simulation the walks played at about the 8 GB card's rate.
+- **8 or 10 GB:** Texture Detail on Automatic picks Reduced, smaller textures that fit. On an RTX 5060 Ti 8 GB, Full textures went over its video memory: DLSS turned itself off after a minute or two, and once the game fell to about 4 fps. Full can still be chosen in the menu.
+- **6 GB:** Texture Detail on Automatic picks Reduced. In the simulation the walks played at about the 8 GB card's rate.
 - **4 GB or less:** not tested with the native renderer.
 
 Graphics features, from the cards' published Vulkan support (not tested):
