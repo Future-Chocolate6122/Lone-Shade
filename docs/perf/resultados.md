@@ -2117,3 +2117,35 @@ Entre rondas, la media de cada variante varía ±0,15 ms. En un vblank: Q 58,6-6
 Consecuencias: repartir el lister entre hilos queda en espera hasta saber si el lister marca el
 fotograma con la GPU descargada. La palanca medida más grande es el trabajo de GPU de los draws
 a la resolución de render (~4-5 ms entre Calidad y Ultra Rendimiento).
+
+### Qué marca el fotograma con la GPU descargada (2026-12-18)
+
+La escala de render al 50 % no se aplica con DLSS (853x480 en las cuatro sesiones -140137 a
+-141223): esa prueba no vale. En su lugar, líneas temporales de 30 fotogramas en cada vista
+(`-RouteControl "<vista>:native timeline 30"`), sin límite, DLSS Calidad (-141744) frente a
+Ultra Rendimiento (-142138), `timeline-stats.py`, medianas de 203 fotogramas:
+
+| | Calidad | Ultra Rendimiento |
+| --- | --- | --- |
+| Fotograma | 22,71 | 20,23 |
+| GPU ocupada (`gpu_busy_cal_ms`) | 19,19 | 15,38 |
+| GPU parada | 5,35 | 6,27 |
+| El juego produce la parte 2 (`part2_title_ms`) | 7,48 | 7,26 |
+| Fin del recorrido tras la última entrega del juego (`walk_tail_ms`) | −2,77 | +0,45 |
+| Última entrega → grabada (lister, ejecutor, grabación: `hand_to_rec_ms`) | 3,68 | 4,47 |
+| Grabada → terminada en GPU (`rec_to_done_ms`) | 7,75 | 4,73 |
+| Parada del juego (`stop_ms`) | 10,89 | 8,64 |
+
+- Con Calidad, la cola del fotograma la marca la GPU (7,75 ms desde la última grabación hasta
+  terminar). Con Ultra Rendimiento esa parte baja a 4,73 ms y la GPU queda parada ~6 ms por
+  fotograma: ya no es el límite.
+- El recorrido sigue al juego: termina ~0,5 ms después de la última entrega con Ultra
+  Rendimiento, porque espera a que el juego entregue. Por eso acelerarlo no gana nada.
+- Con la GPU descargada quedan dos piezas en el camino crítico: el juego produciendo la parte 2
+  (~7,3 ms de su propia CPU, igual con las dos calidades) y el port procesando su última entrega
+  (lister, ejecutor y grabación, ~4,5 ms). Esa latencia de la última entrega, no el trabajo total
+  del lister, es lo que un lister repartido entre hilos tendría que acortar.
+
+Orden que sale de aquí: (1) trabajo de GPU dependiente de la resolución, que hoy marca la cola
+del fotograma; (2) después, la latencia de la última entrega en el port (~4,5 ms) y si el port le
+quita CPU al juego mientras produce la parte 2 (~7,3 ms).
