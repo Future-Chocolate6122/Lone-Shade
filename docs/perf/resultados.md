@@ -1846,8 +1846,11 @@ los warps (memoria, sincronización, cálculo)?
   arquitectura que lo apaga. No hay traza real sin perfilador; ese camino de la herramienta solo
   está probado con datos sintéticos.
 - Las dos trazas buenas son del mismo tipo (3 fotogramas, relojes de la GPU fijados a los de
-  base por Nsight, perfilador activo). Por programa coinciden en ±0,04 ms: los ms son
-  repetibles.
+  base por Nsight, perfilador activo). Los programas grandes del juego coinciden en ~0,01-0,04 ms
+  entre A y B (`b65ee39a31c6fa92` 0,89 / 0,89, `61c638df4c69edb5` 0,86 / 0,86,
+  `cb83739fea041817` 0,68 / 0,69). Otros varían más: la guarda del port 1,36 / 0,99 (0,37 ms),
+  `50fef57139662162` 0,69 / 0,45 (0,24) y las recogidas 2,10 / 2,23 (0,13). Sus cifras de
+  abajo son el intervalo entre las dos trazas, no un valor repetible.
 - Lo que deforma la medida:
   - Los relojes de base alargan los ms frente a una sesión normal.
   - Las muestras del perfilador salen por el PCIe (~3,7 GB/s de TX) y compiten con las
@@ -1864,7 +1867,7 @@ de los 28,6 / 28,0 ms del fotograma trazado (~80 %).
 | 1 | `vkCmdCopyBuffer` (~330 por fotograma) | 3,76 / 3,58 | 0,1 | - | (copia: el bus) | port: anillo de registros y subidas, 21,5 MiB leídos por el PCIe |
 | 2 | shader del port `0x686f29c8bcc1263b` (~40) | 2,10 / 2,23 | 0,2 | 15 | LGSB 98 % (en los `OpStore` de la copia) | port: recogidas, escrituras en la memoria del anfitrión |
 | 3 | `NVIDIA SDK` (13 rangos) | 1,52 / 1,53 | 75 | 48 | (shader propio de NVIDIA: MATHTH 21 %, LGSB 21 %) | DLSS |
-| 4 | shader del port `0x21a08563a73980a3` (~640-800) | 1,36 / 0,99 | 1,4 | 2 | SHRTSB 38 %, LGSB 36 % | port: la guarda de los argumentos indirectos (dispatches de un grupo) |
+| 4 | shader del port `0x21a08563a73980a3` (~640-800 dispatches) | 1,36 / 0,99 | 1,4 | 2 | SHRTSB 38 %, LGSB 36 % | port: la guarda de los argumentos indirectos (dispatches de un grupo) |
 | 5 | `b65ee39a31c6fa92` | 0,89 / 0,89 | 35 | 15 | WAIT 27 %, LGSB 25 %, SELECT 20 %, BRANCH 12 % | juego, cómputo |
 | 6 | `61c638df4c69edb5` | 0,86 / 0,86 | 46 | 23 | LGSB 33 %, WAIT 27 % | juego, cómputo |
 | 7 | `50fef57139662162` (28-37) | 0,69 / 0,45 | 30 | 18 | WAIT 27 %, SELECT 16 % | juego, cómputo |
@@ -1896,8 +1899,10 @@ Los 10 dispatches del juego más caros suman 4,90 ms. Son los del catálogo del 
 
 ### Por qué el SM va al ~10-11 %
 
-El ~10-11 % es el de las tuberías de ALU y FMA. En la traza A van al 10-11 % en los dos
-fotogramas de ~35,7 ms y al 15-18 % en el de 14,3 ms. `sm__throughput` está al 17-28 %.
+El ~10-11 % es el de las tuberías de ALU y FMA. Los tres fotogramas de cada traza varían mucho
+(A: 35,6 / 14,3 / 35,7 ms; B: 35,9 / 31,2 / 16,9 ms). Las tuberías van al 10-11 % en los
+fotogramas largos (A: dos de ~35,7 ms; B: los de 35,9 y 31,2 ms) y al 14-18 % en el corto de
+cada traza. `sm__throughput` está al 17-28 %.
 
 1. La GPU está parada ~20 % del fotograma trazado: espera al port.
 2. De lo ocupado, ~35 % no calcula casi nada: copias del anillo y subidas (4,5-4,7 ms) y los
@@ -1945,8 +1950,10 @@ rastreó hasta la instrucción de memoria de la que depende.
   poco. El lockstep tiene su cota medida (~0,6 ms) y queda para el modelo de carriles.
 - Lo que la traza sí señala como trabajo de GPU recuperable es del port, no de los shaders del
   juego. Es para la fase 2 del objetivo de GPU, no para esta tarea:
-  - **La guarda de los argumentos indirectos:** ~800 dispatches de un grupo por fotograma,
-    1,0-1,4 ms en la traza. El perfil del port del plan 1 le daba 0,37 ms; la diferencia, por
+  - **La guarda de los argumentos indirectos:** 1,0-1,4 ms por fotograma, el intervalo entre
+    las dos trazas (1,36 en A y 0,99 en B). ~640-800 dispatches de un grupo por fotograma, de
+    contar sus acciones: 2.396 y 1.906 en los 3 fotogramas, dentro de 438 y 362 rangos de
+    pipeline. El perfil del port del plan 1 le daba 0,37 ms; la diferencia, por
     ver. Unirlos en un dispatch por tramo es el candidato más claro.
   - Las recogidas (2,1-2,2 ms en la traza; ~1,2-1,8 sin el perfilador), limitadas por el
     PCIe 3.0 x8.

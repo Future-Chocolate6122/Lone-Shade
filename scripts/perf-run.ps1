@@ -353,9 +353,10 @@ while (-not $proc.HasExited) {
     Start-Sleep -Milliseconds 250
     if ($Ngfx) {
         # (Nsight stayed up after the game ended without a trace, 2026-12-18: once the game has
-        # been gone 60 s, its session has nothing left to trace and is ended.)
+        # been gone 60 s with no trace written, its session has nothing left to trace and is
+        # ended. With a trace written it is left to export its tables, which can take longer.)
         if (Get-Process -Name dsport -ErrorAction SilentlyContinue) { $gameSeen = $true; $gameGoneAt = $null }
-        elseif ($gameSeen) {
+        elseif ($gameSeen -and -not (Get-ChildItem $ngfxOut -Filter '*.ngfx-gputrace' -ErrorAction SilentlyContinue)) {
             if (-not $gameGoneAt) { $gameGoneAt = Get-Date }
             elseif (((Get-Date) - $gameGoneAt).TotalSeconds -gt 60) {
                 Write-Warning 'perf-run: the game ended 60 s ago and Nsight is still up: ending Nsight'
