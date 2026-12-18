@@ -94,7 +94,10 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
         tag = f"{w}-{l}"
         views = list(enumerate(game_views(root, (w, l)), 1))
         if only:
+            n_all = len(views)
             views = [v for v in views if v[0] == only]
+            if not views:
+                raise SystemExit(f"perf-route: --view {only}: level {tag} has views 1-{n_all}")
         elif not every and (w, l) in VIEWS_PICK:
             views = [v for v in views if v[0] in VIEWS_PICK[(w, l)]]
         out += [

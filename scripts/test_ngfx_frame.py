@@ -84,5 +84,99 @@ class Ranges(unittest.TestCase):
         self.assertEqual(nf.short_name("vkCmdFillBuffer"), "vkCmdFillBuffer")
 
 
+
+class FakeTrace:
+    """A stand-in for ngfx-mcp's answers on a made-up trace: one queue with two compute
+    pipelines (A 0-100 us, B 100-150 us) and a copy (150-200 us), metric samples of 50 us.
+    `profiler=False`: the shader profiler's queries go unanswered, as `Mcp.records` does with a
+    reply without records (a trace taken without the profiler). `metrics`: the catalogue's
+    metrics by base id."""
+
+    def __init__(self, profiler=True, metrics=("GPUTrace.sm__throughput", "dram__sectors", "pcie__read_bytes")):
+        self.profiler = profiler
+        self.metrics = metrics
+
+    def tool(self, name, args):
+        if name == "gpu_trace.open_trace":
+            return {"trace_id": "t", "trace_info": {"trace_time_range": {"duration_ns": 200000}}}
+        if name == "gpu_trace.get_shader_profile":
+            if not self.profiler:
+                return {"error_code": "gpu_trace_shader_profile_unavailable", "message": "no samples"}
+            return {"records": []}
+        return {}
+
+    def records(self, name, args):
+        q, kind = args.get("query"), args.get("kind")
+        span = lambda a, b: {"start_ns": a, "end_ns": b, "duration_ns": b - a}
+        if q == "frames":
+            return [{"index": 0}]
+        if q == "queues":
+            return [{"queue_index": 0, "type": "graphics", "action_count": 3}]
+        if q == "queue_ranges" and kind == "pipelines":
+            return [{"name": "0xa | VkPipeline", "time_range": span(0, 100000)}, {"name": "0xb | VkPipeline", "time_range": span(100000, 150000)}]
+        if q == "queue_ranges" and kind == "actions":
+            return [{"type": "dispatch", "name": "vkCmdDispatch (0)", "time_range": span(0, 100000)},
+                    {"type": "dispatch", "name": "vkCmdDispatch (1)", "time_range": span(100000, 150000)},
+                    {"type": "copy", "name": "vkCmdCopyBuffer (2)", "time_range": span(150000, 200000)}]
+        if q == "markers":
+            raise RuntimeError("no markers")
+        if q == "pipelines":
+            return [{"name": "0xa", "shader_indices": [0]}, {"name": "0xb", "shader_indices": [1]}]
+        if q == "shaders":
+            return [{"shader_index": 0, "type": "compute", "shader_module_hash": "0xaa"},
+                    {"shader_index": 1, "type": "compute", "shader_module_hash": "0xbb"}]
+        if q in ("stall_reason_types", "function_scope_tree"):
+            if not self.profiler:
+                raise RuntimeError(f"gpu_trace.get_shader_profile {q}: no samples")
+            if q == "stall_reason_types":
+                return [{"type_index": 13, "short_name": "LGSB"}]
+            return [{"shader_index": 0, "display_name": "a", "performance": {"total": {"sample_count": 10, "stall_reasons": [{"type_index": 13, "sample_count": 10, "percent_of_scope": 100.0}]}}},
+                    {"shader_index": 1, "display_name": "b"}]
+        if q == "metrics":
+            subs = {"GPUTrace.sm__throughput": "GPUTrace.sm__throughput.avg.pct_of_peak_sustained_elapsed",
+                    "dram__sectors": "dram__sectors.avg.pct_of_peak_sustained_elapsed", "pcie__read_bytes": "pcie__read_bytes.sum"}
+            return [{"base_id": b, "metric_index": i, "sub_metrics": [{"full_id": subs[b], "sub_metric_index": 0}]} for i, b in enumerate(self.metrics)]
+        if q == "samples":
+            value = {0: 40.0, 1: 10.0, 2: 1048576.0}[args["metric_index"]]
+            return [{"time_range": span(t, t + 50000), "value": value} for t in range(0, 200000, 50000)]
+        raise AssertionError(f"unexpected query {name} {args}")
+
+
+class TraceSummary(unittest.TestCase):
+    def test_without_profiler_the_ranges_still_come(self):
+        t = nf.trace_summary(FakeTrace(profiler=False), "x.ngfx-gputrace", 10, 5, 4)
+        g = {x["key"]: x for x in t["groups"]}
+        self.assertAlmostEqual(g["pipe 0xaa"]["ms_per_frame"], 0.1)
+        self.assertAlmostEqual(g["op vkCmdCopyBuffer"]["ms_per_frame"], 0.05)
+        self.assertEqual(g["pipe 0xaa"]["sm"], 40.0)
+        self.assertEqual(g["pipe 0xaa"]["stalls"], [])
+        self.assertIsNone(g["pipe 0xaa"]["samples_pct"])
+        self.assertEqual(t["total_samples"], 0)
+        self.assertEqual(t["shaders"], [])
+        self.assertTrue(any("shader profiler" in q for q in t["queries_unanswered"]))
+
+    def test_with_profiler_stalls_and_hot_shaders(self):
+        t = nf.trace_summary(FakeTrace(), "x.ngfx-gputrace", 10, 5, 4)
+        g = {x["key"]: x for x in t["groups"]}
+        self.assertEqual(g["pipe 0xaa"]["stalls"], [("LGSB", 100.0)])
+        # (A tree node without performance data counts nothing and does not fail.)
+        self.assertEqual([s["shader_index"] for s in t["shaders"]], [0, 1])
+        self.assertEqual(t["shaders"][1]["samples_pct"], 0.0)
+
+    def test_a_missing_metric_is_none_not_zero(self):
+        t = nf.trace_summary(FakeTrace(metrics=("GPUTrace.sm__throughput",)), "x.ngfx-gputrace", 10, 5, 4)
+        g = {x["key"]: x for x in t["groups"]}["pipe 0xaa"]
+        self.assertEqual(g["sm"], 40.0)
+        self.assertIsNone(g["dram"])
+        self.assertIsNone(g["warps"])
+        self.assertIsNone(g["pcie_read_mib_per_frame"])
+        self.assertIsNone(g["pcie_write_mib_per_frame"])
+        self.assertIn("dram", t["metrics_missing"])
+        # With the metric there, a measured value (1 MiB over each 50 us sample: 2 MiB in 0-100 us).
+        g = {x["key"]: x for x in nf.trace_summary(FakeTrace(), "x.ngfx-gputrace", 10, 5, 4)["groups"]}["pipe 0xaa"]
+        self.assertEqual(g["dram"], 10.0)
+        self.assertAlmostEqual(g["pcie_read_mib_per_frame"], 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
