@@ -3644,16 +3644,16 @@ impl Reg {
                 }
                 // (By the bytes of its textures used in the last `keep` flips first, those a drain
                 // makes and fills again at their next use, all in the frame after the round, then
-                // the emptiest; `DS_PACE_FIX=0`: the emptiest, as before 2026-12-17. Under the 60
-                // cap a flip of 3 or more vblanks followed 85 % of the rounds, run
-                // 20261217-171623; `exec::pace_fix`.)
-                let by_use = super::exec::pace_fix();
+                // the emptiest; `DS_NATIVE_DRAIN_BY_USE=0`: the emptiest, as before 2026-12-17.
+                // Under the 60 cap a flip of 3 or more vblanks followed 85 % of the rounds, run
+                // 20261217-171623; `exec::drain_by_use`, `drain_key`.)
+                let by_use = super::exec::drain_by_use();
                 let mut in_use: HashMap<u32, u64> = HashMap::default();
                 let mut per: HashMap<u32, (u64, bool)> = HashMap::default();
                 for (k, img) in &self.images {
-                    let used = by_use && self.last_use(k) + keep >= now;
+                    let recent = by_use && self.last_use(k) + keep >= now;
                     for (s, _, size) in img.n.slab_ranges() {
-                        if used {
+                        if recent {
                             *in_use.entry(s).or_insert(0) += size;
                         }
                         let e = per.entry(s).or_insert((0, false));
@@ -3664,7 +3664,7 @@ impl Reg {
                     }
                 }
                 // (Not a slab in system memory, a refusal's: draining it frees no video memory.)
-                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).min_by_key(|(s, (used, _))| (in_use.get(s).copied().unwrap_or(0), *used)).map(|(s, _)| s);
+                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).min_by_key(|(s, (used, _))| drain_key(in_use.get(s).copied().unwrap_or(0), *used)).map(|(s, _)| s);
                 let Some(s) = pick else { return (0, 0) };
                 ex.images.set_draining(Some(s));
                 self.stats.slabs_draining += 1;
@@ -5868,9 +5868,28 @@ fn past_alloc_check() -> bool {
     *ON.get_or_init(|| std::env::var("DS_NATIVE_PAST_ALLOC").ok().as_deref() != Some("0"))
 }
 
+/// The order in which a pressure round picks the slab to drain (`Reg::evict_slabs`), smallest
+/// first: the bytes of its textures used in the last `keep` flips, then the bytes it holds. With
+/// `DS_NATIVE_DRAIN_BY_USE=0` no texture counts as in use, `in_use` is 0 for every slab and the
+/// order is the emptiest first, as before 2026-12-17.
+fn drain_key(in_use: u64, held: u64) -> (u64, u64) {
+    (in_use, held)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drain_key_orders_by_use_then_emptiest() {
+        let pick = |slabs: &[(u32, u64, u64)]| slabs.iter().min_by_key(|(_, u, h)| drain_key(*u, *h)).map(|x| x.0);
+        // The slab with the fewest bytes in use wins over an emptier one whose textures are used.
+        assert_eq!(pick(&[(1, 10 << 20, 20 << 20), (2, 0, 60 << 20), (3, 4 << 20, 8 << 20)]), Some(2));
+        // At equal bytes in use, the emptiest.
+        assert_eq!(pick(&[(1, 0, 50 << 20), (2, 0, 30 << 20), (3, 1, 1 << 20)]), Some(2));
+        // With the policy off nothing counts as in use: the emptiest, the order before 2026-12-17.
+        assert_eq!(pick(&[(1, 0, 20 << 20), (2, 0, 60 << 20), (3, 0, 8 << 20)]), Some(3));
+    }
 
     fn t(width: u32, height: u32, ty: u32, depth: u32, max_mip: u32) -> Tsharp {
         let mut t = Tsharp::decode(&[0; 8]);

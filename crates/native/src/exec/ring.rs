@@ -1,11 +1,11 @@
 //! The records' ring's census (`DS_NATIVE_RING_CENSUS=1`, plan 2 task 4, docs/perf/resultados.md):
 //! each write into the ring (`Exec::ring_put`) by kind of word, compared with the flip before's at
 //! the same place. Its copy to video memory by differences (`DS_NATIVE_RING_DELTA`, the words the
-//! copy already held there left out) was measured and discarded: it took ~2.5 of ~13 MiB a flip
-//! and ~1.7 ms of the GPU's work, but the comparison cost the lister ~5 ms a flip and the frame
-//! ~2.4 ms (runs 20261217-223637 / -224327; local-data/patches/plan2-tarea4-anillo-delta.patch).
-
-use ash::vk;
+//! copy already held there left out) was measured and discarded: it took the copy from 10.0 to
+//! 3.6-3.7 MiB a flip (12.9 to 4.9-5.5 MiB a frame) and ~1.7 ms off the GPU's work, but the
+//! comparison cost the lister ~5-9 ms a flip and the frame 2.4-4.4 ms (pairs -222324 / -222804
+//! and 20261217-224327 / -223637; local-data/patches/plan2-tarea4-anillo-delta.patch, made on
+//! 12835f4c).
 
 /// `DS_NATIVE_RING_CENSUS=1` (diagnosis): what the records' ring holds a flip, by kind of word, and
 /// how much of it is the flip before's at the same place (`Census`).

@@ -102,6 +102,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# (perf-route.py reads the view only with --views: without -RouteViews it was silently ignored.)
+if ($RouteView -and -not $RouteViews) { throw '-RouteView needs -RouteViews (and -Route)' }
 $root = Split-Path -Parent $PSScriptRoot
 $runs = Join-Path $root 'local-data\runs'
 $perfSaves = Join-Path $root 'local-data\perf-saves'

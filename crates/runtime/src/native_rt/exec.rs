@@ -8118,17 +8118,21 @@ static MIRROR_PROPOSED: parking_lot::Mutex<Vec<(u64, Vec<u64>)>> = parking_lot::
 /// results (`Front::begin`).
 static MIRROR_KEPT_OWN: AtomicU64 = AtomicU64::new(0);
 
-/// `DS_PACE_FIX=0` (A/B): under video memory's pressure the slab to drain is the emptiest, as
-/// before 2026-12-17. On (default): the one whose textures used in the last `keep` flips hold
+/// `DS_NATIVE_DRAIN_BY_USE=0` (A/B; `DS_PACE_FIX=0`, its name in plan 2's task 1 and the runs it
+/// cites, is still read when the new name is unset): under video memory's pressure the slab to
+/// drain is the emptiest, as before 2026-12-17. On (default): the one whose textures used in the last `keep` flips hold
 /// the fewest bytes, then the emptiest (`Reg::evict_slabs`): a drain round gives back what is in
 /// use only where no slab is without it, and those textures are made and filled again in the
 /// frame after the round. Under the 60 cap a flip of 3 or more vblanks followed 85 % of the
 /// rounds (run 20261217-171623); with the choice by use, 3 pairs of fixed views 1.4-2.8 ms a flip
 /// shorter and the flips of 3 or more vblanks 241-280 against 389-503 (runs 20261217-180156 to
 /// -182333, docs/perf/resultados.md 2026-12-17).
-pub(crate) fn pace_fix() -> bool {
+pub(crate) fn drain_by_use() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS_PACE_FIX").ok().as_deref().map(str::trim) != Some("0"))
+    *ON.get_or_init(|| {
+        let v = std::env::var("DS_NATIVE_DRAIN_BY_USE").or_else(|_| std::env::var("DS_PACE_FIX")).ok();
+        v.as_deref().map(str::trim) != Some("0")
+    })
 }
 
 /// Every frame drawn: the mirror's pages the walk has not touched for long given back

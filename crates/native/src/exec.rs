@@ -4086,6 +4086,8 @@ impl Exec {
         let item = (at / 4) as u32;
         let (table, groups) = self.crun.as_ref().map(|r| (r.table, r.groups)).ok_or("no run")?;
         if self.ring_census.is_some() {
+            // (Contiguous `[item, k]` pairs: an entry is two dwords, as the unsafe path writes it.)
+            const _: () = assert!(rdna::translate::BATCH_ENTRY_DWORDS == 2);
             let entries: Vec<u32> = (0..gx).flat_map(|k| [item, k]).collect();
             self.ring_put(table, 4 * (rdna::translate::BATCH_ENTRY_DWORDS * groups) as u64, &entries, ring::Put::Table, None);
         } else {
