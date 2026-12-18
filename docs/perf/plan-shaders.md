@@ -75,18 +75,21 @@ Lo que ya se sabe de ellos (plan 1 paso 3 y plan 2 tarea 5, `resultados.md`):
 
 ## Reglas del proyecto
 
-1. **Sin cambio en la imagen que se pretende mostrar** (criterio del usuario, 2026-12-18:
-   diferencias mínimas sí, siempre que no se noten). Dos niveles:
+1. **Cambios visuales razonables, sí; glitches, no** (criterio del usuario, 2026-12-18). Se
+   aceptan cambios visuales siempre que ganen rendimiento o encaminen a ganarlo y no rompan la
+   imagen: nada de parpadeos, manchas, geometría o sombras rotas, ni artefactos en movimiento. Las
+   diferencias pequeñas se anotan en "Diferencias visuales pendientes" (al final) y se arreglan
+   cuando el rendimiento ya esté ganado. Cómo se comprueba:
    - **Cambios que reorganizan sin tocar la aritmética** (saltos, guardas, selects, lecturas
-     adelantadas, registros, constantes plegadas): cada operación de coma flotante sigue igual,
-     así que el resultado debe ser idéntico bit a bit a la traducción actual. Una diferencia aquí es
-     un fallo, no un cambio mínimo, y el bit a bit es la prueba automática que lo caza.
+     adelantadas, registros, constantes plegadas): deberían dar un resultado idéntico bit a bit.
+     Si no lo dan, casi seguro es un fallo de traducción y se investiga antes de seguir: el bit a
+     bit se usa como detector de errores, no como límite de calidad.
    - **Cambios aritméticos** (FMA, orden de sumas, 16 bits, aproximaciones de `rcp`, `sqrt` o
-     `exp`): cambian los últimos bits por fuerza. Se aceptan si la imagen no cambia de forma
-     visible: capturas de las 7 vistas con un umbral de diferencia por píxel, y revisión de bordes,
-     comparaciones (sombras, `discard`), coordenadas de téxel y estabilidad en movimiento (TAA y
-     DLSS acumulan el error). La referencia es la traducción actual, que ya no es bit a bit la
-     PS5 (las funciones aproximadas de NVIDIA y AMD difieren).
+     `exp`): cambian los últimos bits por fuerza. Capturas de las 7 vistas con mapa de diferencias
+     y una secuencia en movimiento (TAA y DLSS acumulan el error). Pasan si no hay glitches. Lo
+     que se note pero no rompa la imagen se apunta como pendiente.
+   - Cambiar la calidad elegida por el usuario (modo de DLSS, texturas) sigue siendo decisión
+     suya.
 2. **Sin cuelgues de GPU.** Ninguna barrera en código divergente. Una forma nueva entra apagada,
    con su variable de entorno, y solo pasa a ser la de por defecto tras las comprobaciones del
    bloque 11.
@@ -307,7 +310,14 @@ Las jornadas son de trabajo autónomo con el PC libre: cada medida en partida oc
 
 - Al cerrar el bloque 3: el margen real que hay y el orden resultante.
 - Si un bloque no llega a su comprobación tras 3 intentos.
-- Si un cambio aritmético deja diferencias visibles, aunque sean pequeñas: se le enseñan las
-  capturas y decide él.
+- Si un cambio que gana rendimiento solo funciona con un glitch: se le enseñan las capturas y
+  decide él.
 - Para la sesión con la app elevada que pide Nsight Graphics (bloque 3).
 - Si hace falta instalar el CUDA Toolkit para `nvdisasm` (bloque 3a).
+
+## Diferencias visuales pendientes
+
+Cambios que quedaron con una diferencia visible pequeña (sin glitch), para arreglar cuando el
+rendimiento esté ganado: cambio, commit, vistas afectadas y cómo se ve.
+
+- (ninguna todavía)
