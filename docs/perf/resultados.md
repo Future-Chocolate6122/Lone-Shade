@@ -2071,3 +2071,49 @@ mueve los fotogramas de 40 ms o más caminando es la presión (456 con 252 s de 
 
 Tests: `-p dsport` 139 pasan, 0 fallan, 5 ignorados (no se tocó `native`);
 `python scripts/test_hold_faults.py`, 4 pasan.
+
+## Modelo de dos caminos, comprobación 2×2 (2026-12-18)
+
+Pregunta: ¿el fotograma lo marcan dos caminos de duración parecida (cadena del port en CPU y
+trabajo de GPU), de modo que recortar uno solo no se nota? Si es así, el recorrido más rápido
+debería acortar el fotograma con la GPU descargada, aunque no lo haga con la GPU normal.
+
+Diseño: binario `b1b90778` más el parche de la tarea 3 del plan 2 rehecho sobre él
+(`local-data/patches/plan2-tarea3-recorrido-y-lister-sobre-b1b90778.patch`, interruptores
+`DS_NATIVE_LEAN_DRAW`, `DS_NATIVE_WALK_SUMS`, `DS_NATIVE_WALK_PREFETCH`, `DS_NATIVE_LIST_REUSE`).
+Factores: GPU (Q = DLSS Calidad, 1708x960; U = DLSS Ultra Rendimiento, 853x480) × parche (0/1).
+Vistas fijas sin límite de fps (`Setting_PC_FrameRateLimit = 2`: duración real del fotograma en la
+rejilla de 240 Hz), texturas reducidas (el Automático nuevo), una sesión de calentamiento
+descartada y 3 rondas con el orden rotado (lista en `local-data/dos-caminos-runs.txt`, todas con
+KEEP; -130650 a -134907). El parche funcionó: recorrido 11,0-12,0 → 9,8-10,0 ms por fotograma.
+
+ms por fotograma (media de las 3 sesiones de cada variante, 1000 / fps de la ventana de la vista):
+
+| Vista | Q0 | Q1 | U0 | U1 | Parche con Q | Parche con U | GPU (U0 − Q0) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v01 | 30,90 | 30,88 | 25,78 | 25,54 | −0,01 | −0,24 | −5,12 |
+| v02 | 24,49 | 24,56 | 19,35 | 19,26 | +0,07 | −0,10 | −5,14 |
+| v06 | 39,26 | 40,17 | 34,11 | 34,26 | +0,91 | +0,15 | −5,15 |
+| v08 | 17,48 | 17,51 | 14,80 | 14,77 | +0,03 | −0,02 | −2,68 |
+| v10 | 21,18 | 20,93 | 17,67 | 17,57 | −0,25 | −0,10 | −3,50 |
+| v13 | 18,93 | 18,86 | 15,71 | 15,70 | −0,07 | −0,02 | −3,21 |
+| v15 | 23,29 | 23,14 | 20,34 | 20,13 | −0,16 | −0,21 | −2,95 |
+| Media | 25,08 | 25,15 | 21,11 | 21,03 | +0,08 | −0,08 | −3,97 |
+
+Entre rondas, la media de cada variante varía ±0,15 ms. En un vblank: Q 58,6-61,3 %, U 73,6-75,5 %.
+
+- **El modelo de dos caminos iguales no se sostiene.** Descargar la GPU acorta el fotograma
+  ~4 ms de media y ~5 ms en las vistas pesadas (v01, v02, v06): hoy el trabajo de GPU que
+  depende de la resolución sí está en el camino crítico. La conclusión antigua "con la GPU
+  descargada no pasa de ~42 fps" era de antes de la 0.2.3 y de las mejoras de VRAM: hoy, sin
+  límite, U da ~47 fps de media, y v08 y v13 bajan de 16,7 ms (60 reales).
+- **El recorrido no está en el camino crítico, ni con la GPU descargada:** 1,2 ms menos de
+  recorrido no cambian el fotograma (−0,08 ms con U, dentro del ruido). Que retrasarlo lo alargue
+  (pendiente ~0,47) solo dice que tiene poco margen, no que acelerarlo gane. Línea descartada.
+- Con U el fotograma sigue en ~21 ms (34 en v06). Qué lo marca ahí no está medido: el lister,
+  el trabajo de GPU que no depende de la resolución (el del port, ~5 ms, el cómputo del juego,
+  DLSS) o la CPU del propio juego.
+
+Consecuencias: repartir el lister entre hilos queda en espera hasta saber si el lister marca el
+fotograma con la GPU descargada. La palanca medida más grande es el trabajo de GPU de los draws
+a la resolución de render (~4-5 ms entre Calidad y Ultra Rendimiento).
