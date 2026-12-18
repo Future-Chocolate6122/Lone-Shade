@@ -61,6 +61,9 @@ hecho sobre 12835f4c, no aplica directamente sobre HEAD). Del plan 1: `plan1-pas
 - `DS_NATIVE_HOLD_FAULT_LOG=1` y `scripts/hold-faults.py`: fallos en páginas retenidas cruzados con
   los tirones.
 - `scripts/ngfx-frame.py`: lee una traza de GPU Trace por rangos (`perf-run.ps1 -Ngfx`).
+- `scripts/gprof-tail.py <run>...`: la cola del fotograma (tras la última espera de la GPU, antes
+  y después de DLSS) y el arranque del siguiente hasta la etiqueta del culling, con los perfiles
+  de GPU del port (`-RouteControl "<vista>:native gpuprofile"`, `DS_NATIVE_GPROF_FLIPS=4`).
 - `perf-run.ps1 -RouteView <n>` (con `-RouteViews`) y `-RouteDwell`: una sola vista, larga.
 
 ## Candidatos abiertos

@@ -2149,3 +2149,91 @@ Ultra Rendimiento (-142138), `timeline-stats.py`, medianas de 203 fotogramas:
 Orden que sale de aquí: (1) trabajo de GPU dependiente de la resolución, que hoy marca la cola
 del fotograma; (2) después, la latencia de la última entrega en el port (~4,5 ms) y si el port le
 quita CPU al juego mientras produce la parte 2 (~7,3 ms).
+
+## La cola del fotograma: qué trabajo de GPU crece con la resolución (2026-12-18)
+
+Perfil de GPU del port (`native gpuprofile`, 4 flips, `DS_NATIVE_GPROF_FLIPS=4`) en las 7 vistas,
+sin límite, DLSS Calidad (-184602, -185956) frente a Ultra Rendimiento (-185235, -185606), en
+orden Q, U, U, Q. Lista en `local-data/gprof-qu-runs.txt`. El perfil pone una marca de tiempo tras
+cada orden y alarga el fotograma (~28 ms por flip en Calidad frente a ~25 sin perfil): sus ms
+valen para comparar, no como absolutos.
+
+**Por tipo** (ms por flip, media de las 7 vistas y de las dos sesiones de cada calidad):
+
+| Tipo | Calidad | Ultra Rendimiento | Diferencia |
+| --- | --- | --- | --- |
+| Dispatches | 8,18 | 5,34 | +2,84 |
+| Draws | 2,67 | 2,04 | +0,63 |
+| Barreras | 1,95 | 1,60 | +0,36 |
+| DLSS (ganchos: evaluación `0xa1` y composición `0xa4`) | 1,82 | 1,88 | −0,05 |
+| Subidas y copias de importaciones | 1,32 | 1,34 | −0,03 |
+| Recogidas | 1,10 | 1,14 | −0,04 |
+| Guarda | 0,36 | 0,36 | 0 |
+
+- Lo que crece con los píxeles es el trabajo de los shaders del juego. Lo del port y DLSS no
+  cambia.
+- Los que más crecen son los cómputos caros del catálogo del plan 1, ×3-4 de Calidad a Ultra
+  Rendimiento (4 veces menos píxeles):
+  - `b65ee39a31c6fa92`: 1,00 a 0,29 ms;
+  - `61c638df4c69edb5`: 0,65 a 0,17;
+  - `cb83739fea041817`: 0,62 a 0,20;
+  - `923c122b30d4a7d1`: 0,27 a 0,08;
+  - `52d0f685f98e5777`: 0,21 a 0,07;
+  - unos 25 programas más pequeños.
+- `7761ec896045ec47` (0,45 / 0,42) no depende de la resolución.
+- Los 30 que más crecen suman 3,1 de los 3,5 ms de diferencia.
+
+**Dónde caen: la cola del fotograma.** Script nuevo `scripts/gprof-tail.py <run>...`. Toma el
+trabajo de GPU desde la última espera larga (≥ 0,3 ms en el inicio de un búfer de órdenes)
+hasta la marca del flip, en los 42 flips de cada calidad:
+
+| Tramo (ms por flip, con perfil) | Calidad | Ultra Rendimiento |
+| --- | --- | --- |
+| Cola entera tras la última espera | 9,86 | 6,61 |
+| … hasta DLSS: iluminación y posproceso del juego | 6,91 | 3,76 |
+| … DLSS | 1,58 | 1,63 |
+| … de DLSS al flip: interfaz y composición | 1,38 | 1,22 |
+| Espera de la GPU justo antes de la cola | 0,78 | 0,88 |
+
+- La cola tiene todos los cómputos que crecen con la resolución. Antes de DLSS hay 5,3 ms de
+  dispatches, 0,57 de barreras, 0,44 de subidas y 0,38 de draws.
+- Es la misma cola que `rec_to_done_ms` de las líneas temporales: 7,75 / 4,73 ms sin perfil.
+- Entre las subidas de la cola hay copias de importaciones de 3-9 MiB por flip del montón de GPU
+  del juego (`Default TaggedArena (GPU)`), de 0,2-0,9 ms cada una. Una de 3,4 MiB va justo antes
+  de `cb83739fea041817` (0,55 ms).
+
+**El arranque del fotograma siguiente.** El culling del fotograma N+1 (colas de cómputo
+0x48/0x50/0x20/0x28) espera a la etiqueta de fin de fotograma de N (0x1041757e00/e20, con su
+contador). El ejecutor la ve cumplida en cuanto graba el final de N y graba el arranque de N+1
+justo detrás, en la misma cola de Vulkan. Así ese arranque espera en la GPU a toda la cola de N.
+Desde el flip hasta la etiqueta del culling que espera la CPU (0x1016fff180 o 0x135b2fef00,
+alternas, ~240 marcas después):
+
+| Calidad | Ultra Rendimiento |
+| --- | --- |
+| Trabajo 1,39 ms, espera 0,28 ms | Trabajo 1,50 ms, espera 0,43 ms |
+
+En Calidad, 0,49 ms son subidas, 0,34 recogidas y solo 0,42 dispatches del culling.
+
+**Lo que esto dice del camino crítico** (Calidad, ms reales aproximados):
+1. Arranque hasta la etiqueta del culling: ~1,4.
+2. El juego produce la parte 2: ~7,5.
+3. Espera de la GPU al port en la última entrega: ~0,8. La latencia del port, ~3,7 ms, queda casi
+   toda tapada por el trabajo que la GPU ya tiene.
+4. Cola de GPU: ~7,75. Dentro, shaders del juego ~4,3, DLSS ~1,5, interfaz ~0,5, barreras y
+   subidas ~1.
+
+- Acortar la latencia del port solo gana hasta ~0,8 ms en Calidad (~0,9 en Ultra Rendimiento).
+  Rebaja la prioridad de un lister repartido entre hilos.
+- Los cómputos que crecen con la resolución son el trabajo ya catalogado en el plan 1 y en la
+  tarea 5 del plan 2. Allí ninguna forma de traducción ganó: las formas por defecto son las
+  mejores, el lockstep tiene una cota de ~0,6 ms y no hay derroche evidente. Esta medida no
+  cambia esa conclusión. Sí cambia su peso: están en el camino crítico, así que cada ms que se les
+  quite acorta el fotograma casi entero.
+- La palanca mayor no es un shader: es la serie "cola de N → arranque de N+1". El arranque de N+1
+  ya está grabado mientras la GPU hace la cola de N, pero espera la etiqueta de fin de fotograma
+  que pide el juego. Si pudiera ir en paralelo, el fotograma pasaría a depender del trabajo total
+  de la GPU (~19 ms en Calidad, ~15,4 en Ultra Rendimiento) en lugar de la serie (~22,7 / ~20,2).
+  Eso pide saber qué protege esa espera: si el arranque de N+1 escribe algo que la cola de N lee.
+  El juego alterna dos estructuras por fotograma (las dos etiquetas del culling), una pista de
+  que sus datos por fotograma van por duplicado.
