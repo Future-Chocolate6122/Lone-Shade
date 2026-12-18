@@ -54,8 +54,10 @@ Lo que ya se sabe de ellos (plan 1 paso 3 y plan 2 tarea 5, `resultados.md`):
 - **Formas probadas:** de las de hoy (`now2`, `nonest`, `nogroups`, `nolean`, `smemwide`,
   `noguards`) ninguna gana. `noguards` da ~0,1 ms en dos programas. Sin lockstep sería ~0,6 ms en
   cinco programas, pero no es correcto tal como está.
-- **Una regla que no se toca:** las multiplicaciones y sumas llevan `NoContraction` (sin FMA)
-  porque fusionarlas cambia los téxeles elegidos en los bordes. Cuesta ~4 % del binario.
+- **FMA:** las multiplicaciones y sumas llevan `NoContraction` (sin FMA) porque fusionarlas
+  todas cambiaba los téxeles elegidos en los bordes. Cuesta ~4 % del binario en `b65ee39a`. Con
+  el criterio de la regla 1, una FMA selectiva (solo en cálculos que no acaben en coordenadas,
+  índices ni comparaciones) es candidata del bloque 4.
 - **Draws:** sus shaders (vértices y píxeles) no se han analizado nunca.
 
 ## Meta y techo realista
@@ -73,9 +75,18 @@ Lo que ya se sabe de ellos (plan 1 paso 3 y plan 2 tarea 5, `resultados.md`):
 
 ## Reglas del proyecto
 
-1. **Sin cambio visual.** Cada cambio de traducción da el mismo resultado bit a bit que la
-   traducción actual en sus salidas (bloque 2), o capturas iguales en las 7 vistas cuando la
-   comparación bit a bit no sea posible. `NoContraction` se mantiene.
+1. **Sin cambio en la imagen que se pretende mostrar** (criterio del usuario, 2026-12-18:
+   diferencias mínimas sí, siempre que no se noten). Dos niveles:
+   - **Cambios que reorganizan sin tocar la aritmética** (saltos, guardas, selects, lecturas
+     adelantadas, registros, constantes plegadas): cada operación de coma flotante sigue igual,
+     así que el resultado debe ser idéntico bit a bit a la traducción actual. Una diferencia aquí es
+     un fallo, no un cambio mínimo, y el bit a bit es la prueba automática que lo caza.
+   - **Cambios aritméticos** (FMA, orden de sumas, 16 bits, aproximaciones de `rcp`, `sqrt` o
+     `exp`): cambian los últimos bits por fuerza. Se aceptan si la imagen no cambia de forma
+     visible: capturas de las 7 vistas con un umbral de diferencia por píxel, y revisión de bordes,
+     comparaciones (sombras, `discard`), coordenadas de téxel y estabilidad en movimiento (TAA y
+     DLSS acumulan el error). La referencia es la traducción actual, que ya no es bit a bit la
+     PS5 (las funciones aproximadas de NVIDIA y AMD difieren).
 2. **Sin cuelgues de GPU.** Ninguna barrera en código divergente. Una forma nueva entra apagada,
    con su variable de entorno, y solo pasa a ser la de por defecto tras las comprobaciones del
    bloque 11.
@@ -131,7 +142,9 @@ deja dos formas de medir mucho más rápidas.
   También con el intérprete (`rdna::emu`) donde lo admita.
 - [ ] **2b. Comparación en partida.** Capturas de las 7 vistas con la forma nueva frente a la de
   por defecto (`-RouteShots`, el comparador de `perf-report.py`), para lo que el banco no cubra
-  (draws, programas encadenados).
+  (draws, programas encadenados) y para los cambios aritméticos: diferencia por píxel (máxima y
+  porcentaje de píxeles que cambian), un mapa de diferencias para revisar bordes y sombras, y una
+  secuencia en movimiento para TAA y DLSS.
 - **Comprobación:**
   - una forma que se sabe correcta (`noguards`) da salidas idénticas;
   - una que se sabe aproximada (`nolock` en `923c122b`, que avisa de lecturas entre mitades de
@@ -177,6 +190,9 @@ tabla del bloque 3. Ejemplos a confirmar con los datos:
 - copias de valores que el driver no elimina;
 - cálculos de dirección repetidos.
 
+- [ ] **FMA selectiva:** fusionar multiplicación y suma solo donde el valor no llegue a una
+  coordenada, un índice o una comparación (análisis de usos en el traductor). Nivel aritmético de
+  la regla 1.
 - [ ] Por cada clase:
   1. la nueva traducción;
   2. una prueba unitaria en `rdna` con el resultado exacto;
@@ -291,7 +307,7 @@ Las jornadas son de trabajo autónomo con el PC libre: cada medida en partida oc
 
 - Al cerrar el bloque 3: el margen real que hay y el orden resultante.
 - Si un bloque no llega a su comprobación tras 3 intentos.
-- Si un cambio necesita cambiar la imagen para ganar (por ejemplo, permitir FMA): es decisión
-  suya y no se aplica sin ella.
+- Si un cambio aritmético deja diferencias visibles, aunque sean pequeñas: se le enseñan las
+  capturas y decide él.
 - Para la sesión con la app elevada que pide Nsight Graphics (bloque 3).
 - Si hace falta instalar el CUDA Toolkit para `nvdisasm` (bloque 3a).
