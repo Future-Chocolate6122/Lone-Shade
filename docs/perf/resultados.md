@@ -2350,3 +2350,85 @@ De la biblioteca de shaders del juego (`native-compile --find ""`):
 | `3dfa62e0bca80b80` | TAA del juego (`temporalaa`) |
 | `3b31ceed6871c6c3` (draw) | composición de la interfaz (`shaderuicompose`) |
 | `8c3e2137be9ee141` (draw) | material PBR de la geometría |
+
+## Proyecto de shaders, fase 1: lo que costaba la traducción (2026-12-19)
+
+### Interruptores de precisión, con el A/B en sesión
+
+ms de GPU por fotograma frente al control, media de 7 vistas (-232547, -000218):
+
+| Cambio | Suma de los 9 programas | Resultado |
+| --- | --- | --- |
+| FMA (sin `NoContraction`) | −0,13 | aceptado en cómputo y píxeles |
+| Sin conservar NaN | 0,00 | descartado: no cuesta nada |
+| Sin guardas por carril (`noguards`) | −0,13 (empeora el TAA: +0,018) | no hace falta: por carril no las hay |
+| Recíprocos y raíces aproximados (`roots`) | +0,06 | descartado: el driver ya usa la forma corta |
+| Sin lockstep (`nolock`) en todos | −0,57 | con glitch; ver abajo |
+
+FMA no se aplica a los vértices: dos pases pueden colocar el mismo vértice con programas distintos
+y a dos profundidades.
+
+### Por carril sin glitch
+
+`nolock` en la niebla (`cb83739fea041817`) quitaba la niebla de una franja en el borde derecho. La
+causa: el compilador del juego reduce un valor en toda la ola (OR, mínimo o máximo), con todos los
+carriles encendidos, y lee el resultado en los carriles 31 y 63. Traducido por carril, el que ya
+salió del código (fuera de la imagen) no está y se leía 0: el grupo entero perdía sus luces.
+
+- Arreglo (`crates/rdna/src/translate/reduce.rs`): el patrón se reconoce y se emite una sola
+  reducción de subgrupo sobre los carriles presentes. Cada mitad de la ola hace la suya, que es lo
+  que el programa comprueba después carril a carril.
+- La LDS que solo guarda registros (`ds_write_addtid`) pasa a ser privada de cada invocación.
+- Regla automática, `rdna::translate::per_lane_exact`: solo pasan los programas que dan lo mismo.
+  157 de los 8.921 de cómputo de la biblioteca (`native-compile --per-lane` da el motivo de los
+  demás). Pasan los dos de iluminación, los dos de GI, la niebla y las sondas.
+- No pasan `923c122b30d4a7d1` y `52d0f685f98e5777`: se pasan listas de luces entre carriles por la
+  LDS. Por carril ganarían ~0,11 y ~0,04 ms, pero con carreras.
+
+### El registro de cada orden como búfer uniforme
+
+`native-gpu pipe-stats --code` y `scripts/sass.py` sacan el código máquina de un programa de la
+caché del driver, sin Nsight ni la app elevada. En `a91aab21188b3a2a`, 220 de ~3.060 instrucciones
+eran lecturas sueltas de constantes de la memoria de vídeo, cada una con su dirección y su
+comprobación de límites. El registro de cada orden (datos del programa, constantes, descriptores)
+se leía del anillo como búfer de almacenamiento.
+
+- Ahora se enlaza en cada dispatch y en cada draw como búfer uniforme con desplazamiento dinámico
+  (`exec::record_ubo`). NVIDIA lee esas palabras como operandos.
+- Quedan fuera las series de dispatches agrupados y los draws unidos con tabla: leen varios
+  registros en una orden.
+
+Los tres cambios juntos (-004052, A/B en sesión): −41 y −57 % los dos de GI, −47 % la niebla,
+−19 % las sondas, −13 y −18 % los de iluminación. Unos −1,07 ms en los diez programas.
+`scripts/glitch-check.py`: ninguna alarma en 6 vistas, tampoco en el A/A.
+
+Cuidado al medir: las formas desagrupan las series. `70a0b2657f6ae89e` (culling, ~130 dispatches)
+pasó de 0,24 a 17,9 ms al incluirlo en `DS_NATIVE_FORM_PROGS`.
+
+### Por defecto en NVIDIA, sesiones completas
+
+`DS_NATIVE_UBO`, `DS_NATIVE_LANES` y `DS_NATIVE_FMA` (`=0` los quita). La preparación de shaders
+se repite una vez (~23 min en frío en este PC).
+
+Tres parejas alternadas en cada ruta, DLSS Calidad, límite 2 (sin límite). Listas en
+`local-data/fase1-runs.txt` y `fase1-walk-runs.txt`. V: sin los tres cambios; N: con ellos.
+
+| | V | N |
+| --- | --- | --- |
+| Vistas: fps (fotogramas / tiempo) | 40,1 | 42,5 |
+| Vistas: fotograma medio | 24,96 ms | 23,56 ms |
+| Vistas: p99 medio | 37,0 ms | 36,0 ms |
+| Caminando: fps | 44,6 | 47,6 |
+| Caminando: fotograma medio | 22,42 ms | 21,03 ms |
+| Caminando: p99 medio | 46,9 ms | 41,4 ms |
+
+- Las seis parejas mejoran: −1,0 a −2,0 ms en vistas, −0,6 a −2,4 caminando.
+- Cola del fotograma (`gprof-tail.py`, dos sesiones de cada): 9,88 a 8,50 ms con perfil. Dispatches
+  5,51 a 4,32; draws 0,93 a 0,82. El arranque del fotograma siguiente, 1,56 a 1,32.
+- Capturas: N y V difieren lo mismo que dos sesiones iguales entre sí; ni puntos sueltos ni colores
+  nuevos. Ningún `DEVICE_LOST`, cierre ni fallo de DLSS en las 6 sesiones N.
+- Un parón de 3,6 s en una sesión N (-020749, tramo 22), el único de más de 1,5 s en 38 sesiones
+  caminando. Todo estaba ocioso (GPU, ejecutor, sin pipelines en marcha) y coincide con un
+  mantenimiento de Windows (Service Control Manager, 02:13:16 a 02:13:46). Causa probable, no
+  demostrada: vigilar si vuelve.
+- Sin probar: una sesión con la caché de pipelines vacía, otras zonas del juego y otras tarjetas.

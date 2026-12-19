@@ -1,6 +1,6 @@
 # Proyecto: shaders traducidos más rápidos (2026-12-18, reformulado)
 
-> Estado: **preparado, sin empezar.** Se empieza con la orden del usuario. Se ejecuta por fases y
+> Estado: **en marcha** desde el 2026-12-18 (orden del usuario). Fases 0 y 1 hechas. Se ejecuta por fases y
 > en orden. Cada fase acaba en una comprobación que decide si se sigue, se reordena o se para. Los
 > pasos usan casillas (`- [ ]`).
 
@@ -122,7 +122,7 @@ reordenar la 4 y la 5.
 
 ### Fase 0: el banco de pruebas mínimo
 
-- [ ] **0a. A/B dentro de una sesión.**
+- [x] **0a. A/B dentro de una sesión.**
   - Un temporizador solo para los programas listados (`DS_NATIVE_PROG_TIMER=<hash>+…`): dos
     marcas de tiempo alrededor de cada dispatch suyo, sin el coste del perfil completo.
   - La forma se alterna cada flip (mecanismo de formas existente: `DS_NATIVE_FORMS`,
@@ -133,7 +133,7 @@ reordenar la 4 y la 5.
     emparejada.
   - Comprobación: un A/A (control contra control) da menos de 0,01 ms por programa, y repetir
     `noguards` en `b65ee39a` da ~−0,06 ms como en el plan 1.
-- [ ] **0b. Detector de glitches.**
+- [x] **0b. Detector de glitches.**
   - Capturas de las 7 vistas (`-RouteShots`) y, nuevo, una secuencia en movimiento: un giro de
     cámara grabado en cada vista, una captura cada pocos fotogramas, y un tramo de la ruta
     caminando.
@@ -146,7 +146,7 @@ reordenar la 4 y la 5.
   - Comprobación: dos sesiones de control no dan alarmas; una forma con un fallo conocido sí.
     Para ese fallo conocido se usa el TAA sin conservar NaN, o `nolock` en el programa de
     luminancia, que se sabe que hacía saltar la exposición.
-- [ ] **0c. Qué pase del juego es cada programa caro.** Por el archivo de la biblioteca de shaders
+- [x] **0c. Qué pase del juego es cada programa caro.** Por el archivo de la biblioteca de shaders
   de donde sale cada programa y, si no basta, apagando opciones del juego (fase 2) y viendo qué
   programa desaparece del perfil. Sirve para saber qué glitch buscar y qué opción del juego toca a
   cada programa.
@@ -156,22 +156,22 @@ reordenar la 4 y la 5.
 Cada punto es un interruptor (existente o de pocas líneas) y pasa por el protocolo. Juntos dan en
 pocos días la primera cota de cuánto rinde relajar la exactitud.
 
-- [ ] **1a. FMA en todo** (sin `NoContraction`, interruptor nuevo `DS_NATIVE_FMA=1`). Glitch a
+- [x] (Aceptado en cómputo y píxeles.) **1a. FMA en todo** (sin `NoContraction`, interruptor nuevo `DS_NATIVE_FMA=1`). Glitch a
   vigilar: los téxeles elegidos en los bordes (el motivo original). Si sale glitch, **1a'**: FMA
   solo donde el valor no acaba en una coordenada, un índice o una comparación (análisis de usos en
   el traductor).
-- [ ] **1b. Sin conservar NaN e infinito** (`DS_NATIVE_NAN_PRESERVE=0`, ya existe). Glitch a
+- [x] (Descartado: 0 ms.) **1b. Sin conservar NaN e infinito** (`DS_NATIVE_NAN_PRESERVE=0`, ya existe). Glitch a
   vigilar: píxeles NaN que se propagan (el juego crea y prueba NaN).
-- [ ] **1c. Sin lockstep por programa** (forma `nolock` en los programas que hoy solo avisan de
+- [x] (Aceptado con la reducción exacta, 157 programas por regla.) **1c. Sin lockstep por programa** (forma `nolock` en los programas que hoy solo avisan de
   aproximaciones: `cb83739f`, `923c122b`, `61c638df`, `52d0f685`, `b65ee39a`). Cota medida:
   ~0,65 ms. Glitch a vigilar: la exposición (la reducción de luminancia) y los programas que
   intercambian datos por LDS.
-- [ ] **1d. Sin guardas por carril**, por programa: la forma `noguards` ya existe; el interruptor
+- [x] (Innecesario: por carril no hay guardas que quitar.) **1d. Sin guardas por carril**, por programa: la forma `noguards` ya existe; el interruptor
   global quedó como parche, `local-data/patches/plan3-lane-guards.patch`. ~0,1 ms medido. Global
   empeoró `70a0b2657f6ae89e`, así que va programa a programa.
-- [ ] **1e. Media precisión** (16 bits, `RelaxedPrecision`) en los pases de posproceso que la fase
+- [ ] (Sin probar: en NVIDIA `RelaxedPrecision` no cambia nada, harían falta tipos de 16 bits.) **1e. Media precisión** (16 bits, `RelaxedPrecision`) en los pases de posproceso que la fase
   0c identifique como de color (no en profundidad, coordenadas ni índices). Interruptor nuevo.
-- [ ] **1f. Funciones aproximadas más rápidas:** comprobar si `v_rcp`, `v_rsq`, `v_sqrt` y
+- [x] (Descartado: el driver ya usa la forma corta.) **1f. Funciones aproximadas más rápidas:** comprobar si `v_rcp`, `v_rsq`, `v_sqrt` y
   `v_exp` se traducen con la versión exacta de GLSL y si la nativa aproximada de NVIDIA ahorra
   instrucciones (`pipe-stats`).
 - **Comprobación de fase:** suma de lo aceptado (acumulado, paso 3). Si las cotas rápidas dan
@@ -195,6 +195,8 @@ ejecutable, `DS_CONVARS=nombre=valor` las fija, la orden de control `convars` la
 Con la app elevada y Nsight Graphics (perfilador de shaders por `ngfx-mcp.exe`, ya usado en el
 plan 2), sobre los programas ya con lo aceptado en las fases 1-2:
 - [ ] **3a. Coste por instrucción del juego.**
+  - Adelantado: `scripts/sass.py <hash> <forma>` da el código máquina de un programa sin Nsight, de
+    la caché del driver. Lo que sigue solo hace falta para los motivos de parada.
   - Muestras y motivos de parada por línea de SPIR-V. Con `--lines`, cada `OpLine` nombra la
     instrucción del juego de la que sale.
   - Si el servidor da el código máquina por línea, también. Si no, `nvdisasm` sobre el
@@ -229,6 +231,9 @@ Candidatos, en el orden que dé la tabla:
   - censo de qué entradas de cada programa caro no cambian en una sesión;
   - variante con ellas como constantes, con una guarda que vuelve a la genérica si una cambia;
   - compilación en segundo plano (pipelines precompiladas, `pbin`), sin tirones.
+- [x] **4f. El registro de cada orden como búfer uniforme** (salió de la primera lectura del código
+  máquina): hecho en dispatches y draws sueltos. Queda para las series agrupadas
+  (`Spec::sgpr_ubo` 3, una ventana del anillo) y los draws unidos con tabla.
 - **Herramienta opcional:** si los cambios estructurales necesitan comprobar el bit a bit con
   rapidez, se hace aquí el banco fuera del juego: `native replay` y `native-gpu replay-check`
   ampliados para capturar imágenes, y `replay-bench` con repeticiones.

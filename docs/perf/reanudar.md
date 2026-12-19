@@ -4,6 +4,13 @@ Estado al parar (2026-12-18, tras el plan 2 y su revisión final). Rama `perf/he
 `C:\dev\Regaliant\src`, sin subir. Base: v0.2.3 de upstream fusionada; el proyecto sigue su propio
 camino.
 
+**Actualización (2026-12-19):** proyecto de shaders (`plan-shaders.md`) en marcha, fases 0 y 1
+cerradas: +2,4 fps en vistas y +3,0 caminando, los primeros de un cambio a bajo nivel. Siguiente: la
+lectura del código máquina (`scripts/sass.py`) para lo que queda de la fase 4, empezando por las
+series de dispatches agrupados y los draws unidos (siguen leyendo el anillo como almacenamiento) y
+por `b65ee39a31c6fa92`. Para medir un cambio de shader: `DS_NATIVE_FORMS` con
+`DS_NATIVE_FORM_ALT` y `DS_NATIVE_PROG_TIMER`, `scripts/prog-ab.py` y `scripts/glitch-check.py`.
+
 ## Antes de empezar
 
 1. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el

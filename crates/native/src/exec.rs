@@ -573,7 +573,7 @@ pub(crate) const GFX_UBO_RANGE: u64 = 4 * rdna::translate::SGPR_UBO_MAX_DWORDS a
 /// translates as AMD's cards do); written once a key. Beside it `<kind><key>.prog` names the
 /// title's program it was made from (the hash GPU profiles show) and its disassembly, a line an
 /// instruction: what a profile's costliest program does, next to its translation.
-fn spv_dump(kind: char, key: u64, code: &[u32], hash: u64, insts: &[rdna::Inst]) {
+fn spv_dump(kind: char, key: u64, code: &[u32], hash: u64, insts: &[rdna::Inst], spec: &rdna::translate::Spec) {
     static DIR: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let Some(dir) = DIR.get_or_init(|| std::env::var_os("DS_NATIVE_SPV_DUMP").map(std::path::PathBuf::from).filter(|d| std::fs::create_dir_all(d).is_ok())) else { return };
     let path = dir.join(format!("{kind}{key:016x}.spv"));
@@ -586,6 +586,8 @@ fn spv_dump(kind: char, key: u64, code: &[u32], hash: u64, insts: &[rdna::Inst])
             t.push('\n');
         }
         let _ = std::fs::write(dir.join(format!("{kind}{key:016x}.prog")), t);
+        // (Its spec, for the offline tools' `--spec`: the variant play runs, `scripts/sass.py`.)
+        let _ = std::fs::write(dir.join(format!("{hash:016x}-{key:016x}.spec")), spec.to_words());
     }
 }
 
@@ -664,7 +666,7 @@ pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], p
                     k.u64(b.descriptor_type.as_raw() as u64);
                 }
                 k.u64(crate::gpu::PUSH_BYTES as u64);
-                spv_dump('c', k.get(), &code, hash, insts);
+                spv_dump('c', k.get(), &code, hash, insts, spec);
                 s.make(d, 'c', k.get(), &|cache, flags| {
                     let mut i = info[0];
                     i.flags = flags;
