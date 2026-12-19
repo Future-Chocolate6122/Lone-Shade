@@ -2659,3 +2659,47 @@ Desde 840 se ven dos detalles: un fuego lejano sin su pedestal (v06) y un hueco 
 
 Caminando, tres parejas alternadas (`local-data/far-runs.txt`): 51,4, 51,0 y 52,2 fps como el juego;
 52,5, 51,0 y 52,1 con 780. No se separan. Sin errores del port.
+
+### Qué frena las vistas lejanas, ya con 780 (2026-12-19)
+
+Líneas temporales de v06 (-195837) y v01 (-200100), 59 fotogramas cada una, ms por fotograma
+(medianas):
+
+| | v06 | v01 |
+| --- | --- | --- |
+| Fotograma | 32,7 | 26,6 |
+| GPU parada | 15,2 | 10,8 |
+| ... esperando al port | 9,5 (recorrido 5,1) | 6,2 (recorrido 0) |
+| ... con trabajo ya enviado | 4,3 | 3,8 |
+| ... esperando al juego | 0,9 | 0,4 |
+
+v06 lleva 16.272 draws por fotograma en el recorrido (18,4 ms), 8.348 tras unirlos y 6.731
+dispatches. Acelerar solo el recorrido no acortaba v06 (2×2 del 2026-12-18); menos objetos sí.
+
+Opciones de culling del juego, 7 vistas en sesión (-200321):
+
+| Opción | Media | v01 | v02 | v06 | v08 | v10 | v13 | v15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `doIndexBufferCulling=0` | −0,81 | −2,72 | +0,32 | −1,75 | −0,68 | +1,07 | −1,00 | −0,95 |
+| la misma y la de las sombras | −0,81 | −2,88 | +0,25 | −1,62 | −0,60 | +1,08 | −0,90 | −1,00 |
+| `doSunShadowIndexBufferCulling=0` | +0,03 | | | | | | | |
+| `cullZeroIndexIndirectCalls=1` | +0,20 | +0,90 | +0,03 | +0,12 | +0,03 | +0,12 | +0,03 | +0,15 |
+
+**`doIndexBufferCulling=0` por defecto** (`DS_INDEX_CULL=1` como el juego). Solo quita triángulos que
+no se ven. Medido otra vez porque el port ha cambiado desde la fase 1c:
+
+| Vistas, una sesión cada una | v01 | v02 | v06 | v08 | v10 | v13 | v15 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Con el recorte (-202023), ms | 25,39 | 20,12 | 32,95 | 15,96 | 19,38 | 16,94 | 20,45 |
+| Sin él (-202358), ms | 25,20 | 20,08 | 32,29 | 15,30 | 18,83 | 16,58 | 20,44 |
+
+| Caminando, tres parejas (`local-data/ic-runs.txt`) | Con el recorte | Sin él |
+| --- | --- | --- |
+| Fotogramas a 60 fps (%) | 50,6 / 60,1 / 44,6 | 63,9 / 66,7 / 59,7 |
+| fps | 52,0 / 54,0 / 51,3 | 53,6 / 54,1 / 53,2 |
+| Fotogramas de menos de 25 ms (%) | 91,1 / 95,1 / 92,4 | 91,6 / 86,1 / 90,3 |
+| Tirones | 57 / 58 / 61 | 84 / 79 / 67 |
+
+Suben los tirones contados: la cuenta es relativa a la mediana, que baja, pero también hay algún
+fotograma más por encima de 25 ms. Pendiente de mirar. Al cambiar la opción en sesión v10 empeoraba
+(+1,07) y v01 ganaba 2,7; entre sesiones no: los cambios en caliente de esta opción no son fiables.

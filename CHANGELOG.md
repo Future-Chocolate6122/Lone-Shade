@@ -4,6 +4,8 @@
 
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- The game's removal of hidden triangles before drawing is off: it cost more than it saved on PC. More
+  frames hold 60 fps walking in 1-1 (52 to 63 %), with the same picture.
 - Views over long distances run faster: far objects drop to simpler models a little sooner, with the
   light and shadows as they were. In 1-1's slowest view, about 3 ms less a frame.
 - Light that bounces off walls is now updated every other frame: about 0.4 ms less a frame standing

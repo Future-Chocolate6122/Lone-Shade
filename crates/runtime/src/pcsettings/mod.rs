@@ -442,6 +442,11 @@ pub fn apply() {
     // in every frame: +9% at the slowest spot, 16 of 16 pairs (NATIVE-FINDINGS.md 2026-12-16).
     // `DS_COUNT_STOP=1`: the title's own.)
     convar::want("cullZeroIndexIndirectCalls", (std::env::var("DS_COUNT_STOP").ok().as_deref() != Some("1")).then_some(0));
+    // (The passes that compact each item's indices before its draw: they only leave out triangles
+    // that do not show, and cost more here than they save. Without them the frames that hold
+    // 60 fps walking 1-1 go from 52 to 63 %, three pairs, and no fixed view is slower
+    // (docs/perf/resultados.md, 2026-12-19). `DS_INDEX_CULL=1`: the title's own.)
+    convar::want("doIndexBufferCulling", (std::env::var("DS_INDEX_CULL").ok().as_deref() != Some("1")).then_some(0));
     convar::want("r_bloomEnable", (get("Bloom") == Some(0)).then_some(0));
     let vignette_off = get("Vignette") == Some(0);
     convar::want("r_vignetteOverrideEnable", vignette_off.then_some(1));
