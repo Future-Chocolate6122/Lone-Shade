@@ -52,3 +52,29 @@ En el port:
 2. Guardar y reponer los bloques; `glitch-check.py` y capturas en las 7 vistas.
 3. Detección por fotograma y vuelta al orden normal ante cualquier duda.
 4. Caminando, tres parejas; después, otras zonas del juego.
+
+## Primer prototipo (2026-12-19, parado tras tres intentos)
+
+Parche en `local-data/patches/solape-prototipo.patch` (`native set overlap 0|1`, apagado; sobre
+`46b06678`). El hilo de envío retiene la cola de N hasta enviar el arranque de N+1; el arranque avisa
+en otra línea de tiempo; los cuatro bloques se guardan y reponen con copias.
+
+| Intento | Solapa | Resultado en v01 |
+| --- | --- | --- |
+| 1. Sin reponer los bloques (-231621) | sí | el juego se cierra a los 1,4 s (eboot+0xa2e810) |
+| 2. Con reposición (-232141) | 41 de 65 fotogramas | mismo cierre (eboot+0xa2e820) |
+| 3. Además, marcas de escritura guardadas (-232648) | 43 de 74 | mismo cierre, a los 6,8 s |
+
+- El paso 1 del plan no sirve como estaba: sin reponer los bloques, el resto de N+1 usa constantes de
+  N y el juego se cierra antes de poder medir.
+- **Va más lento, no más rápido:** 10,4 y 28,5 fps en los tramos con el solape, frente a 40,7 sin él. El
+  ejecutor pasa a esperar (en -232141, 67,8 ms por flip en subidas). Esas esperas están por explicar; la
+  ganancia de 1,5-2,5 ms sigue siendo una cota, no una medida.
+- 24-31 finales salieron en el orden normal: la GPU se quedó sin trabajo antes de llegar el arranque.
+- El cierre es del juego leyendo una lista que escribe la GPU (0x100907b020, geometría virtual; la
+  escriben las colas 0x28 y 0x38 fuera de los dos tramos). Uno de los datos leídos en el primer
+  intento no era válido; en el segundo apuntaba a un objeto nulo.
+
+Por mirar si se retoma, por orden: (1) qué espera el ejecutor; (2) si la CPU del juego da por
+terminado N al ver el culling de N+1 y reutiliza memoria que la cola de N aún lee; (3) el orden en que
+se entregan los resultados de las colas 0x28 y 0x38.
