@@ -554,7 +554,7 @@ fn console_write(fd: i32, data: &[u8]) {
             let rest = rest.trim();
             let report = crate::gpu::pacing::report_and_reset();
             crate::native_rt::exec::window_mark(rest);
-            crate::hle::libs::videoout::PACE_WINDOW.store(rest == "reset", std::sync::atomic::Ordering::Relaxed);
+            crate::hle::libs::videoout::PACE_WINDOW.store(rest == "reset" || crate::hle::libs::videoout::pace_trace_always(), std::sync::atomic::Ordering::Relaxed);
             if rest != "reset" {
                 crate::info!("frames at {rest}: {report}");
             }

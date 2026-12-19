@@ -131,7 +131,14 @@ struct Flip {
 /// per flip.
 pub fn pace_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("DS_PACE_TRACE").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| std::env::var("DS_PACE_TRACE").is_ok_and(|v| matches!(v.trim(), "1" | "2")))
+}
+
+/// `DS_PACE_TRACE=2`: the lines from the route's first mark to its end (a walk's windows follow
+/// each other without a `reset` between them).
+pub fn pace_trace_always() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_PACE_TRACE").is_ok_and(|v| v.trim() == "2"))
 }
 
 /// A route's frame window is open (`hle::kernel::fs`, `dsport-frames:`): `DS_PACE_TRACE` lines
