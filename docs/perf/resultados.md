@@ -2703,3 +2703,14 @@ no se ven. Medido otra vez porque el port ha cambiado desde la fase 1c:
 Suben los tirones contados: la cuenta es relativa a la mediana, que baja, pero también hay algún
 fotograma más por encima de 25 ms. Pendiente de mirar. Al cambiar la opción en sesión v10 empeoraba
 (+1,07) y v01 ganaba 2,7; entre sesiones no: los cambios en caliente de esta opción no son fiables.
+
+### Reducciones suaves de efectos: ninguna gana (2026-12-19, 7 vistas, `suaves-1`)
+
+`sunShadowMaxDistance=150` −0,16; `r_enableAmbientShadowing=0` −0,04; la de luces locales −0,03;
+`GIEnableMultiBounce=0` −0,01; `r_ssrRoughnessConeEnable=0` +0,02; `loadfilter` del port +0,10;
+`r_enableLightOcclusionCulling=0` +0,21 ms. `r_enableIBLOcclusion`, `r_enableAmbientShadowingReflectionOcclusion`
+y `GIUpdateNumIteraions` ya estaban en ese valor. Línea cerrada.
+
+Los fotogramas tarde en las zonas rápidas caminando (`DS_PACE_TRACE=2`, -211852, `local-data/late.py`):
+el juego entrega cada ~17,1 ms y cada 6-20 fotogramas uno sale un refresco tarde; los de 25 ms caen en
+los giros de cámara de la ruta. No hay un fallo periódico del port.
