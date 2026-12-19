@@ -302,6 +302,38 @@ const FIXES: &[Fix] = &[
         why: "the views' plant capacities overran the 147,456-instance pool near a level view (the tutorial courtyard's leaves vanished in view as the camera tilted)",
         only_with: None,
     },
+    // The detail of far objects (`viewscale`, `tune far_lines`): the three places where a view
+    // reads the frame's pixels per unit of size (+14h of its parameters). A view's culling on the
+    // CPU, `vmovss xmm1,[rdx+14h]` ...
+    Fix {
+        name: "far detail (a view's culling)",
+        offset: 0xaaec0c,
+        from: (5, 0xf5405d9b6a98d0ec),
+        change: Change::Hook { at: 0, handler: crate::viewscale::cull_hook },
+        kind: "performance, `tune far_lines`",
+        why: "far objects cost the slowest views most, and the title's own switch takes their shadows too",
+        only_with: None,
+    },
+    // ... the camera's other culling, `vmovss xmm0,[rax+14h]` ...
+    Fix {
+        name: "far detail (the camera's culling)",
+        offset: 0xab4760,
+        from: (5, 0xf562719b6ab5d94e),
+        change: Change::Hook { at: 0, handler: crate::viewscale::camera_hook },
+        kind: "performance, `tune far_lines`",
+        why: "the same for the camera's other objects",
+        only_with: None,
+    },
+    // ... and a view's constants, the same instruction.
+    Fix {
+        name: "far detail (a view's constants)",
+        offset: 0xa03d0e,
+        from: (5, 0xf562719b6ab5d94e),
+        change: Change::Hook { at: 0, handler: crate::viewscale::constants_hook },
+        kind: "performance, `tune far_lines`",
+        why: "the same for the GPU's culling",
+        only_with: None,
+    },
     // The TAA's per-view jitter (`jitter`): its function's entry, `mov rax,[rdi+68h]; cmp
     // dword ptr [rax+0AACh],0` (the forced index's test).
     Fix {

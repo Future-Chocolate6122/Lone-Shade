@@ -32,10 +32,10 @@ pub mod tune {
 
     const UNSET: u64 = u64::MAX;
 
-    /// `job_nap`'s place in `ALL`, `job_sentinels` and `job_push_wake` after it.
+    /// `job_nap`'s place in `ALL`, `job_sentinels`, `job_push_wake`, `far_lines` and `far_parts` after it.
     const NAP: usize = 190;
 
-    static ALL: [Tunable; 193] = [
+    static ALL: [Tunable; 195] = [
         Tunable { name: "promises", env: "DS_PROMISES", default: 1, value: AtomicU64::new(UNSET) },
         Tunable { name: "lazy", env: "DS_LAZY_BARRIERS", default: 1, value: AtomicU64::new(UNSET) },
         Tunable { name: "shadow_min", env: "DS_GPU_SHADOW_MIN", default: 64 << 10, value: AtomicU64::new(UNSET) },
@@ -229,6 +229,8 @@ pub mod tune {
         Tunable { name: "job_nap", env: "DS_JOB_NAP", default: 10_000, value: AtomicU64::new(UNSET) },
         Tunable { name: "job_sentinels", env: "DS_JOB_SENTINELS", default: 3, value: AtomicU64::new(UNSET) },
         Tunable { name: "job_push_wake", env: "DS_JOB_PUSH_WAKE", default: 1, value: AtomicU64::new(UNSET) },
+        Tunable { name: "far_lines", env: "DS_FAR_LINES", default: 780, value: AtomicU64::new(UNSET) },
+        Tunable { name: "far_parts", env: "DS_FAR_PARTS", default: 2, value: AtomicU64::new(UNSET) },
     ];
 
     /// A switch's value: one relaxed load once set (inlined into every
@@ -1246,6 +1248,20 @@ pub mod tune {
     #[inline]
     pub fn job_push_wake() -> bool {
         get(NAP + 2) != 0
+    }
+
+    /// The lines of the screen the title measures far objects with (`viewscale`; its own 1080): 780
+    /// takes 1.8 and 2.9 ms off a frame at 1-1's two slowest views, 0.85 over seven; the user's
+    /// choice (docs/perf/resultados.md, 2026-12-19).
+    #[inline]
+    pub fn far_lines() -> u64 {
+        get(NAP + 3)
+    }
+
+    /// Where `far_lines` holds (`viewscale`'s parts, a bit each; the camera's constants by default).
+    #[inline]
+    pub fn far_parts() -> u64 {
+        get(NAP + 4)
     }
 
     /// Microseconds one such worker at a time looks without sleeps (the

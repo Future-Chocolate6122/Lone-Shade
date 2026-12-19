@@ -2602,3 +2602,60 @@ Otras sustituciones miradas con el perfil de las 7 vistas (-151726) y descartada
 - ordenación del histograma de exposición (`b7e3163eb143e89c`, 17 pasadas): 0,12 en la cola, pendiente;
 - `923c122b30d4a7d1` y `52d0f685f98e5777` por carril: cota de 0,14 y 0,05 ms con una forma
   incorrecta; no compensa el riesgo.
+
+### Caídas al mirar lejos: el tamaño en pantalla con que el juego decide qué dibuja
+
+El juego decide el nivel de detalle de cada objeto, y si lo dibuja, por los píxeles que ocupa,
+contados con una altura de pantalla fija: `r_forceViewportHeightForPixelSizeCalc`, 1080. Bajarla
+hace que los objetos lejanos pasen antes a su versión sencilla o desaparezcan. En sesión, las cinco
+vistas más abiertas (-170546; base v01 26,44, v02 20,05, v06 35,18, v13 16,79, v15 20,89 ms, con
+desviación de 0,09-0,13; el control A/A da +0,01):
+
+| Opción | Media (ms) | v01 | v02 | v06 | v13 | v15 | Imagen |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `r_pixelSizeOverrideEnable=1`, 10 | −3,96 | −4,75 | −3,47 | −7,12 | −1,90 | −2,55 | muros toscos, parapetos que faltan |
+| altura 540 | −3,01 | −4,05 | −1,55 | −6,80 | −0,83 | −1,80 | agujero en la ladera, valla disuelta, hiedra |
+| altura 720 | −1,97 | −2,98 | −0,82 | −4,17 | −0,75 | −1,10 | faltan cajas y barriles lejanos |
+| `r_pixelSizeOverrideEnable=1` (35) | −1,84 | −2,10 | −1,78 | −2,95 | −0,72 | −1,65 | como la de 10 |
+| `r_fadeOutInstanceOverDistance=5` (de 15) | −0,47 | −0,57 | −0,18 | −1,30 | −0,03 | −0,30 | por mirar |
+| `sunShadowMaxDistance=150` (de 250) | −0,17 | −0,15 | −0,15 | −0,25 | −0,05 | −0,25 | |
+| `r_virtualGeometryFadeMultiplier=0.5` | −0,08 | −0,18 | 0,00 | −0,15 | +0,03 | −0,12 | |
+| `r_ModelFadeOutOverrideEnable=1` | +0,77 | +0,80 | +0,50 | +1,60 | +0,15 | +0,80 | |
+
+Es la primera palanca que acorta mucho justo las vistas lentas. Descartadas por la imagen 540 y
+`r_pixelSizeOverrideEnable`.
+
+Valores intermedios en las 7 vistas (-173329; medias): 960 −0,29, 900 −0,69, 840 −0,92, 780 −1,29,
+720 −1,50 ms; con `r_fadeOutInstanceOverDistance=5`, 840 da −1,42 pero quita parapetos. Caminando, dos
+parejas con 720: 50,7 y 52,1 a 53,7 y 51,5 fps; fotogramas en un vblank 88,2 y 84,4 a 96,1 y 89,8 %.
+**La opción del juego no vale**: con 780 y 720 la sala en penumbra de v08 sale iluminada.
+
+La escala se calcula una vez por fotograma (eboot+0xa11aae) y la lee cada vista (vigilada por
+hardware, -183212): el recorte en CPU (eboot+0xaaec0c, y eboot+0xab4760 para la cámara) y las
+constantes de cada vista, que usa el recorte en GPU (eboot+0xa03d0e). `viewscale.rs` la cambia solo en
+las partes que se pidan (`tune far_lines`, `far_parts`). Con 720 (-183804):
+
+| Parte | v01 | v06 | v08 | Sala de v08 |
+| --- | --- | --- | --- | --- |
+| Todas (63) | −2,82 | −3,75 | −0,58 | iluminada |
+| Cámara, CPU y GPU (3) | −2,93 | −4,05 | −0,55 | iluminada |
+| Cámara en CPU (1) | −0,90 | −0,65 | −0,50 | iluminada |
+| **Cámara en GPU (2)** | **−2,40** | **−3,28** | +0,10 | **como el juego** |
+| Sombras (12) | +0,05 | −0,15 | −0,05 | como el juego |
+
+La luz la cambia el recorte de la cámara en CPU, no las sombras (hipótesis previa, falsa).
+
+Solo el recorte en GPU, 7 vistas (-185154):
+
+| Líneas | Media (ms) | v01 | v02 | v06 | v08 | v10 | v13 | v15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 900 | −0,41 | −0,78 | −0,08 | −1,60 | +0,05 | 0,00 | −0,05 | −0,40 |
+| 840 | −0,62 | −1,30 | −0,30 | −2,18 | +0,10 | 0,00 | −0,10 | −0,57 |
+| **780** | **−0,85** | −1,82 | −0,50 | −2,85 | +0,10 | +0,03 | −0,17 | −0,75 |
+| 720 | −0,93 | −1,97 | −0,58 | −3,28 | +0,15 | +0,12 | −0,15 | −0,83 |
+
+Desde 840 se ven dos detalles: un fuego lejano sin su pedestal (v06) y un hueco pequeño entre rocas
+(v01). Por defecto 780 (`DS_FAR_LINES=1080` como el juego): decisión del usuario, vistas las capturas.
+
+Caminando, tres parejas alternadas (`local-data/far-runs.txt`): 51,4, 51,0 y 52,2 fps como el juego;
+52,5, 51,0 y 52,1 con 780. No se separan. Sin errores del port.

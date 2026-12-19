@@ -46,6 +46,7 @@ mod engine;
 mod thread;
 mod titlefix;
 mod vgdiag;
+mod viewscale;
 mod cullread;
 mod cpudraw;
 mod titlemem;

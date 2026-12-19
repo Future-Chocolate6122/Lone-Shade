@@ -4,6 +4,8 @@
 
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- Views over long distances run faster: far objects drop to simpler models a little sooner, with the
+  light and shadows as they were. In 1-1's slowest view, about 3 ms less a frame.
 - Light that bounces off walls is now updated every other frame: about 0.4 ms less a frame standing
   still, with no difference seen in play.
 - The game's own worker threads no longer get in each other's way while they wait for work: about 2 fps
