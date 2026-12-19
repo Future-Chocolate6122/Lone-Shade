@@ -53,7 +53,7 @@
 //!   host memory the process holds for each pipeline kept alive (its private bytes). Run with
 //!   `DS_NATIVE_PBIN=1` (binaries on), and `DS_NATIVE_PBIN_INTERNAL=0` for the driver's own cache
 //!   off; the driver's disk cache is off as for every command here.
-//! - `pipe-stats --hash <h,...> [--forms plain,nolock,noguards,wavesg,nest,depth,smemwide,lean,groups,nogroups,perlane,votes,counts,fma,nonan,roots] [--ir] [--code] [--spec <file>] [--local x,y,z] [--rsrc2 <hex>] [<game folder>]`
+//! - `pipe-stats --hash <h,...> [--forms plain,nolock,noguards,wavesg,nest,depth,smemwide,lean,groups,nogroups,perlane,votes,counts,nolod,fma,nonan,roots,ubo] [--ir] [--code] [--spec <file>] [--local x,y,z] [--rsrc2 <hex>] [<game folder>]`
 //!   (diagnosis): the compute programs with those hashes translated in each form (`nolock`:
 //!   without lockstep mode, `noguards`: without lane-guard branches, `wavesg`: the wave as one
 //!   subgroup, `nest`: blocks nested by dominators as the runtime has them, `lean`: the lean
@@ -1193,6 +1193,14 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
                     }
                     if has("noguards") {
                         q.spec.lane_guards = false;
+                    }
+                    // (`nolod`: the runtime's variant where no texture it samples is counted.)
+                    if has("nolod") {
+                        q.spec.lod_stats = false;
+                    }
+                    // (`ubo`: the record a uniform buffer, `exec::record_ubo`.)
+                    if has("ubo") {
+                        native::exec::record_ubo(&mut q.spec);
                     }
                     if has("wavesg") {
                         q.spec.wave_sg = true;

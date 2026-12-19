@@ -4793,7 +4793,8 @@ fn nolock_for(hash: u64) -> bool {
 /// as one subgroup where lockstep mode takes them; `nogroups`, `Spec::smem_groups` off, each
 /// scalar load checked alone; `now2`, `Spec::wave_sg` off, the programs lockstep mode takes in
 /// lockstep mode's own form; `fma`, multiplies and adds the driver may fuse; `nonan`, no NaN and
-/// infinity rules declared; `roots`, approximate reciprocals and square roots; `same`, no change, an A/A's; `<change>@<hash>`, that program's alone).
+/// infinity rules declared; `roots`, approximate reciprocals and square roots; `ubo`,
+/// its record a uniform buffer, `native::exec::record_ubo`; `same`, no change, an A/A's; `<change>@<hash>`, that program's alone).
 /// Each form
 /// a pipeline of its own (`FORM_KEY`), made at its first use: a run uses every form once first.
 pub static AB_FORM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -4927,6 +4928,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
             "noguards" => spec.lane_guards = false,
             "nolod" => spec.lod_stats = false,
             "nolock" => spec.lockstep_off = true,
+            "ubo" => ::native::exec::record_ubo(spec),
             "nonest" => spec.dom_nest = false,
             "smemwide" => spec.smem_wide = true,
             "nolean" => spec.lean_loads = false,
@@ -4936,7 +4938,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
                 spec.per_lane = false;
                 spec.lane_votes = false;
             }
-            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, roots, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
+            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, roots, ubo, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
         }
     }
 }

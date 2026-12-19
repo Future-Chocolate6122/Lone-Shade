@@ -478,6 +478,8 @@ pub struct Pipe {
     set1: std::cell::OnceCell<(vk::DescriptorPool, vk::DescriptorSet)>,
     /// Its record's parts (`ring::rec_parts`, the ring's census).
     rec_parts: [u32; 5],
+    /// Its record is a uniform buffer of set 0, bound at its offset in the ring (`record_ubo`).
+    ubo: bool,
 }
 
 /// What a compute pipeline needs from the device, for threads other than the executor's
@@ -539,6 +541,20 @@ pub struct Built {
     batched: bool,
     wave_sg: bool,
     rec_parts: [u32; 5],
+    /// The record's bytes where it is a uniform buffer (`record_ubo`), or 0.
+    ubo: u64,
+}
+
+/// Asks `spec` for its record (the SGPR data) as a uniform buffer bound at the record's offset in
+/// the ring with each dispatch (`Pipe::ubo`), in place of the ring as a storage buffer read at an
+/// offset given in the push constants: NVIDIA reads a uniform buffer's words as instructions'
+/// operands, where each word of the ring is a load from video memory with its address and its
+/// bounds check (in the GI octree's render, 220 loads and ~420 instructions for them of 3,064).
+pub fn record_ubo(spec: &mut rdna::translate::Spec) {
+    if !spec.batched {
+        spec.sgpr_ubo = 1;
+        spec.sgpr_pc = None;
+    }
 }
 
 /// `DS_NATIVE_SPV_DUMP=<dir>` (diagnosis, 2026-12-13): each compute module the driver is given,
@@ -575,6 +591,15 @@ pub fn build_compute(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], plan: &rd
 pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], plan: &rdna::analysis::Plan, spec: &rdna::translate::Spec, relax: crate::gpu::Relax) -> Result<Built, String> {
     use rdna::translate::BindingKind as K;
     let t = Instant::now();
+    // (A record as a uniform buffer, `record_ubo`: too big for one, as the others.)
+    let dwords = if spec.sgpr_ubo & 1 == 1 && spec.sgpr_pc.is_none() { rdna::translate::native::layout(insts, plan, spec)?.dwords } else { 0 };
+    let small;
+    let spec = if dwords > rdna::translate::SGPR_UBO_MAX_DWORDS {
+        small = rdna::translate::Spec { sgpr_ubo: 0, sgpr_pc: Some(rdna::translate::sgpr_pc_offset(spec.stage)), ..spec.clone() };
+        &small
+    } else {
+        spec
+    };
     // (Translated once ever: `trcache`.)
     let mut out = trcache::translate_relaxed(hash, insts, plan, spec, relax)?;
     let mut marked = out.bindings.iter().any(|b| matches!(b.kind, K::Marks));
@@ -591,7 +616,7 @@ pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], p
     let mut b0 = Vec::new();
     for b in &out.bindings {
         let ty = match b.kind {
-            K::SgprUniform => vk::DescriptorType::UNIFORM_BUFFER,
+            K::SgprUniform => vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC,
             K::SgprData | K::Buffer(_) | K::Gds | K::Debug | K::Watchdog | K::LodStats | K::Marks => vk::DescriptorType::STORAGE_BUFFER,
             K::Address(_) => continue,
             ref k => return Err(format!("binding {k:?} in a native module")),
@@ -655,6 +680,7 @@ pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], p
             batched: spec.batched,
             wave_sg: out.wave_sg,
             rec_parts: ring::rec_parts(plan),
+            ubo: if out.bindings.iter().any(|b| matches!(b.kind, K::SgprUniform)) { 4 * dwords.next_multiple_of(4) as u64 } else { 0 },
         }),
         Err(e) => {
             unsafe {
@@ -712,6 +738,8 @@ pub(crate) struct IItem {
     layout: vk::PipelineLayout,
     set: vk::DescriptorSet,
     push: u32,
+    /// Its record's offset in the ring where its pipeline takes it as a uniform buffer (`Pipe::ubo`).
+    ubo: Option<u32>,
     buf: vk::Buffer,
     off: u64,
     marker: Option<u64>,
@@ -2495,7 +2523,7 @@ impl Exec {
     pub fn pipe_from(&self, b: Built) -> Result<Pipe, String> {
         use rdna::translate::BindingKind as K;
         self.gpu.pcache_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-        let Built { pipeline, layout, set_layout, bindings, made_in, translated_in, modes, marked, heavy, batched, wave_sg, rec_parts, .. } = b;
+        let Built { pipeline, layout, set_layout, bindings, made_in, translated_in, modes, marked, heavy, batched, wave_sg, rec_parts, ubo, .. } = b;
         let destroy = |g: &Gpu| unsafe {
             g.device.destroy_pipeline(pipeline, None);
             g.device.destroy_pipeline_layout(layout, None);
@@ -2506,6 +2534,7 @@ impl Exec {
         for b in &bindings {
             match b.kind {
                 K::SgprData => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.ring_gpu(), ring_bytes())),
+                K::SgprUniform => binds.push((b.binding, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, self.ring_gpu(), ubo)),
                 K::Gds => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.gds.buffer, self.gds.size)),
                 K::Watchdog => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.watch.buffer, self.watch.size)),
                 K::Debug => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.debug.buffer, self.debug.size)),
@@ -2529,7 +2558,7 @@ impl Exec {
                 return Err(e);
             }
         };
-        Ok(Pipe { pipeline, layout, set_layout, pool, set, made_in, translated_in, marked, heavy, batched, wave_sg, modes, binds, marks_at, set1: std::cell::OnceCell::new(), rec_parts })
+        Ok(Pipe { pipeline, layout, set_layout, pool, set, made_in, translated_in, marked, heavy, batched, wave_sg, modes, binds, marks_at, set1: std::cell::OnceCell::new(), rec_parts, ubo: ubo != 0 })
     }
 
     /// A pipeline built by `build_compute` and never used, destroyed (the executor's thread).
@@ -4001,8 +4030,10 @@ impl Exec {
                 let d = &self.rc;
                 if self.cbind != Some((self.cb_serial, it.pipeline, it.set)) {
                     d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::COMPUTE, it.pipeline);
-                    d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, it.layout, 0, &[it.set, self.gpu.heap_set], &[]);
+                    d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, it.layout, 0, &[it.set, self.gpu.heap_set], it.ubo.as_slice());
                     self.cbind = Some((self.cb_serial, it.pipeline, it.set));
+                } else if let Some(at) = it.ubo {
+                    d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, it.layout, 0, &[it.set], &[at]);
                 }
                 d.cmd_push_constants(cb, it.layout, vk::ShaderStageFlags::ALL, 0, &it.push.to_le_bytes());
                 if it.label != 0 {
@@ -4064,7 +4095,7 @@ impl Exec {
         let st = self.istretch.as_mut().ok_or("no stretch")?;
         st.copies.extend(copies);
         st.guards.push(job);
-        st.items.push(IItem { pipeline: pipe.pipeline, layout: pipe.layout, set, push, buf, off, marker: None, hash: 0, label: label.unwrap_or(0), timed });
+        st.items.push(IItem { pipeline: pipe.pipeline, layout: pipe.layout, set, push, ubo: pipe.ubo.then_some(at as u32), buf, off, marker: None, hash: 0, label: label.unwrap_or(0), timed });
         st.writes.extend(writes);
         self.stats.indirect += 1;
         self.stats.dispatches += 1;
@@ -5308,10 +5339,14 @@ impl Exec {
             // (Bound once for consecutive dispatches of a program, `cbind`.)
             let pset = self.lane_set(pipe)?;
             let same = self.cbind == Some((self.cb_serial, pipe.pipeline, pset));
+            // (Its record a uniform buffer: bound with each dispatch, `Pipe::ubo`.)
+            let ubo = pipe.ubo.then_some(at as u32);
             if !same {
                 d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::COMPUTE, pipe.pipeline);
-                d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, pipe.layout, 0, &[pset, self.gpu.heap_set], &[]);
+                d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, pipe.layout, 0, &[pset, self.gpu.heap_set], ubo.as_slice());
                 self.cbind = Some((self.cb_serial, pipe.pipeline, pset));
+            } else if let Some(at) = ubo {
+                d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::COMPUTE, pipe.layout, 0, &[pset], &[at]);
             }
             // (A batched program's dispatch of its own: its record's offset flagged as one.)
             let pcw = if pipe.batched { rdna::translate::BATCH_SINGLE | off } else { off };

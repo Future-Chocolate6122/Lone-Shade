@@ -529,6 +529,10 @@ impl Heap {
     pub(crate) fn new(layout: Layout, dyn_mask: u64) -> Heap {
         Heap { layout, arrays: Default::default(), samplers: None, images: Default::default(), sampler_handles: Default::default(), dyn_mask }
     }
+    /// The SGPR data's dwords with the handles (`Layout::dwords`).
+    pub(crate) fn dwords(&self) -> u32 {
+        self.layout.dwords
+    }
     fn handle(&self, r: usize) -> R<Handle> {
         self.layout.handles.iter().find(|h| h.resource == r).copied().ok_or_else(|| format!("resource {r} has no handle"))
     }
