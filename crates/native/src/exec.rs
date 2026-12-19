@@ -557,6 +557,16 @@ pub fn record_ubo(spec: &mut rdna::translate::Spec) {
     }
 }
 
+/// `record_ubo` undone: the record read from the ring at the push constants' offset.
+pub fn record_ring(spec: &mut rdna::translate::Spec) {
+    spec.sgpr_ubo = 0;
+    spec.sgpr_pc = Some(rdna::translate::sgpr_pc_offset(spec.stage));
+}
+
+/// The bytes of a draw's stage's record bound as a uniform buffer (`record_ubo`), one range for
+/// every draw so that they share their descriptor sets; the ring has as much past its end.
+pub(crate) const GFX_UBO_RANGE: u64 = 4 * rdna::translate::SGPR_UBO_MAX_DWORDS as u64;
+
 /// `DS_NATIVE_SPV_DUMP=<dir>` (diagnosis, 2026-12-13): each compute module the driver is given,
 /// written there as `<kind><key>.spv` by its store key, so a pipeline a crash list or a driver
 /// fault line names is found again (with `DS_NATIVE_PORTABLE=1 DS_NATIVE_WAVESG=0` this RTX 4090
@@ -595,7 +605,9 @@ pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], p
     let dwords = if spec.sgpr_ubo & 1 == 1 && spec.sgpr_pc.is_none() { rdna::translate::native::layout(insts, plan, spec)?.dwords } else { 0 };
     let small;
     let spec = if dwords > rdna::translate::SGPR_UBO_MAX_DWORDS {
-        small = rdna::translate::Spec { sgpr_ubo: 0, sgpr_pc: Some(rdna::translate::sgpr_pc_offset(spec.stage)), ..spec.clone() };
+        let mut s = spec.clone();
+        record_ring(&mut s);
+        small = s;
         &small
     } else {
         spec
@@ -2036,6 +2048,8 @@ pub(crate) struct GfxCache {
     pub(crate) serial: u64,
     pub(crate) pipeline: vk::Pipeline,
     pub(crate) sets: Option<(vk::PipelineLayout, vk::DescriptorSet, vk::DescriptorSet)>,
+    /// The records' offsets bound with them (`BatchDraw::ubo`).
+    pub(crate) ubo: ([u32; 2], u8),
     pub(crate) fixed: bool,
     pub(crate) viewport: Option<[u32; 6]>,
     pub(crate) scissor: Option<(i32, i32, u32, u32)>,
@@ -2435,14 +2449,14 @@ impl Exec {
         // (`DS_NATIVE_RING_VRAM=1`: the records' ring in video memory the CPU maps. Every command's
         // shader reads its record from it, in system memory across the bus. The CPU only writes it.)
         let (ring, ring_vram) = if ring_vram_on() && !ring_copy_on() {
-            match gpu.buffer_vram_mapped(ring_bytes()) {
+            match gpu.buffer_vram_mapped(ring_bytes() + GFX_UBO_RANGE) {
                 Ok(b) => (b, Ok(())),
-                Err(e) => (gpu.buffer(ring_bytes(), true)?, Err(e)),
+                Err(e) => (gpu.buffer(ring_bytes() + GFX_UBO_RANGE, true)?, Err(e)),
             }
         } else {
-            (gpu.buffer(ring_bytes(), true)?, Err("off".to_string()))
+            (gpu.buffer(ring_bytes() + GFX_UBO_RANGE, true)?, Err("off".to_string()))
         };
-        let ring_dev = if ring_copy_on() { Some(gpu.buffer(ring_bytes(), false)?) } else { None };
+        let ring_dev = if ring_copy_on() { Some(gpu.buffer(ring_bytes() + GFX_UBO_RANGE, false)?) } else { None };
         let staging = gpu.buffer(staging_bytes(), true)?;
         // (In video memory: the LOD statistics' atomics past it. Zeroed, and the statistics started,
         // by the first command buffer, `cb_in`.)

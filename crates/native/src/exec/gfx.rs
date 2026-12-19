@@ -44,6 +44,20 @@ pub struct GfxPipe {
     pub heavy: usize,
     /// Its stages' records' parts (`super::ring::rec_parts`, the ring's census): vertex, pixel.
     rec_parts: [[u32; 5]; 2],
+    /// Which stages' records (0 vertex, 1 pixel) its set 0's dynamic uniform buffers are, in their
+    /// order (`super::record_ubo`).
+    ubo: &'static [usize],
+}
+
+impl GfxPipe {
+    /// The dynamic offsets of a draw whose records' dword offsets in the ring are `push`.
+    fn ubo_at(&self, push: &[u8; 8]) -> ([u32; 2], u8) {
+        let mut out = [0; 2];
+        for (o, &s) in out.iter_mut().zip(self.ubo) {
+            *o = 4 * u32::from_le_bytes([push[4 * s], push[4 * s + 1], push[4 * s + 2], push[4 * s + 3]]);
+        }
+        (out, self.ubo.len() as u8)
+    }
 }
 
 /// A draw's dynamic state.
@@ -149,6 +163,8 @@ pub(super) struct BatchDraw {
     layout: vk::PipelineLayout,
     set: vk::DescriptorSet,
     push: [u8; 8],
+    /// Its records' offsets in the ring for its set's dynamic uniform buffers, and how many it has.
+    ubo: ([u32; 2], u8),
     state: DynState,
     ds_clear: Option<(vk::ImageAspectFlags, f32, u32)>,
     clear_only: bool,
@@ -347,6 +363,16 @@ pub struct GfxLibs {
     modules: Option<std::sync::Mutex<Vec<vk::ShaderModule>>>,
 }
 
+/// A stage's library's key's first bytes: `ring`'s, or `ubo`'s where the libraries' layout has the
+/// records' uniform buffers (`Decl::ubo`): the same module compiles to other code under it.
+fn lib_key<'a>(ring: &'a [u8], ubo: &'a [u8]) -> &'a [u8] {
+    if crate::gpu::decl().ubo {
+        ubo
+    } else {
+        ring
+    }
+}
+
 fn lib_index(kind: u8) -> usize {
     match kind {
         b'i' => 0,
@@ -377,7 +403,12 @@ fn rect_out(param_mask: u32, ps_in: u32) -> u32 {
 
 impl GfxLibs {
     pub fn new(device: &ash::Device, heap_layout: vk::DescriptorSetLayout, keep_modules: bool) -> Result<GfxLibs, String> {
-        let b0: Vec<vk::DescriptorSetLayoutBinding> = (0..GFX_STAGE_BINDINGS).chain(GFX_PS_BASE..GFX_PS_BASE + GFX_STAGE_BINDINGS).map(|b| vk::DescriptorSetLayoutBinding::default().binding(b).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::ALL)).collect();
+        let b0: Vec<vk::DescriptorSetLayoutBinding> = (0..GFX_STAGE_BINDINGS).chain(GFX_PS_BASE..GFX_PS_BASE + GFX_STAGE_BINDINGS).map(|b| {
+            // (Each stage's last the record as a uniform buffer, `super::record_ubo`.)
+            let ubo = crate::gpu::decl().ubo && b % GFX_STAGE_BINDINGS == rdna::translate::GFX_UBO_BINDING;
+            let ty = if ubo { vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC } else { vk::DescriptorType::STORAGE_BUFFER };
+            vk::DescriptorSetLayoutBinding::default().binding(b).descriptor_type(ty).descriptor_count(1).stage_flags(vk::ShaderStageFlags::ALL)
+        }).collect();
         let set_layout = vkr(unsafe { device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&b0), None) }, "the libraries' set 0 layout")?;
         let sets = [set_layout, heap_layout];
         let pc = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::ALL, offset: 0, size: crate::gpu::PUSH_BYTES }];
@@ -417,7 +448,8 @@ impl GfxLibs {
         use rdna::translate::BindingKind as K;
         bindings.iter().all(|b| match b.kind {
             K::Address(_) => true,
-            K::SgprData | K::Buffer(_) | K::Gds | K::Debug | K::Watchdog | K::LodStats | K::Marks => (base..base + GFX_STAGE_BINDINGS).contains(&b.binding),
+            K::SgprUniform => b.binding == base + rdna::translate::GFX_UBO_BINDING,
+            K::SgprData | K::Buffer(_) | K::Gds | K::Debug | K::Watchdog | K::LodStats | K::Marks => (base..base + rdna::translate::GFX_UBO_BINDING).contains(&b.binding),
             _ => false,
         })
     }
@@ -485,7 +517,7 @@ impl GfxLibs {
     }
 
     fn vertex_key(vo: &rdna::translate::Output, gs: Option<&[u32]>, depth_clamp: bool) -> u64 {
-        let mut k = crate::store::Key::new(b"v1");
+        let mut k = crate::store::Key::new(lib_key(b"v1", b"v2"));
         k.words(&vo.spirv);
         match gs {
             Some(g) => k.words(g),
@@ -536,7 +568,7 @@ impl GfxLibs {
     }
 
     fn pixel_key(po: Option<&rdna::translate::Output>) -> u64 {
-        let mut k = crate::store::Key::new(b"f1");
+        let mut k = crate::store::Key::new(lib_key(b"f1", b"f2"));
         match po {
             Some(p) => k.words(&p.spirv),
             None => k.u64(0),
@@ -917,6 +949,7 @@ impl Exec {
         for b in &bindings {
             match b.kind {
                 K::SgprData => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.ring_gpu(), super::ring_bytes())),
+                K::SgprUniform => binds.push((b.binding, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, self.ring_gpu(), super::GFX_UBO_RANGE)),
                 K::Gds => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.gds.buffer, self.gds.size)),
                 K::Watchdog => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.watch.buffer, self.watch.size)),
                 K::Debug => binds.push((b.binding, vk::DescriptorType::STORAGE_BUFFER, self.debug.buffer, self.debug.size)),
@@ -941,7 +974,15 @@ impl Exec {
                 return Err(e);
             }
         };
-        Ok(GfxPipe { pipeline, layout, set_layout, shared, pool, set, made_in, translated_in, marked, heavy, rec_parts })
+        // (The libraries' layout has both stages' uniform buffers whatever the pair reads.)
+        let has = |b: u32| if shared { crate::gpu::decl().ubo } else { binds.iter().any(|x| x.0 == b + rdna::translate::GFX_UBO_BINDING && x.1 == vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC) };
+        let ubo: &'static [usize] = match (has(0), has(GFX_PS_BASE)) {
+            (true, true) => &[0, 1],
+            (true, false) => &[0],
+            (false, true) => &[1],
+            (false, false) => &[],
+        };
+        Ok(GfxPipe { pipeline, layout, set_layout, shared, pool, set, made_in, translated_in, marked, heavy, rec_parts, ubo })
     }
 
     /// Set 0 of a linked graphics pipeline: one for each distinct set of bindings, made at its
@@ -1259,7 +1300,7 @@ impl Exec {
             }
             self.mdi_last_sig = sig;
         }
-        b.draws.push(BatchDraw { pipeline: p.pipeline, layout: p.layout, set: p.set, push, state: *s, ds_clear: t.ds_clear, clear_only, call, marker: None, hash: 0 });
+        b.draws.push(BatchDraw { pipeline: p.pipeline, layout: p.layout, set: p.set, push, ubo: p.ubo_at(&push), state: *s, ds_clear: t.ds_clear, clear_only, call, marker: None, hash: 0 });
         b.writes |= self.draw_writes;
         if self.draw_writes {
             b.jok &= jok;
@@ -1320,7 +1361,7 @@ impl Exec {
         };
         let probe = self.stencil_probe && stencil.is_some();
         self.stats.passes += 1;
-        let dr = BatchDraw { pipeline: p.pipeline, layout: p.layout, set: p.set, push, state: *s, ds_clear: t.ds_clear, clear_only, call, marker: None, hash: 0 };
+        let dr = BatchDraw { pipeline: p.pipeline, layout: p.layout, set: p.set, push, ubo: p.ubo_at(&push), state: *s, ds_clear: t.ds_clear, clear_only, call, marker: None, hash: 0 };
         if super::defer::is_deferred(cb) {
             // (Deferred: the draw as a batch of its own on the worker, between its condition's
             // begin and end in the executor's list; no stencil probe there.)
@@ -1470,9 +1511,14 @@ pub(crate) fn record_draw_with(ctx: &RecCtx, cb: vk::CommandBuffer, dr: &BatchDr
             c.pipeline = dr.pipeline;
         }
         let sets = (dr.layout, dr.set, ctx.heap_set);
+        let ubo = &dr.ubo.0[..dr.ubo.1 as usize];
         if c.sets != Some(sets) {
-            d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, dr.layout, 0, &[dr.set, ctx.heap_set], &[]);
+            d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, dr.layout, 0, &[dr.set, ctx.heap_set], ubo);
             c.sets = Some(sets);
+            c.ubo = dr.ubo;
+        } else if c.ubo != dr.ubo {
+            d.cmd_bind_descriptor_sets(cb, vk::PipelineBindPoint::GRAPHICS, dr.layout, 0, &[dr.set], ubo);
+            c.ubo = dr.ubo;
         }
         d.cmd_push_constants(cb, dr.layout, vk::ShaderStageFlags::ALL, 0, &dr.push);
         let vp = s.viewport;

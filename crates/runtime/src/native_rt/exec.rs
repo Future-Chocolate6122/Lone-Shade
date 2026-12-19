@@ -3216,7 +3216,21 @@ pub(super) fn cs_spec(prog: &Prog, wave64: bool, local: [u32; 3], rsrc2: u32, cl
     if spec.exec_counts {
         note_count_spec(prog.hash, &spec);
     }
+    // (The programs that give the same per lane are so on the devices that gain by it, and the
+    // records are uniform buffers: docs/perf/resultados.md, "Proyecto de shaders, fase 1".)
+    if prog.lanes && wave64 {
+        spec.lockstep_off = true;
+    }
+    own_record(&mut spec, prog);
     spec
+}
+
+/// `spec`'s record a uniform buffer where the device gains by it and it fits
+/// (`native::exec::record_ubo`).
+fn own_record(spec: &mut rdna::translate::Spec, prog: &Prog) {
+    if ::native::gpu::decl().ubo && prog.layout.dwords <= rdna::translate::SGPR_UBO_MAX_DWORDS {
+        ::native::exec::record_ubo(spec);
+    }
 }
 
 /// A counted program's spec (`Spec::exec_counts`), each one it is made with, written to the run
@@ -3252,9 +3266,9 @@ fn gfx_specs_of(vs: &Prog, ps: Option<&Prog>, vclasses: &[(usize, rdna::translat
     let mut p = ps.map(|x| ps_spec_of(x, pclasses, ps_state, partitioned));
     // (Draws joined with user words of their own, `Front::join_items`: each draw's records by
     // `DrawIndex` from a table.)
-    v.batched = batched;
-    if let Some(p) = p.as_mut() {
-        p.batched = batched;
+    for s in std::iter::once(&mut v).chain(p.as_mut()).filter(|_| batched) {
+        ::native::exec::record_ring(s);
+        s.batched = true;
     }
     (v, p)
 }
@@ -3266,6 +3280,7 @@ pub(super) fn vs_spec_of(vs: &Prog, vclasses: &[(usize, rdna::translate::NumClas
     vspec.wave64 = vs_wave64;
     vspec.base_instance_sgpr = base_instance.map(|k| 8 + k);
     exact_marks(&mut vspec, partitioned);
+    own_record(&mut vspec, vs);
     vspec
 }
 
@@ -3275,6 +3290,7 @@ pub(super) fn ps_spec_of(ps: &Prog, pclasses: &[(usize, rdna::translate::NumClas
     ps_state.apply(&mut s);
     apply_classes(&mut s, pclasses);
     exact_marks(&mut s, partitioned);
+    own_record(&mut s, ps);
     s
 }
 
@@ -4794,7 +4810,8 @@ fn nolock_for(hash: u64) -> bool {
 /// scalar load checked alone; `now2`, `Spec::wave_sg` off, the programs lockstep mode takes in
 /// lockstep mode's own form; `fma`, multiplies and adds the driver may fuse; `nonan`, no NaN and
 /// infinity rules declared; `roots`, approximate reciprocals and square roots; `ubo`,
-/// its record a uniform buffer, `native::exec::record_ubo`; `same`, no change, an A/A's; `<change>@<hash>`, that program's alone).
+/// its record a uniform buffer, `native::exec::record_ubo`; `nofma`, `ring` and `lock`, without
+/// those and per-lane translation where they are the default; `same`, no change, an A/A's; `<change>@<hash>`, that program's alone).
 /// Each form
 /// a pipeline of its own (`FORM_KEY`), made at its first use: a run uses every form once first.
 pub static AB_FORM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -4893,7 +4910,7 @@ fn prog_timer_flip(ex: &mut ::native::exec::Exec, flip: u64) {
 /// `apply_form`).
 fn form_relax(n: u8, hash: u64) -> ::native::gpu::Relax {
     let has = |c: &str| n != 0 && forms().get(n as usize - 1).is_some_and(|f| f.iter().any(|x| x.0 == c && x.1.is_none_or(|h| h == hash)));
-    ::native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots") }
+    ::native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots"), strict: has("nofma") }
 }
 
 /// `DS_NATIVE_FORMS`: each form's changes, each with the one program it is for (`noguards@<hash>`)
@@ -4924,10 +4941,12 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
         match c.as_str() {
             // (No change of the spec's: a pipeline of its own all the same, an A/A's, or the
             // module's float rules, `form_relax`.)
-            "same" | "fma" | "nonan" | "roots" => {}
+            "same" | "fma" | "nofma" | "nonan" | "roots" => {}
             "noguards" => spec.lane_guards = false,
             "nolod" => spec.lod_stats = false,
             "nolock" => spec.lockstep_off = true,
+            "lock" => spec.lockstep_off = false,
+            "ring" => ::native::exec::record_ring(spec),
             "ubo" => ::native::exec::record_ubo(spec),
             "nonest" => spec.dom_nest = false,
             "smemwide" => spec.smem_wide = true,
@@ -4938,7 +4957,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
                 spec.per_lane = false;
                 spec.lane_votes = false;
             }
-            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, roots, ubo, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
+            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nofma, nonan, roots, ubo, ring, noguards, lock, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
         }
     }
 }

@@ -561,6 +561,9 @@ pub(super) struct Prog {
     /// found once: a command binding one to a depth view takes the variant that compares on the
     /// GPU's sampler (`exec::Run::depth_entries`).
     pub(super) cmp_images: u64,
+    /// A compute program translated per lane with the same results, where the device takes it
+    /// (`rdna::translate::per_lane_exact`, `native::gpu::Decl::lanes`).
+    pub(super) lanes: bool,
 }
 
 /// The images (resources below 64) program `insts` reads with depth comparisons
@@ -1841,7 +1844,8 @@ pub(super) fn make_prog(kind: u8, user_sgprs: u16, words: &[u32], exe: Option<bo
     }
     let params = insts.iter().filter(|i| i.enc == rdna::Enc::Exp && (32..64).contains(&i.exp_target())).fold(0u32, |m, i| m | 1 << (i.exp_target() - 32));
     let cmp_images = cmp_images_of(&insts, &plan);
-    Ok((Prog { hash, id, insts, plan, spec, layout, mrt, writes, fmt_rt, dyn_images, params, cmp_images }, end))
+    let lanes = kind == 0 && ::native::gpu::decl().lanes && rdna::translate::per_lane_exact(&insts);
+    Ok((Prog { hash, id, insts, plan, spec, layout, mrt, writes, fmt_rt, dyn_images, params, cmp_images, lanes }, end))
 }
 
 /// `DS_NATIVE_GPU_CHAINS=<hash>+<hash>` or `all` (core system 3's batches, NATIVE-DESIGN.md 10
@@ -2728,6 +2732,8 @@ fn live_capture(st: &mut State, regs: &Regs, prog: &'static Prog, w: &'static Wr
     // stores' formats read as zeros, the stores dropped). The check's record, ranges and pages
     // come from its own layout.)
     let mut spec = super::exec::cs_spec(prog, prog.spec.wave64, local, rsrc2, &[], false, false);
+    // (The offline check binds the record as a storage buffer.)
+    ::native::exec::record_ring(&mut spec);
     spec.write_marks = false;
     spec.marks_held = false;
     spec.touch_test = false;

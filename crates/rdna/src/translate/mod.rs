@@ -551,6 +551,9 @@ pub const PT_FEEDBACK: u64 = ((PT_END - PT_BASE) >> PT_PAGE_SHIFT) * 8;
 /// The largest SGPR data a uniform-buffer binding holds (`Spec::sgpr_ubo`;
 /// Vulkan guarantees maxUniformBufferRange >= 16 KiB).
 pub const SGPR_UBO_MAX_DWORDS: u32 = 4096;
+/// The binding, from a vertex or pixel stage's base, of its SGPR data as a uniform buffer under
+/// the native binding model.
+pub const GFX_UBO_BINDING: u32 = 15;
 /// A batched compute translation's uniform window of the ring
 /// (`Spec::sgpr_ubo` 3; needs maxUniformBufferRange >= 64 KiB).
 pub const SGPR_WINDOW_DWORDS: u32 = 16384;
@@ -3209,7 +3212,14 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
     let window = spec.sgpr_ubo == 3 && spec.batched && spec.stage == Stage::Compute;
     let ubo = window || (spec.sgpr_ubo & 1 == 1 && !spec.batched && spec.sgpr_pc.is_none() && sgpr_dwords <= SGPR_UBO_MAX_DWORDS);
     let sd = if ubo { tr.sgpr_ubo_var(if window { SGPR_WINDOW_DWORDS } else { sgpr_dwords }) } else { tr.sb_var() };
-    let bnd = tr.alloc_binding(if ubo { BindingKind::SgprUniform } else { BindingKind::SgprData });
+    let bnd = if ubo && tr.native.is_some() && spec.stage != Stage::Compute {
+        // (The draws' one layout has both kinds, the uniform buffer past a stage's others.)
+        let n = spec.binding_base + GFX_UBO_BINDING;
+        tr.bindings.push(Binding { binding: n, kind: BindingKind::SgprUniform });
+        n
+    } else {
+        tr.alloc_binding(if ubo { BindingKind::SgprUniform } else { BindingKind::SgprData })
+    };
     tr.decorate_binding(sd, bnd);
     if !ubo && (spec.addresses || spec.sgpr_ubo != 0) {
         // Read-only: its loads need not wait for device-pointer stores.
@@ -3828,6 +3838,61 @@ fn lockstep_mode(spec: &Spec, code: &[Inst], sg_ballots: &crate::HashSet<u32>) -
         && !spec.lockstep_off
         && !lockstep_off(spec.code_base);
     (lockstep, one_wave)
+}
+
+/// Whether wave64 compute program `code`, which lockstep mode would take, gives the same results
+/// translated per lane (`Spec::lockstep_off`), its waves' halves two subgroups of their own:
+/// - its LDS, if any, is the compiler's register spills, each lane its own;
+/// - no lane mask is read as a value, sliced by a constant (lane 0 alone) or counted at a lane;
+/// - the cross-lane work in code some lanes may not run is reductions over the wave the program
+///   then tests each lane's own value against ([`reduce`]), v_readfirstlane's walks over the
+///   lanes' values, which each half makes of its own lanes, and reads of a lane of the same row
+///   that ask for its EXEC bit (the differences within a quad).
+/// Elsewhere (uniform blocks) the lanes are all there and the halves meet (`T::wave_read`).
+pub fn per_lane_exact(code: &[Inst]) -> bool {
+    per_lane_refusal(code).is_none()
+}
+
+/// Why `per_lane_exact` refuses `code`, if it does.
+pub fn per_lane_refusal(code: &[Inst]) -> Option<String> {
+    if code.is_empty() {
+        return Some("no code".into());
+    }
+    if !reduce::lds_only_spills(code) {
+        return Some("LDS".into());
+    }
+    if crate::wavemask::reads_mask_values(code, true) {
+        return Some("a lane mask read as a value".into());
+    }
+    if !native::mask_constants(code, true).is_empty() {
+        return Some("a lane mask with a constant".into());
+    }
+    let own = |i: &Inst| {
+        let n = i.base_name().unwrap_or("");
+        matches!(n, "s_barrier" | "v_writelane_b32") || n.starts_with("v_mbcnt") || i.enc == Enc::Ds && i.ds_gds()
+    };
+    if let Some(i) = code.iter().find(|i| own(i)) {
+        return Some(i.base_name().unwrap_or("").to_string());
+    }
+    let lanes = divergent_lane_ops(code);
+    if lanes.is_empty() {
+        return Some("no cross-lane work some lanes skip".into());
+    }
+    let r = reduce::wave_reductions(code);
+    let starts = block_starts(code);
+    let alike = |k: usize, i: &Inst| match i.ext {
+        crate::Ext::None => i.base_name() == Some("v_readfirstlane_b32"),
+        // (A lane of the same row of 16, EXEC's bit there asked for (no FI): one that left reads as
+        // one masked off. Not where the block turned lanes on since: they may have left.)
+        crate::Ext::Dpp16(d) => {
+            d >> 18 & 1 == 0 && !code[..k].iter().rev().take_while(|p| !starts.contains(&p.pc) || p.pc == i.pc).chain(code[..k].iter().rev().find(|p| starts.contains(&p.pc))).any(|p| {
+                let n = p.base_name().unwrap_or("");
+                (writes_sgpr(p, crate::OP_EXEC_LO) || n.contains("saveexec") || n.contains("wrexec")) && !n.starts_with("v_cmpx") && !n.starts_with("s_and")
+            })
+        }
+        _ => false,
+    };
+    code.iter().enumerate().find(|(k, i)| lanes.contains(&i.pc) && !r.scans.contains(&i.pc) && !r.reads.contains_key(&i.pc) && !alike(*k, i)).map(|(_, i)| i).map(|i| format!("{:#x}: {}{}", i.pc, i.base_name().unwrap_or(""), if let crate::Ext::Dpp16(d) = i.ext { format!(" dpp {:#x}", d >> 8 & 0x1ff) } else { String::new() }))
 }
 
 /// Pcs of the cross-lane operations ([`crate::cross_lane`]) in blocks a

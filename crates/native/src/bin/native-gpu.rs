@@ -1250,7 +1250,7 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
                         continue;
                     };
                     // (`fma`, `nonan`, `roots`: the float rules given up, `gpu::Relax`.)
-                    let code = native::gpu::device_code_relaxed(&out.spirv, native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots") });
+                    let code = native::gpu::device_code_relaxed(&out.spirv, native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots"), strict: !has("fma") });
                     let made = unsafe { gpu.device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None) };
                     let Ok(sm) = made else {
                         println!("  [{f}] no module");

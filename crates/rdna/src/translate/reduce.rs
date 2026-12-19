@@ -179,6 +179,30 @@ mod tests {
         w
     }
 
+    /// Per lane where the cross-lane work of code some lanes skip is a wave's reductions alone.
+    #[test]
+    fn per_lane_where_only_reductions_are_divergent() {
+        let sopp = |n: &str, d: u32| 0x17F << 23 | op(SOPP, n) << 16 | d;
+        let skip = |body: &[u32]| {
+            // v_cmpx_lt_u32 5, v3: some lanes go on; s_cbranch_execz over the body.
+            let mut w = vec![0x3E << 25 | op(VOPC, "v_cmpx_lt_u32") << 17 | 3 << 9 | 133, sopp("s_cbranch_execz", body.len() as u32)];
+            w.extend_from_slice(body);
+            w.push(0xBF81_0000);
+            crate::decode_program(&w).unwrap()
+        };
+        let mut body = kernel("v_or_b32", 1);
+        body.pop();
+        assert!(super::super::per_lane_exact(&skip(&body)));
+        // A scan by other shifts is other cross-lane work; LDS another lane may read too.
+        let mut other = kernel("v_or_b32", 3);
+        other.pop();
+        assert!(!super::super::per_lane_exact(&skip(&other)));
+        body.extend([0x36 << 26 | op(DS, "ds_write_b32") << 18, 3 << 8]);
+        assert!(!super::super::per_lane_exact(&skip(&body)));
+        // (Nothing divergent across lanes: lockstep mode has no reason to take it.)
+        assert!(!super::super::per_lane_exact(&skip(&[])));
+    }
+
     #[test]
     fn a_waves_reduction_is_found_whole() {
         for (name, want) in [("v_or_b32", ReduceOp::Or), ("v_min_f32", ReduceOp::MinF), ("v_max_f32", ReduceOp::MaxF)] {

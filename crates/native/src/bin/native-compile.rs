@@ -53,7 +53,7 @@ fn compute_key(code: &[u32], bindings: &[rdna::translate::Binding]) -> Option<u6
     k.words(code);
     for b in bindings {
         let ty = match b.kind {
-            K::SgprUniform => 6u64,
+            K::SgprUniform => 8u64,
             K::SgprData | K::Buffer(_) | K::Gds | K::Debug | K::Watchdog | K::LodStats | K::Marks => 7,
             K::Address(_) => continue,
             _ => return None,
@@ -96,7 +96,7 @@ fn main() {
             // (`--inspect` with `--dis`: the program's instructions too; with `--nest`, read below.)
             "--lean" => lean = true,
             "--device" => device = true,
-            "--dis" | "--nest" | "--depth" | "--noguards" | "--nolock" | "--smemwide" | "--perlane" | "--votes" | "--counts" | "--groups" | "--nogroups" | "--exe" => {}
+            "--dis" | "--per-lane" | "--nest" | "--depth" | "--noguards" | "--nolock" | "--smemwide" | "--perlane" | "--votes" | "--counts" | "--groups" | "--nogroups" | "--exe" => {}
             // (`--spec <file>`: read below.)
             "--spec" => {
                 args.next();
@@ -124,6 +124,27 @@ fn main() {
             Ok(b) => bundles.push(b),
             Err(e) => eprintln!("native-compile: the executable's shaders not read: {e}"),
         }
+    }
+    // `--per-lane`: the compute programs the runtime translates per lane (`per_lane_exact`), and how
+    // many there are.
+    if std::env::args().any(|a| a == "--per-lane") {
+        let (mut seen, mut yes) = (HashSet::new(), 0usize);
+        for b in &bundles {
+            for p in &b.programs {
+                let Some(o) = shaderlib::Object::parse(&p.object).filter(|o| o.kind() == shaderlib::Kind::Compute) else { continue };
+                let h = program_hash(&o, p);
+                if !seen.insert(h) {
+                    continue;
+                }
+                if let Ok(pp) = native::compile::prepare(p) {
+                    let why = if pp.spec.wave64 { rdna::translate::per_lane_refusal(&pp.insts) } else { Some("wave32".into()) };
+                    yes += why.is_none() as usize;
+                    println!("{h:016x} {} instructions {}: {}", pp.insts.len(), b.path, why.unwrap_or("per lane".into()));
+                }
+            }
+        }
+        println!("{yes} of {} compute programs", seen.len());
+        return;
     }
     // `--inspect <hash>`: one program's translation: the lane model, the
     // translator's warnings, the plan's resources and loads.

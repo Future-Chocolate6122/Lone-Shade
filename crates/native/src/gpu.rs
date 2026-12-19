@@ -1971,8 +1971,16 @@ pub struct Decl {
     /// value for a NaN or an infinity, where the title's code makes and tests them. On the designs
     /// not checked (`DS_NATIVE_NAN_PRESERVE=1` / `0` forces it).
     pub nan_widths: u32,
-    /// `DS_NATIVE_FMA=1`: every module's multiplies and adds may be fused (`allow_contraction`).
+    /// The compute and pixel modules' multiplies and adds may be fused (`allow_contraction`): the
+    /// last bit differs from the console's. Never the vertex modules': two passes' programs would
+    /// place the same vertex at two depths. On NVIDIA's devices (`DS_NATIVE_FMA=1` / `0` forces it).
     pub fma: bool,
+    /// The commands' records are uniform buffers (`exec::record_ubo`). On NVIDIA's devices
+    /// (`DS_NATIVE_UBO=1` / `0` forces it).
+    pub ubo: bool,
+    /// The compute programs that give the same results per lane are translated so
+    /// (`rdna::translate::per_lane_exact`). On NVIDIA's devices (`DS_NATIVE_LANES=1` / `0`).
+    pub lanes: bool,
     /// What was decided, for the log.
     pub said: String,
 }
@@ -2002,7 +2010,7 @@ pub fn decl() -> &'static Decl {
             unsafe { instance.destroy_instance(None) };
             d
         })();
-        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, fma: false, said: format!("no device to decide by ({e}): the portable modes") })
+        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, fma: false, ubo: false, lanes: false, said: format!("no device to decide by ({e}): the portable modes") })
     })
 }
 
@@ -2045,17 +2053,21 @@ fn decide(instance: &ash::Instance, p: vk::PhysicalDevice) -> Decl {
     unsafe { instance.get_physical_device_properties2(p, &mut p2) };
     let nan_offered = (fc.shader_signed_zero_inf_nan_preserve_float16 == vk::TRUE) as u32 | ((fc.shader_signed_zero_inf_nan_preserve_float32 == vk::TRUE) as u32) << 1 | ((fc.shader_signed_zero_inf_nan_preserve_float64 == vk::TRUE) as u32) << 2;
     let nan_widths = if forced("DS_NATIVE_NAN_PRESERVE").unwrap_or(!checked) { nan_offered } else { 0 };
-    let fma = forced("DS_NATIVE_FMA").unwrap_or(false);
+    let nvidia = pr.vendor_id == 0x10de;
+    let fma = forced("DS_NATIVE_FMA").unwrap_or(nvidia);
+    let ubo = forced("DS_NATIVE_UBO").unwrap_or(nvidia);
+    let lanes = forced("DS_NATIVE_LANES").unwrap_or(nvidia);
     let said = format!(
-        "device {:04x}:{:04x} {} for the lane modes; {}; multiplies and adds {}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
+        "device {:04x}:{:04x} {} for the lane modes; {}; multiplies and adds {}; records as {} buffers; exact programs per lane: {lanes}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
         pr.vendor_id,
         pr.device_id,
         if seen { "seen right" } else { "not checked" },
         if checked { "the lane modes by program" } else { "the portable modes" },
         if fma { "fused where the driver likes" } else { "never fused" },
+        if ubo { "uniform" } else { "storage" },
         if max_reconv { "declared" } else { "not declared" },
     );
-    Decl { checked, max_reconv, nan_widths, fma, said }
+    Decl { checked, max_reconv, nan_widths, fma, ubo, lanes, said }
 }
 
 /// What an upscaler's SDK asks of the instance and the device beyond native's own (DLSS through
@@ -3897,7 +3909,7 @@ pub fn module_layout_on(device: &ash::Device, heap_layout: vk::DescriptorSetLayo
     let mut b0 = Vec::new();
     for b in bindings {
         let ty = match b.kind {
-            BindingKind::SgprUniform => vk::DescriptorType::UNIFORM_BUFFER,
+            BindingKind::SgprUniform => vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC,
             BindingKind::SgprData | BindingKind::Buffer(_) | BindingKind::Gds | BindingKind::Debug | BindingKind::Watchdog | BindingKind::LodStats | BindingKind::Marks => vk::DescriptorType::STORAGE_BUFFER,
             BindingKind::Address(_) => continue,
             ref k => return Err(format!("binding {k:?} in a native module")),
@@ -3989,6 +4001,8 @@ pub struct Relax {
     pub fma: bool,
     /// No NaN, infinity and signed-zero rules declared (`Decl::nan_widths`).
     pub nan: bool,
+    /// The multiplies and adds never fused, whatever the device's rule (`Decl::fma`).
+    pub strict: bool,
     /// Reciprocals and square roots from the approximate 1/sqrt (`fast_roots`).
     pub roots: bool,
 }
@@ -4130,7 +4144,7 @@ pub fn device_code_relaxed(spirv: &[u32], relax: Relax) -> std::borrow::Cow<'_, 
             code = std::borrow::Cow::Owned(v);
         }
     }
-    if d.fma || relax.fma {
+    if relax.fma || d.fma && !relax.strict && matches!(execution_model(spirv), Some(GL_COMPUTE | FRAGMENT)) {
         if let Some(v) = allow_contraction(&code) {
             code = std::borrow::Cow::Owned(v);
         }
@@ -4141,6 +4155,27 @@ pub fn device_code_relaxed(spirv: &[u32], relax: Relax) -> std::borrow::Cow<'_, 
         }
     }
     code
+}
+
+/// SPIR-V's execution models of compute and pixel modules.
+const GL_COMPUTE: u32 = 5;
+const FRAGMENT: u32 = 4;
+
+/// The execution model of `spirv`'s first entry point.
+fn execution_model(spirv: &[u32]) -> Option<u32> {
+    const OP_ENTRY_POINT: u32 = 15;
+    let mut i = 5;
+    while i + 1 < spirv.len() {
+        let (wc, op) = ((spirv[i] >> 16) as usize, spirv[i] & 0xffff);
+        if op == OP_ENTRY_POINT {
+            return Some(spirv[i + 1]);
+        }
+        if wc == 0 {
+            return None;
+        }
+        i += wc;
+    }
+    None
 }
 
 /// `DS_NATIVE_MAX_RECONV_STAGES=compute|graphics` (diagnosis, 2026-12-13: the RTX 50 path's colours

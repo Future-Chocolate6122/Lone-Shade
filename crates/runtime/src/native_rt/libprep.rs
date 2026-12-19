@@ -310,6 +310,8 @@ fn base_key(g: &::native::gpu::Gpu, exact: bool) -> ::native::store::Key {
     base.bytes(switches().as_bytes());
     base.u64(g.partitioned as u64);
     base.u64(g.max_reconv as u64);
+    let d = ::native::gpu::decl();
+    base.u64(d.fma as u64 | (d.ubo as u64) << 1 | (d.lanes as u64) << 2);
     base.u64(exact as u64);
     base
 }
