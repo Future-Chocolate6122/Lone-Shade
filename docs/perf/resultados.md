@@ -1837,7 +1837,6 @@ ms por fotograma y 56,8 % en un vblank (controles -222324 y -224327: 25,40 / 25,
 píxeles. Tests: `-p dsport` 139
 pasan, 0 fallan, 5 ignorados; `-p native` 51 pasan (50 + el test del censo).
 
-
 ## Plan 2, tarea 5: por qué tardan los shaders, Nsight Graphics (2026-12-17/18, sin prototipo)
 
 Pregunta: ¿en qué se van los ~22 ms de GPU por fotograma, programa a programa, y por qué paran
@@ -2503,3 +2502,73 @@ Tres parejas alternadas en cada ruta, el mismo binario (`local-data/fase4c-runs.
   capturas de las vistas sin diferencias propias.
 - Sin probar: el tramo por encima del 96 % con el nivel suave puesto (ninguna sesión llegó),
   texturas completas en 8 GB y otras zonas del juego.
+
+## Proyecto de shaders, fase 2: las opciones internas del juego (2026-12-19)
+
+`perf-run.ps1 -RouteOptions` y `scripts/options-ab.py` alternan cada opción con el valor del juego
+dentro de una sesión, dos veces por vista. Las direcciones de las 486 opciones encontradas en el
+ejecutable quedan en `local-data` (`DS_CONVAR_FILE`). Primera pasada, 28 opciones en v01, v06 y v10
+(-120033); la base repite con una desviación de 0,14-0,32 ms. Casi todas son cotas (el sistema
+apagado entero), no propuestas:
+
+| Opción | Media (ms) | v01 | v06 | v10 |
+| --- | --- | --- | --- | --- |
+| `r_enableCascadeShadows=0` (sin sombras del sol) | −2,25 | −0,80 | −3,38 | −2,57 |
+| `r_projectedDecalEnable=0` (sin calcomanías) | −1,18 | −1,95 | −3,30 | +1,70 |
+| `GIEnableUpdates=0` (luz indirecta congelada) | −0,88 | −0,88 | −0,80 | −0,97 |
+| `fog_enable=0` | −0,78 | −1,12 | −0,88 | −0,35 |
+| `GIEnableRender=0` | −0,51 | −0,45 | −0,60 | −0,47 |
+| `sunShadowMaxDistance=100` (de 250) | −0,27 | −0,27 | −0,07 | −0,47 |
+| `r_bloomEnable=0` | −0,23 | −0,17 | −0,20 | −0,32 |
+
+El resto queda entre −0,16 y +1,03: teselación, viento, agua, sombras de contacto, desenfoques,
+iteraciones de reflejos y cómputo asíncrono no ganan. El juego ya usa los valores de su modo
+Rendimiento en teselación y cascadas. Ninguna opción se activa: ni apagando sistemas enteros se
+llega a 16,7 ms. Queda sin probar una segunda pasada con reducciones suaves.
+
+### Lo que cuestan las calcomanías no es GPU: el juego espera en la parte 2
+
+En v06 (perfil de GPU y línea temporal, -124648 con ellas y -125115 sin ellas) los draws bajan solo
+0,5 ms, pero la segunda parte del juego pasa de 15,0 a 7,3 ms.
+
+- `jobtrace on|off` y `scripts/title-jobs.py`: cada trabajo del juego con su hilo y sus tiempos. En
+  la parte 2 hay 1,8 / 1,9 / 3,3 / 2,7 / 2,6 ms por fotograma (v01, v02, v06, v10, v15) sin ningún
+  trabajo en marcha. Es una segunda espera a la GPU dentro del fotograma.
+- En el fotograma mirado a mano, la espera acaba con un dispatch de la cola 0x30, cuya etiqueta ya
+  estaba cumplida 3,9 ms antes: iba detrás de una orden gráfica de 54.912 palabras.
+- Descartado adelantar esas colas (partir la orden gráfica en sus etiquetas): de los huecos, lo
+  evitable es como mucho ~1,0 ms en v06 y menos de 0,1 en las otras cuatro. No se hizo prototipo.
+
+### Los hilos ociosos del juego estorban a los que trabajan: siesta con centinelas
+
+Los 13 hilos de trabajos del juego, sin nada que hacer, miran la cola y duermen 0,2 ms (`jobidle`).
+Alternando los ajustes en sesión:
+
+| Ajuste | Media (ms) | Nota |
+| --- | --- | --- |
+| Sin dormir (`job_idle=0`) | +16,06 | v01, v06, v10 |
+| Mirar 3 ms antes de dormir (`job_idle=3000`) | +3,10 | ídem |
+| Dormir 10 ms (`job_sleep=10000`), todos | +0,04 | 7 vistas: −1,95 en v06, +0,4 a +0,7 en v02, v08, v10 y v13 |
+| Despertar al crear o liberar un trabajo, solo | −0,04 | 7 vistas |
+| Siesta de 10 ms, 3 centinelas, sin despertar | −0,27 | +0,1 a +0,2 en v08, v10 y v13 |
+| **Siesta de 10 ms, 3 centinelas y despertar** | **−0,27** | v06 −0,75; la peor, v08, +0,03 |
+
+La primera medida de "dormir 10 ms" (−0,79) era de cuatro vistas, sin las ligeras: no valía.
+
+Por defecto la última (`DS_JOB_NAP=10000`, `DS_JOB_SENTINELS=3`, `DS_JOB_PUSH_WAKE=1`; con
+`DS_JOB_NAP=0 DS_JOB_PUSH_WAKE=0` queda como antes). Dos ganchos nuevos en el juego: donde mete un
+trabajo en la cola y donde un contador libera uno. Los centinelas siguen mirando cada 0,2 ms porque
+hay trabajos que esperan un valor en memoria y nada avisa de ellos.
+
+Caminando, tres parejas alternadas (`local-data/siesta-runs.txt`):
+
+| | Antes | Siesta |
+| --- | --- | --- |
+| fps | 50,8 / 48,8 / 49,3 | 54,2 / 52,0 / 49,8 |
+| Fotogramas en un vblank | 86,2 / 85,9 / 85,8 % | 87,6 / 93,4 / 90,1 % |
+| p99 mediano | 29,0 / 28,8 / 28,9 ms | 29,1 / 25,3 / 28,9 ms |
+| Tirones | 67 / 103 / 62 | 94 / 80 / 64 |
+
+Mejoran las tres parejas (+3,4, +3,2 y +0,5 fps). Los tirones no cambian. Sin probar: procesadores
+con otro número de núcleos y otras zonas del juego.
+

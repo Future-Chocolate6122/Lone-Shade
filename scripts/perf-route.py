@@ -110,7 +110,12 @@ OPT_ROUNDS, OPT_SETTLE_S, OPT_WINDOW_S = 2, 1.5, 3.0
 
 def options_script(tag, options, shots, ctl):
     """The options' comparison at a view: `options` a list of `name=value[+name=value]`. The
-    windows are named `opt <view> <option's number> <round>`, the game's own values number 0."""
+    windows are named `opt <view> <option's number> <round>`, the game's own values number 0.
+    (`tune:<switch>=<value>/<default>`: a switch of the port's, `tune`, in the same way.)"""
+    def line(n, v, back):
+        if n.startswith("tune:"):
+            return ctl(f"tune {n[5:]} {v.split('/')[1 if back else 0]}")
+        return ctl(f"convar {n} {'title' if back else v}")
     def window(k, r):
         return [f"wait {OPT_SETTLE_S:.1f}", 'print "dsport-frames: reset"', f"wait {OPT_WINDOW_S:.1f}", f'print "dsport-frames: opt {tag} {k} {r}"']
     out = window(0, 0)
@@ -120,11 +125,11 @@ def options_script(tag, options, shots, ctl):
     for k, o in enumerate(options, 1):
         sets = [x.split("=", 1) for x in o.split("+")]
         for r in range(OPT_ROUNDS):
-            out += [ctl(f"convar {n} {v}") for n, v in sets] + window(k, r)
+            out += [line(n, v, False) for n, v in sets] + window(k, r)
             if shots and r == OPT_ROUNDS - 1:
                 out += [f'print "dsport-shot: opt_{tag}_{k}"', "wait 0.5"]
             r0 += 1
-            out += [ctl(f"convar {n} title") for n, _ in sets] + window(0, r0)
+            out += [line(n, v, True) for n, v in sets] + window(0, r0)
     return out
 
 
@@ -177,6 +182,8 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
                 *[ctl(c) for v, c in controls if v == n],
                 f"wait {dwell:.1f}",
                 f'print "dsport-frames: {tag} v{n:02d}"',
+                # (`--ctl <view>e:<command>`: as it ends.)
+                *[ctl(c) for v, c in controls if v == f"{n}e"],
             ]
             if gpuprofile and k == (len(views) + 1) // 2:
                 out.append(ctl("native gpuprofile"))
@@ -245,7 +252,7 @@ def prepare(a):
     if args.exists() and not keep.exists():
         shutil.copy2(args, keep)
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
-    controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
+    controls = [(int(k) if k.isdigit() else k, c) for k, c in (c.split(":", 1) for c in a.ctl)]
     if a.views:
         text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, [int(v) for v in a.view.split(",") if int(v)], a.dwell, [int(f) for f in a.ab_shots.split(",") if f.strip()], [o.strip() for o in a.options.split(",") if o.strip()])
     else:
@@ -415,7 +422,7 @@ def main():
     pp.add_argument("--options", default="", help="<name>=<value>[+<name>=<value>],...: with --views, each of the game's options compared with the game's own value at each view (scripts/options-ab.py)")
     pp.add_argument("--dwell", type=float, default=VIEW_DWELL_S, help="with --views: each view's window in seconds")
     pp.add_argument("--ab-shots", default="", help="<form>,<form>,...: with --views, the glitch check's shots of each view in those forms and the control's (scripts/glitch-check.py)")
-    pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins)")
+    pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins, <view number>e:<command> as it ends)")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)
     pd.add_argument("--log", required=True)
