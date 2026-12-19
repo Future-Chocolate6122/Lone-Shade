@@ -68,6 +68,11 @@ juego. Lo que hizo falta para que funcione:
 - Los contadores de la GPU solo los lee un administrador: sin la app de Claude elevada, Nsight
   cierra el juego a los ~10 s con `GPU Performance Counters unavailable` (runs 20261217-230924 y
   -231101). La salida de `ngfx.exe` queda en `ngfx\ngfx-stdout.txt`.
+- `-RouteOptions '<nombre>=<valor>[+<nombre>=<valor>],...'` (con `-RouteViews`): en cada vista,
+  ventanas de 3 s con cada opción interna del juego y, antes, entre medias y después, con el valor
+  del juego; con `-RouteShots`, una captura de cada una. `python scripts\options-ab.py <run>` da los
+  ms por fotograma que quita o añade cada una. Las opciones que el port no trae se leen de la lista
+  local que indique `DS_CONVAR_FILE` (`local-data\convars-extra.txt`, fuera de Git).
 - `-RouteView <n> -RouteDwell <s>`: una sola vista durante `s` segundos, para que el arranque por
   tiempo de la traza caiga dentro.
 - Con Nsight el juego arranca más lento y la vista 15 empezó entre 132 y 269 s: con

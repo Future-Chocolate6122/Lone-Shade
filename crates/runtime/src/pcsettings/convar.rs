@@ -10,6 +10,7 @@
 //! alone and logged).
 
 use parking_lot::Mutex;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +112,37 @@ pub const VARS: &[Var] = &[
     v("r_windSimAsync", 0x2407e6d, 0x2f245f8, Kind::Bool),
 ];
 
+/// The variables: `VARS`, then those of `DS_CONVAR_FILE` (diagnosis: a text file, a line each of
+/// `<name> <string> <object> bool|int|float`, the addresses module-relative in hex).
+fn vars() -> &'static [Var] {
+    static ALL: OnceLock<Vec<Var>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<Var> = VARS.iter().map(|x| v(x.name, x.string, x.obj, x.kind)).collect();
+        if let Ok(path) = std::env::var("DS_CONVAR_FILE") {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => all.extend(text.lines().filter_map(parse_line).filter(|x| VARS.iter().all(|k| k.name != x.name))),
+                Err(e) => crate::warn!("pc settings: DS_CONVAR_FILE: {e}"),
+            }
+        }
+        all
+    })
+}
+
+/// One line of `DS_CONVAR_FILE`; its object must lie in the executable's data.
+fn parse_line(line: &str) -> Option<Var> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let [name, string, obj, kind] = w[..] else { return None };
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+    let kind = match kind {
+        "bool" => Kind::Bool,
+        "int" => Kind::Int,
+        "float" => Kind::Float,
+        _ => return None,
+    };
+    let obj = hex(obj).filter(|o| *o >= DATA.start && *o + 0x70 <= DATA.end)?;
+    Some(v(Box::leak(name.to_string().into_boxed_str()), hex(string)?, obj, kind))
+}
+
 const VALUE: u64 = 0x68;
 const STORAGE: u64 = 0x60;
 /// The main executable's writable data (its PT_LOAD at 0x26dc000, 0xc957c1 bytes in memory):
@@ -159,7 +191,12 @@ struct State {
 }
 
 static BASE: AtomicU64 = AtomicU64::new(0);
-static OK: [AtomicBool; 48] = [const { AtomicBool::new(false) }; 48];
+static OK: OnceLock<Vec<bool>> = OnceLock::new();
+
+fn ok(i: usize) -> bool {
+    OK.get().is_some_and(|o| o[i])
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
@@ -167,20 +204,22 @@ static DIRTY: AtomicBool = AtomicBool::new(false);
 pub fn init(base: u64, image: &[u8]) {
     BASE.store(base, Ordering::Relaxed);
     let mut bad = Vec::new();
-    for (i, var) in VARS.iter().enumerate() {
+    let mut found = Vec::new();
+    for var in vars() {
         let s = var.string as usize;
         let ok = image.get(s..s + var.name.len() + 1).is_some_and(|b| &b[..var.name.len()] == var.name.as_bytes() && b[var.name.len()] == 0);
-        OK[i].store(ok, Ordering::Relaxed);
+        found.push(ok);
         if !ok {
             bad.push(var.name);
         }
     }
+    let _ = OK.set(found);
     if bad.is_empty() {
-        crate::info!("pc settings: {} title console variables found", VARS.len());
+        crate::info!("pc settings: {} title console variables found", vars().len());
     } else {
         crate::warn!("pc settings: console variables not where expected (another title version?), left alone: {}", bad.join(", "));
     }
-    *STATE.lock() = Some(State { want: vec![None; VARS.len()], scale: vec![None; VARS.len()], cap: vec![None; VARS.len()], orig: vec![None; VARS.len()], wrote: vec![None; VARS.len()] });
+    *STATE.lock() = Some(State { want: vec![None; vars().len()], scale: vec![None; vars().len()], cap: vec![None; vars().len()], orig: vec![None; vars().len()], wrote: vec![None; vars().len()] });
     // The stored PC settings (read before the executable loaded).
     super::apply();
 }
@@ -191,7 +230,7 @@ pub fn base() -> u64 {
 }
 
 fn index(name: &str) -> Option<usize> {
-    VARS.iter().position(|v| v.name == name)
+    vars().iter().position(|v| v.name == name)
 }
 
 pub fn float(v: f32) -> u32 {
@@ -276,8 +315,8 @@ pub fn tick() {
     let mut g = STATE.lock();
     let Some(s) = g.as_mut() else { return };
     let mut waiting = false;
-    for (i, var) in VARS.iter().enumerate() {
-        if !OK[i].load(Ordering::Relaxed) {
+    for (i, var) in vars().iter().enumerate() {
+        if !ok(i) {
             continue;
         }
         let obj = base + var.obj;
@@ -351,12 +390,12 @@ pub fn report() {
     let base = BASE.load(Ordering::Relaxed);
     let g = STATE.lock();
     let Some(s) = g.as_ref() else { return };
-    let lines: Vec<String> = VARS
+    let lines: Vec<String> = vars()
         .iter()
         .enumerate()
         .map(|(i, var)| {
             let obj = base + var.obj;
-            let ok = OK[i].load(Ordering::Relaxed);
+            let ok = ok(i);
             let built = ok && base != 0 && unsafe { (obj as *const u64).read_volatile() } != 0;
             let cur = built.then(|| {
                 let (own, storage) = fields(base, obj);
@@ -379,11 +418,11 @@ pub fn report() {
 /// A variable set by name for a test (`convar <name> <value|title>`): the value parsed by the
 /// variable's kind; `title` puts the title's own back.
 pub fn set_for_test(name: &str, value: &str) -> Result<(), String> {
-    let i = index(name).ok_or_else(|| format!("no console variable {name} (known: {})", VARS.iter().map(|v| v.name).collect::<Vec<_>>().join(", ")))?;
+    let i = index(name).ok_or_else(|| format!("no console variable {name} (known: {})", vars().iter().map(|v| v.name).collect::<Vec<_>>().join(", ")))?;
     let bits = if value == "title" {
         None
     } else {
-        Some(match VARS[i].kind {
+        Some(match vars()[i].kind {
             Kind::Bool => match value {
                 "1" | "true" | "on" => 1,
                 "0" | "false" | "off" => 0,
@@ -395,4 +434,19 @@ pub fn set_for_test(name: &str, value: &str) -> Result<(), String> {
     };
     want(name, bits);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_lines() {
+        let x = parse_line("r_someOption 0x23c6f14 0x2f2dfb8 int").unwrap();
+        assert_eq!((x.name, x.string, x.obj, x.kind), ("r_someOption", 0x23c6f14, 0x2f2dfb8, Kind::Int));
+        // Not four words, an unknown kind, an object outside the executable's data.
+        for bad in ["", "a 0x1 0x2f2dfb8", "a 0x1 0x2f2dfb8 text", "a 0x1 0x10 int"] {
+            assert!(parse_line(bad).is_none(), "{bad}");
+        }
+    }
 }

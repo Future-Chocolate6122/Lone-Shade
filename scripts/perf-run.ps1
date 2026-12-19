@@ -75,8 +75,13 @@ param(
     [switch]$RouteAllViews,
     # With -RouteViews: only this view (its number in the game's list), and each view's window in
     # seconds (10 by default): one view held long enough for -Ngfx's fixed start time to fall in it.
-    [int]$RouteView = 0,
+    # (Or several: '1,6,10'.)
+    [string]$RouteView = '',
     [double]$RouteDwell = 0,
+    # With -RouteViews: the game's own options compared at each view with the game's values, as
+    # '<name>=<value>[+<name>=<value>],...' (scripts\options-ab.py reads them). Those the port does
+    # not know are read from the file of DS_CONVAR_FILE.
+    [string]$RouteOptions = '',
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
@@ -220,7 +225,7 @@ $meta = [ordered]@{
     label = $Label
     note = $Note
     save = $Save
-    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots; views = [bool]$RouteViews; view = $RouteView; dwell = $RouteDwell } } else { $null })
+    route = $(if ($Route) { [ordered]@{ levels = $Route; minutes = $RouteMinutes; shots = [bool]$RouteShots; views = [bool]$RouteViews; view = $RouteView; dwell = $RouteDwell; options = $RouteOptions } } else { $null })
     started = (Get-Date).ToString('s')
     via = $(if ($ViaLauncher) { 'launcher' } else { 'dsport' })
     env = $vars
@@ -241,6 +246,7 @@ if ($Route) {
     if ($RouteView) { $prep += @('--view', "$RouteView") }
     if ($RouteDwell -gt 0) { $prep += @('--dwell', "$RouteDwell") }
     if ($RouteAbShots) { $prep += @('--ab-shots', $RouteAbShots) }
+    if ($RouteOptions) { $prep += @('--options', $RouteOptions) }
     foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }

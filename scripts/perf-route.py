@@ -102,7 +102,33 @@ def ab_shots_script(cam, tag, forms, ctl):
     return out
 
 
-def views_script(root, levels, shots, gpuprofile=False, every=False, controls=(), only=0, dwell=VIEW_DWELL_S, ab_shots=()):
+# The game's own options compared at a view (`--options`, scripts/options-ab.py): for each, windows
+# of these seconds with it and, before, between and after, with the game's value, each after the
+# seconds the frame takes to settle in it.
+OPT_ROUNDS, OPT_SETTLE_S, OPT_WINDOW_S = 2, 1.5, 3.0
+
+
+def options_script(tag, options, shots, ctl):
+    """The options' comparison at a view: `options` a list of `name=value[+name=value]`. The
+    windows are named `opt <view> <option's number> <round>`, the game's own values number 0."""
+    def window(k, r):
+        return [f"wait {OPT_SETTLE_S:.1f}", 'print "dsport-frames: reset"', f"wait {OPT_WINDOW_S:.1f}", f'print "dsport-frames: opt {tag} {k} {r}"']
+    out = window(0, 0)
+    if shots:
+        out += [f'print "dsport-shot: opt_{tag}_0"', "wait 0.5"]
+    r0 = 0
+    for k, o in enumerate(options, 1):
+        sets = [x.split("=", 1) for x in o.split("+")]
+        for r in range(OPT_ROUNDS):
+            out += [ctl(f"convar {n} {v}") for n, v in sets] + window(k, r)
+            if shots and r == OPT_ROUNDS - 1:
+                out += [f'print "dsport-shot: opt_{tag}_{k}"', "wait 0.5"]
+            r0 += 1
+            out += [ctl(f"convar {n} title") for n, _ in sets] + window(0, r0)
+    return out
+
+
+def views_script(root, levels, shots, gpuprofile=False, every=False, controls=(), only=(), dwell=VIEW_DWELL_S, ab_shots=(), options=()):
     """The deterministic route: each level loaded, the free camera put at each of the game's own
     screenshot positions in turn (`SetCameraPos`), a window of VIEW_DWELL_S seconds there once the
     area has streamed in, and a screenshot of each view: the same pictures every session, no
@@ -124,9 +150,9 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
         views = list(enumerate(game_views(root, (w, l)), 1))
         if only:
             n_all = len(views)
-            views = [v for v in views if v[0] == only]
-            if not views:
-                raise SystemExit(f"perf-route: --view {only}: level {tag} has views 1-{n_all}")
+            views = [v for v in views if v[0] in only]
+            if len(views) != len(set(only)):
+                raise SystemExit(f"perf-route: --view {','.join(map(str, only))}: level {tag} has views 1-{n_all}")
         elif not every and (w, l) in VIEWS_PICK:
             views = [v for v in views if v[0] in VIEWS_PICK[(w, l)]]
         out += [
@@ -158,6 +184,8 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
                 out += [f'print "dsport-shot: view_{w}_{l}_{n:02d}"', "wait 0.5"]
             if ab_shots:
                 out += ab_shots_script(cam, f"{w}_{l}_{n:02d}", ab_shots, ctl)
+            if options:
+                out += options_script(f"v{n:02d}", options, shots, ctl)
         # (The gameplay camera back: the debug camera stays on through level loads.)
         out += ["+ToggleDebugCamera", "wait 0.5"]
         total += len(views)
@@ -219,7 +247,7 @@ def prepare(a):
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
     if a.views:
-        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, a.view, a.dwell, [int(f) for f in a.ab_shots.split(",") if f.strip()])
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, [int(v) for v in a.view.split(",") if int(v)], a.dwell, [int(f) for f in a.ab_shots.split(",") if f.strip()], [o.strip() for o in a.options.split(",") if o.strip()])
     else:
         text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
@@ -383,7 +411,8 @@ def main():
     pp.add_argument("--all-views", action="store_true", help="with --views: every position, not VIEWS_PICK's")
     # (One view held for a long window: a GPU Trace's fixed start time then falls inside it
     # whatever the boot and the level load took, 2026-12-17.)
-    pp.add_argument("--view", type=int, default=0, help="with --views: only this view (its number in the game's list)")
+    pp.add_argument("--view", default="0", help="with --views: only this view, or these (<n>,<n>: their numbers in the game's list)")
+    pp.add_argument("--options", default="", help="<name>=<value>[+<name>=<value>],...: with --views, each of the game's options compared with the game's own value at each view (scripts/options-ab.py)")
     pp.add_argument("--dwell", type=float, default=VIEW_DWELL_S, help="with --views: each view's window in seconds")
     pp.add_argument("--ab-shots", default="", help="<form>,<form>,...: with --views, the glitch check's shots of each view in those forms and the control's (scripts/glitch-check.py)")
     pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins)")
