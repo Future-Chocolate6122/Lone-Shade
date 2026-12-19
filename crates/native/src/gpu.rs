@@ -3988,6 +3988,110 @@ pub struct Relax {
     pub fma: bool,
     /// No NaN, infinity and signed-zero rules declared (`Decl::nan_widths`).
     pub nan: bool,
+    /// Reciprocals and square roots from the approximate 1/sqrt (`fast_roots`).
+    pub roots: bool,
+}
+
+/// `spirv` with its reciprocals (1.0 / x) as the square of 1/sqrt(|x|) with x's sign, and its
+/// square roots as x / sqrt(x) (x where x is zero): NVIDIA's compiler makes each division and
+/// square root of a seed, a refinement and a branch to a slow path, the console's one
+/// instruction each, good to 1 ulp; these are good to ~2-3. None when it has neither, or does
+/// not read as expected.
+pub fn fast_roots(spirv: &[u32]) -> Option<Vec<u32>> {
+    const EXT_INST_IMPORT: u32 = 11;
+    const EXT_INST: u32 = 12;
+    const TYPE_BOOL: u32 = 20;
+    const TYPE_INT: u32 = 21;
+    const TYPE_FLOAT: u32 = 22;
+    const CONSTANT: u32 = 43;
+    const FUNCTION: u32 = 54;
+    const BITCAST: u32 = 124;
+    const FMUL: u32 = 133;
+    const FDIV: u32 = 136;
+    const SELECT: u32 = 169;
+    const FORD_EQUAL: u32 = 180;
+    const BIT_OR: u32 = 197;
+    const BIT_AND: u32 = 199;
+    const FABS: u32 = 4;
+    const SQRT: u32 = 31;
+    const INVERSE_SQRT: u32 = 32;
+    let (mut glsl, mut boolean, mut u32t, mut f32t) = (0, 0, 0, 0);
+    let (mut one, mut zero, mut sign) = (0, 0, 0);
+    let mut next = *spirv.get(3)?;
+    let mut id = || {
+        next += 1;
+        next - 1
+    };
+    let op = |out: &mut Vec<u32>, code: u32, w: &[u32]| {
+        out.push((w.len() as u32 + 1) << 16 | code);
+        out.extend_from_slice(w);
+    };
+    let mut out = Vec::with_capacity(spirv.len() + spirv.len() / 16);
+    out.extend_from_slice(spirv.get(..5)?);
+    let (mut i, mut made, mut code) = (5, 0usize, false);
+    while i < spirv.len() {
+        let (wc, o) = ((spirv[i] >> 16) as usize, spirv[i] & 0xffff);
+        if wc == 0 || i + wc > spirv.len() {
+            return None;
+        }
+        let w = &spirv[i..i + wc];
+        i += wc;
+        match o {
+            EXT_INST_IMPORT if wc >= 3 && w[2] == u32::from_le_bytes(*b"GLSL") => glsl = w[1],
+            TYPE_BOOL => boolean = w[1],
+            TYPE_INT if w[2] == 32 && w[3] == 0 => u32t = w[1],
+            TYPE_FLOAT if w[2] == 32 => f32t = w[1],
+            CONSTANT if wc == 4 && w[1] == f32t && w[3] == 0x3f80_0000 => one = w[2],
+            CONSTANT if wc == 4 && w[1] == f32t && w[3] == 0 => zero = w[2],
+            CONSTANT if wc == 4 && w[1] == u32t && w[3] == 0x8000_0000 => sign = w[2],
+            FUNCTION if !code => {
+                code = true;
+                if glsl == 0 || u32t == 0 || f32t == 0 {
+                    return None;
+                }
+                if boolean == 0 {
+                    boolean = id();
+                    op(&mut out, TYPE_BOOL, &[boolean]);
+                }
+                if zero == 0 {
+                    zero = id();
+                    op(&mut out, CONSTANT, &[f32t, zero, 0]);
+                }
+                if sign == 0 {
+                    sign = id();
+                    op(&mut out, CONSTANT, &[u32t, sign, 0x8000_0000]);
+                }
+            }
+            FDIV if wc == 5 && w[1] == f32t && one != 0 && w[3] == one => {
+                let (r, x) = (w[2], w[4]);
+                let [a, y, m, mb, xb, s, b] = [id(), id(), id(), id(), id(), id(), id()];
+                op(&mut out, EXT_INST, &[f32t, a, glsl, FABS, x]);
+                op(&mut out, EXT_INST, &[f32t, y, glsl, INVERSE_SQRT, a]);
+                op(&mut out, FMUL, &[f32t, m, y, y]);
+                op(&mut out, BITCAST, &[u32t, mb, m]);
+                op(&mut out, BITCAST, &[u32t, xb, x]);
+                op(&mut out, BIT_AND, &[u32t, s, xb, sign]);
+                op(&mut out, BIT_OR, &[u32t, b, mb, s]);
+                op(&mut out, BITCAST, &[f32t, r, b]);
+                made += 1;
+                continue;
+            }
+            EXT_INST if wc == 6 && w[1] == f32t && w[3] == glsl && w[4] == SQRT => {
+                let (r, x) = (w[2], w[5]);
+                let [y, m, z] = [id(), id(), id()];
+                op(&mut out, EXT_INST, &[f32t, y, glsl, INVERSE_SQRT, x]);
+                op(&mut out, FMUL, &[f32t, m, x, y]);
+                op(&mut out, FORD_EQUAL, &[boolean, z, x, zero]);
+                op(&mut out, SELECT, &[f32t, r, z, x, m]);
+                made += 1;
+                continue;
+            }
+            _ => {}
+        }
+        out.extend_from_slice(w);
+    }
+    out[3] = next;
+    (made > 0).then_some(out)
 }
 
 /// `spirv` without its `NoContraction` decorations (the driver may fuse multiplies and adds into
@@ -4017,6 +4121,11 @@ pub fn device_code_relaxed(spirv: &[u32], relax: Relax) -> std::borrow::Cow<'_, 
     let mut code = std::borrow::Cow::Borrowed(spirv);
     if d.max_reconv && max_reconv_stage_ok(spirv) {
         if let Some(v) = declare_max_reconvergence(&code) {
+            code = std::borrow::Cow::Owned(v);
+        }
+    }
+    if relax.roots {
+        if let Some(v) = fast_roots(&code) {
             code = std::borrow::Cow::Owned(v);
         }
     }
@@ -4204,6 +4313,35 @@ mod decl_tests {
 
     /// The feature tables' names at their members' places in ash's structures, the members one
     /// Bool32 after another (`bools12`, `bools13`).
+    /// `fast_roots` on a module of one reciprocal, one other division and one square root: the
+    /// first and the last rewritten with their result ids kept, the missing types and constants
+    /// added before the function, the bound past every id used; none of them, no change.
+    #[test]
+    fn roots_rewritten_keep_their_results() {
+        let ins = |code: u32, w: &[u32]| -> Vec<u32> { [&[(w.len() as u32 + 1) << 16 | code][..], w].concat() };
+        let glsl = u32::from_le_bytes(*b"GLSL");
+        let head = [vec![0x0723_0203, 0x0001_0600, 0, 20, 0], ins(11, &[1, glsl, 0]), ins(22, &[2, 32]), ins(21, &[3, 32, 0]), ins(43, &[2, 4, 0x3f80_0000])].concat();
+        let func = ins(54, &[5, 6, 0, 7]);
+        let (rcp, div, sqrt) = (ins(136, &[2, 10, 4, 9]), ins(136, &[2, 11, 9, 9]), ins(12, &[2, 12, 1, 31, 9]));
+        let out = super::fast_roots(&[&head[..], &func, &rcp, &div, &sqrt].concat()).unwrap();
+        let mut ops = Vec::new();
+        let mut i = 5;
+        while i < out.len() {
+            let wc = (out[i] >> 16) as usize;
+            ops.push((out[i] & 0xffff, out[i + 1..i + wc].to_vec()));
+            i += wc;
+        }
+        assert!(!ops.iter().any(|(o, w)| (*o == 136 && w[2] == 4) || (*o == 12 && w[3] == 31)));
+        assert!(ops.contains(&(136, vec![2, 11, 9, 9])));
+        // (The reciprocal's result the bits' cast back, the root's the select's.)
+        assert!(ops.iter().any(|(o, w)| *o == 124 && w[1] == 10));
+        assert!(ops.iter().any(|(o, w)| *o == 169 && w[1] == 12));
+        let at = |c: u32| ops.iter().position(|(o, _)| *o == c).unwrap();
+        assert!(at(20) < at(54), "the bool type before the function");
+        assert!(ops.iter().filter(|(o, _)| matches!(o, 12 | 124 | 133 | 180 | 197 | 199)).all(|(_, w)| w[1] < out[3]));
+        assert_eq!(super::fast_roots(&[&head[..], &func, &div].concat()), None);
+    }
+
     /// The contraction rule taken off a module: its `NoContraction` decorations alone, the others
     /// and the code as they were; nothing to do where it has none.
     #[test]

@@ -73,7 +73,36 @@ def devlog(root):
     return Path(root) / "local-data" / "runtime" / "devlog"
 
 
-def views_script(root, levels, shots, gpuprofile=False, every=False, controls=(), only=0, dwell=VIEW_DWELL_S):
+# The glitch check's shots of a view (`--ab-shots`, scripts/glitch-check.py): for each form its
+# still pictures, these seconds apart, after the seconds the picture takes to settle in it (the
+# exposure and the temporal histories adapt), and a camera turn of so many steps of degrees, a
+# picture every few steps (the same steps in every form).
+AB_SETTLE_S, AB_STILLS, AB_STILL_S = 4.0, 3, 0.4
+AB_TURN_STEPS, AB_TURN_DEG, AB_TURN_STEP_S, AB_TURN_SHOT = 24, 1.0, 0.05, 8
+
+
+def ab_shots_script(cam, tag, forms, ctl):
+    """The glitch check at view `cam`: form 0's shots first, last and between each two of `forms`
+    (controls: what differs between them is the scene's own, clouds before the sun among it)."""
+    words = dict(w.split("=") for w in cam.split())
+    # (A session may time the forms in turns besides, `DS_NATIVE_FORM_ALT`: held here.)
+    out = [ctl("native set formalt 0")]
+    for i, f in enumerate([0, *(x for f in forms for x in (f, 0))]):
+        out += [ctl(f"native set form {f}"), f"+SetCameraPos {cam}", f"wait {AB_SETTLE_S:.1f}"]
+        name = f"ab_{tag}_i{i}f{f}"
+        for k in range(AB_STILLS):
+            out += [f'print "dsport-shot: {name}_s{k}"', f"wait {AB_STILL_S:.1f}"]
+        for k in range(1, AB_TURN_STEPS + 1):
+            w = dict(words, eulerY=f"{float(words['eulerY']) + k * AB_TURN_DEG:.4f}")
+            out.append("+SetCameraPos " + " ".join(f"{a}={b}" for a, b in w.items()))
+            if k % AB_TURN_SHOT == 0:
+                out.append(f'print "dsport-shot: {name}_m{k:02d}"')
+            out.append(f"wait {AB_TURN_STEP_S}")
+    out += [ctl("native set form 0"), ctl("native set formalt 1"), f"+SetCameraPos {cam}"]
+    return out
+
+
+def views_script(root, levels, shots, gpuprofile=False, every=False, controls=(), only=0, dwell=VIEW_DWELL_S, ab_shots=()):
     """The deterministic route: each level loaded, the free camera put at each of the game's own
     screenshot positions in turn (`SetCameraPos`), a window of VIEW_DWELL_S seconds there once the
     area has streamed in, and a screenshot of each view: the same pictures every session, no
@@ -127,6 +156,8 @@ def views_script(root, levels, shots, gpuprofile=False, every=False, controls=()
                 out.append(ctl("native gpuprofile"))
             if shots:
                 out += [f'print "dsport-shot: view_{w}_{l}_{n:02d}"', "wait 0.5"]
+            if ab_shots:
+                out += ab_shots_script(cam, f"{w}_{l}_{n:02d}", ab_shots, ctl)
         # (The gameplay camera back: the debug camera stays on through level loads.)
         out += ["+ToggleDebugCamera", "wait 0.5"]
         total += len(views)
@@ -188,7 +219,7 @@ def prepare(a):
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in a.ctl]
     if a.views:
-        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, a.view, a.dwell)
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, a.view, a.dwell, [int(f) for f in a.ab_shots.split(",") if f.strip()])
     else:
         text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")
@@ -354,6 +385,7 @@ def main():
     # whatever the boot and the level load took, 2026-12-17.)
     pp.add_argument("--view", type=int, default=0, help="with --views: only this view (its number in the game's list)")
     pp.add_argument("--dwell", type=float, default=VIEW_DWELL_S, help="with --views: each view's window in seconds")
+    pp.add_argument("--ab-shots", default="", help="<form>,<form>,...: with --views, the glitch check's shots of each view in those forms and the control's (scripts/glitch-check.py)")
     pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins)")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)

@@ -218,7 +218,9 @@ pub fn stage_inputs(tr: &mut T) -> R<()> {
                 tr.lane_id = Some(e(tr.b.bitwise_and(tr.t.u32, None, idx, km))?);
             }
             let lds_dwords = ((tr.spec.cs_rsrc2 >> 15) & 0x1FF) * 128;
-            if lds_dwords > 0 {
+            // (Per lane, an LDS of register spills alone is each invocation's own: none.)
+            let spills = tr.spec.lockstep_off && !tr.lockstep && !tr.w2 && super::reduce::lds_only_spills(tr.code);
+            if lds_dwords > 0 && !spills {
                 let n = lds_dwords.min(12288);
                 if n < lds_dwords {
                     tr.warn(format!("LDS of {lds_dwords} dwords clamped to {n}"));

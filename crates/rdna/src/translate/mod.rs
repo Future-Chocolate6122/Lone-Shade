@@ -68,6 +68,7 @@ mod alu;
 pub mod gs;
 mod mem;
 pub mod native;
+mod reduce;
 
 use crate::analysis::{Plan, ResKind};
 use crate::{Enc, Inst};
@@ -1150,6 +1151,9 @@ pub(crate) struct T<'a> {
     /// Lane reads that take the invocation's own value (see
     /// [`atomic_result_reads`]).
     pub own_lane_reads: BTreeSet<u32>,
+    /// The wave's reductions made by each subgroup over the invocations present, outside
+    /// lockstep mode (`Spec::lockstep_off`, [`reduce`]).
+    pub reductions: reduce::Reductions,
     /// Lane-0 elections: compare pc -> source operand (0/1) holding the lane
     /// index, compared as lane 0 (see [`lane0_elections`]).
     pub elections: HashMap<u32, usize>,
@@ -3126,6 +3130,7 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
         // In wave-mask mode lane reads and elections are exact.
         own_lane_reads: if wave_masks { BTreeSet::new() } else { atomic_result_reads(code).into_iter().filter(|pc| !sg.results.contains(pc)).collect() },
         elections: if wave_masks { HashMap::default() } else { lane0_elections(code, spec).into_iter().filter(|(pc, _)| !sg.lane0_compares.contains(pc)).collect() },
+        reductions: Default::default(),
         mask_consts: if wave_masks { HashMap::default() } else { native::mask_constants(code, spec.wave64) },
         sg,
         leader: None,
@@ -3184,6 +3189,14 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
     }
     if let Some(why) = sg_waves_why {
         tr.warn(format!("subgroup waves left out ({why})"));
+    }
+    // (In uniform blocks the lanes are all there and the halves meet, `T::wave_read`.)
+    if spec.lockstep_off && spec.wave64 && spec.stage == Stage::Compute && !wave_masks && !tr.sg_waves && !tr.w2 {
+        let u = crate::uniform::analyze(code);
+        let mut r = reduce::wave_reductions(code);
+        r.reads.retain(|pc, _| !u.is_uniform(*pc));
+        r.scans.retain(|pc| !u.is_uniform(*pc));
+        tr.reductions = r;
     }
     let mut elected: Vec<u32> = tr.elections.keys().copied().collect();
     elected.sort();
@@ -4809,7 +4822,7 @@ fn skipped(ins: &Inst) -> bool {
 }
 
 fn translate_inst(tr: &mut T, ins: &Inst) -> R<()> {
-    if skipped(ins) {
+    if skipped(ins) || tr.reductions.scans.contains(&ins.pc) {
         return Ok(());
     }
     if tr.w2 && tr.halves == 2 && !tr.half_fixed && per_half(ins) {

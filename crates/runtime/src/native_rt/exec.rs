@@ -4793,7 +4793,8 @@ fn nolock_for(hash: u64) -> bool {
 /// as one subgroup where lockstep mode takes them; `nogroups`, `Spec::smem_groups` off, each
 /// scalar load checked alone; `now2`, `Spec::wave_sg` off, the programs lockstep mode takes in
 /// lockstep mode's own form; `fma`, multiplies and adds the driver may fuse; `nonan`, no NaN and
-/// infinity rules declared; `same`, no change, an A/A's). Each form
+/// infinity rules declared; `roots`, approximate reciprocals and square roots; `same`, no change, an A/A's; `<change>@<hash>`, that program's alone).
+/// Each form
 /// a pipeline of its own (`FORM_KEY`), made at its first use: a run uses every form once first.
 pub static AB_FORM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// The dispatches made through those forms.
@@ -4818,6 +4819,14 @@ fn form_for(hash: u64) -> bool {
 fn form_alternate() -> &'static [u8] {
     static L: OnceLock<Vec<u8>> = OnceLock::new();
     L.get_or_init(|| std::env::var("DS_NATIVE_FORM_ALT").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).take(16).collect())
+}
+
+/// `native set formalt 0`: the alternation held (`form_alternate`), the form `native set form`
+/// gives kept until `native set formalt 1` (the glitch check's pictures, between the windows timed).
+static ALT_HELD: AtomicBool = AtomicBool::new(false);
+
+pub fn hold_form_alternation(on: bool) {
+    ALT_HELD.store(on, Ordering::Relaxed);
 }
 
 /// The variant (position in an alternation of `n`) of flip `flip`: there and back.
@@ -4846,7 +4855,7 @@ fn prog_timer_flip(ex: &mut ::native::exec::Exec, flip: u64) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     let alt = form_alternate();
     let mut variant = 0;
-    if !alt.is_empty() {
+    if !alt.is_empty() && !ALT_HELD.load(Ordering::Relaxed) {
         let k = alternate_at(flip, alt.len());
         AB_FORM.store(alt[k], Ordering::Relaxed);
         variant = k as u8;
@@ -4879,29 +4888,42 @@ fn prog_timer_flip(ex: &mut ::native::exec::Exec, flip: u64) {
     }
 }
 
-/// The float rules form `n` gives up (`fma`, `nonan` among its changes, `apply_form`).
-fn form_relax(n: u8) -> ::native::gpu::Relax {
-    let has = |c: &str| n != 0 && forms().get(n as usize - 1).is_some_and(|f| f.iter().any(|x| x == c));
-    ::native::gpu::Relax { fma: has("fma"), nan: has("nonan") }
+/// The float rules form `n` gives up for program `hash` (`fma`, `nonan` among its changes,
+/// `apply_form`).
+fn form_relax(n: u8, hash: u64) -> ::native::gpu::Relax {
+    let has = |c: &str| n != 0 && forms().get(n as usize - 1).is_some_and(|f| f.iter().any(|x| x.0 == c && x.1.is_none_or(|h| h == hash)));
+    ::native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots") }
 }
 
-/// `DS_NATIVE_FORMS`: each form's changes.
-fn forms() -> &'static [Vec<String>] {
-    static FORMS: OnceLock<Vec<Vec<String>>> = OnceLock::new();
+/// `DS_NATIVE_FORMS`: each form's changes, each with the one program it is for (`noguards@<hash>`)
+/// or for every program the forms take.
+fn forms() -> &'static [Vec<(String, Option<u64>)>] {
+    static FORMS: OnceLock<Vec<Vec<(String, Option<u64>)>>> = OnceLock::new();
     FORMS.get_or_init(|| {
         let v = std::env::var("DS_NATIVE_FORMS").unwrap_or_default();
-        v.split(['/', ';']).map(|f| f.split([',', '+']).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect()).collect()
+        v.split(['/', ';']).map(|f| f.split([',', '+']).map(form_change).filter(|c| !c.0.is_empty()).collect()).collect()
     })
 }
 
-/// Form `n`'s changes (`DS_NATIVE_FORMS`, `AB_FORM`) made to `spec`.
-fn apply_form(spec: &mut rdna::translate::Spec, n: u8) {
+/// A form's change, `<change>` or `<change>@<program hash>` (a hash that does not read: none).
+fn form_change(c: &str) -> (String, Option<u64>) {
+    match c.trim().split_once('@') {
+        Some((n, h)) => (n.trim().to_string(), Some(u64::from_str_radix(h.trim(), 16).unwrap_or(0))),
+        None => (c.trim().to_string(), None),
+    }
+}
+
+/// Form `n`'s changes (`DS_NATIVE_FORMS`, `AB_FORM`) for program `hash` made to `spec`.
+fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
     let Some(f) = (n as usize).checked_sub(1).and_then(|i| forms().get(i)) else { return };
-    for c in f {
+    for (c, of) in f {
+        if of.is_some_and(|h| h != hash) {
+            continue;
+        }
         match c.as_str() {
             // (No change of the spec's: a pipeline of its own all the same, an A/A's, or the
             // module's float rules, `form_relax`.)
-            "same" | "fma" | "nonan" => {}
+            "same" | "fma" | "nonan" | "roots" => {}
             "noguards" => spec.lane_guards = false,
             "nolod" => spec.lod_stats = false,
             "nolock" => spec.lockstep_off = true,
@@ -4914,7 +4936,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8) {
                 spec.per_lane = false;
                 spec.lane_votes = false;
             }
-            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
+            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nonan, roots, noguards, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
         }
     }
 }
@@ -25736,7 +25758,7 @@ impl Lister {
             let mut spec = self.pipe_spec(&d, &classes, batched);
             spec.lockstep_off |= nolock;
             if form != 0 {
-                apply_form(&mut spec, form);
+                apply_form(&mut spec, form, d.prog.hash);
             }
             CUR_PIPE_PROG.store(d.prog.hash, Ordering::Relaxed);
             // (Built ahead on a worker, `Prebuild`: taken, or waited for while it is being built.)
@@ -25760,7 +25782,7 @@ impl Lister {
                     }
                     r.and_then(|b| self.ex.pipe_from(b))
                 }
-                None => self.ex.pipe_relaxed(d.prog.hash, &d.prog.insts, &d.prog.plan, &spec, form_relax(form)),
+                None => self.ex.pipe_relaxed(d.prog.hash, &d.prog.insts, &d.prog.plan, &spec, form_relax(form, d.prog.hash)),
             };
             let p = match made {
                 Ok(p) => {
@@ -25805,7 +25827,7 @@ impl Lister {
             let mut spec = self.pipe_spec(&d, &self.cls_bufs[2], key.5);
             spec.lockstep_off |= nolock;
             if form != 0 {
-                apply_form(&mut spec, form);
+                apply_form(&mut spec, form, d.prog.hash);
             }
             self.replay_before(&d, spec.to_words())
         } else {
@@ -27326,6 +27348,13 @@ fn run(rx: Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::Pages;
+
+    #[test]
+    fn a_forms_change_names_its_program() {
+        assert_eq!(super::form_change(" fma "), ("fma".to_string(), None));
+        assert_eq!(super::form_change("noguards@b65ee39a31c6fa92"), ("noguards".to_string(), Some(0xb65e_e39a_31c6_fa92)));
+        assert_eq!(super::form_change("noguards@x"), ("noguards".to_string(), Some(0)));
+    }
 
     /// The forms' alternation: there and back, each variant once on an even flip and once on an odd
     /// one of every round, all at the same mean place in it.

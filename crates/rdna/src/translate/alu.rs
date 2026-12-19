@@ -1753,6 +1753,10 @@ pub fn vector(tr: &mut T, ins: &Inst) -> R<()> {
                     tr.leader_read(x)?
                 }
                 None if tr.own_lane_reads.contains(&ins.pc) => tr.operand(ins, v.src[0])?,
+                None if tr.reductions.reads.contains_key(&ins.pc) => {
+                    let (op, r) = tr.reductions.reads[&ins.pc];
+                    super::reduce::emit(tr, op, r)?
+                }
                 None if tr.w2 => {
                     let l = tr.operand(ins, v.src[1])?;
                     tr.wave_read_w2(ins, v.src[0], l)?

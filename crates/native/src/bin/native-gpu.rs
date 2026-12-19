@@ -53,7 +53,7 @@
 //!   host memory the process holds for each pipeline kept alive (its private bytes). Run with
 //!   `DS_NATIVE_PBIN=1` (binaries on), and `DS_NATIVE_PBIN_INTERNAL=0` for the driver's own cache
 //!   off; the driver's disk cache is off as for every command here.
-//! - `pipe-stats --hash <h,...> [--forms plain,nolock,noguards,wavesg,nest,depth,smemwide,lean,groups,nogroups,perlane,votes,counts] [--spec <file>] [--local x,y,z] [--rsrc2 <hex>] [<game folder>]`
+//! - `pipe-stats --hash <h,...> [--forms plain,nolock,noguards,wavesg,nest,depth,smemwide,lean,groups,nogroups,perlane,votes,counts,fma,nonan,roots] [--ir] [--code] [--spec <file>] [--local x,y,z] [--rsrc2 <hex>] [<game folder>]`
 //!   (diagnosis): the compute programs with those hashes translated in each form (`nolock`:
 //!   without lockstep mode, `noguards`: without lane-guard branches, `wavesg`: the wave as one
 //!   subgroup, `nest`: blocks nested by dominators as the runtime has them, `lean`: the lean
@@ -1059,12 +1059,45 @@ fn internal_reps(ep: &ash::khr::pipeline_executable_properties::Device, pipe: as
     }
 }
 
+/// `pipe-stats --code`: the pipeline's machine code, from the data the driver keeps for it in a
+/// pipeline cache of its own: the cache's blob and each zstd frame in it, decompressed, to
+/// `<stem>.cache` and `<stem>-<k>.bin` (local-data; read by `scripts/sass-cost.py`).
+fn machine_code(gpu: &native::gpu::Gpu, info: ash::vk::ComputePipelineCreateInfo, stem: &std::path::Path, form: &str) {
+    use ash::vk;
+    let d = &gpu.device;
+    let Ok(cache) = (unsafe { d.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }) else { return };
+    let info = [info.flags(vk::PipelineCreateFlags::empty())];
+    if let Ok(v) = unsafe { d.create_compute_pipelines(cache, &info, None) } {
+        let data = unsafe { d.get_pipeline_cache_data(cache) }.unwrap_or_default();
+        let _ = std::fs::write(format!("{}.cache", stem.display()), &data);
+        let mut k = 0;
+        for at in data.windows(4).enumerate().filter(|(_, w)| *w == [0x28, 0xb5, 0x2f, 0xfd]).map(|(i, _)| i) {
+            let mut out = Vec::new();
+            let mut r = match zstd::stream::read::Decoder::with_buffer(&data[at..]) {
+                Ok(r) => r.single_frame(),
+                Err(_) => continue,
+            };
+            if std::io::Read::read_to_end(&mut r, &mut out).is_ok() && !out.is_empty() {
+                let _ = std::fs::write(format!("{}-{k}.bin", stem.display()), &out);
+                println!("  [{form}] a frame at {at:#x}: {} bytes", out.len());
+                k += 1;
+            }
+        }
+        println!("  [{form}] the cache's data: {} bytes, {k} zstd frames -> {}", data.len(), stem.display());
+        for p in v {
+            unsafe { d.destroy_pipeline(p, None) };
+        }
+    }
+    unsafe { d.destroy_pipeline_cache(cache, None) };
+}
+
 /// `pipe-stats` (see the module documentation).
 fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
     use ash::vk;
     let mut hashes: Vec<u64> = Vec::new();
     let mut forms: Vec<String> = vec!["plain".to_string()];
     let mut root = None;
+    let mut machine = false;
     let mut ir = false;
     let mut spec_file: Option<String> = None;
     // (`--local x,y,z` and `--rsrc2 <hex>`: the shape a dispatch's registers gave, as the
@@ -1084,6 +1117,7 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
             "--rsrc2" => rsrc2 = it.next().and_then(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()),
             "--forms" => forms = it.next().unwrap_or_default().split('+').map(|s| s.trim().to_string()).collect(),
             "--ir" => ir = true,
+            "--code" => machine = true,
             // (`--spec <file>`: the forms start from the spec a counting run wrote,
             // `count-spec-<hash>-<n>.txt`, the runtime's module with its blocks in its order.)
             "--spec" => spec_file = it.next(),
@@ -1207,7 +1241,8 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
                         println!("  [{f}] no layout");
                         continue;
                     };
-                    let code = native::gpu::device_code(&out.spirv);
+                    // (`fma`, `nonan`, `roots`: the float rules given up, `gpu::Relax`.)
+                    let code = native::gpu::device_code_relaxed(&out.spirv, native::gpu::Relax { fma: has("fma"), nan: has("nonan"), roots: has("roots") });
                     let made = unsafe { gpu.device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None) };
                     let Ok(sm) = made else {
                         println!("  [{f}] no module");
@@ -1219,6 +1254,9 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
                     let t0 = std::time::Instant::now();
                     let r = unsafe { gpu.device.create_compute_pipelines(vk::PipelineCache::null(), &info, None) };
                     let dt = t0.elapsed();
+                    if machine {
+                        machine_code(&gpu, info[0], &cwd.join("local-data").join("native").join(format!("{want:016x}-{}", f.replace([',', ' '], "_"))), f);
+                    }
                     unsafe { gpu.device.destroy_shader_module(sm, None) };
                     match r {
                         Ok(v) => {

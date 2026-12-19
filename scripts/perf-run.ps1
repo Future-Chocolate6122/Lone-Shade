@@ -80,6 +80,10 @@ param(
     # Control commands along the route: '<segment>:<command>' after that segment of each level,
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
+    # With -RouteViews: the glitch check (scripts\glitch-check.py): at each view, still pictures and
+    # a camera turn in each of these forms of DS_NATIVE_FORMS ('1,2') and, before and after, in the
+    # control's.
+    [string]$RouteAbShots = '',
     # Run the game under Nsight Systems and trace '<delay>:<duration>' seconds from its start
     # (Vulkan calls and each command buffer's GPU time; the game goes on afterwards). The report
     # goes to the run folder. nsys.exe: $env:NSYS_EXE, else the newest under Program Files.
@@ -236,6 +240,7 @@ if ($Route) {
     if ($RouteAllViews) { $prep += '--all-views' }
     if ($RouteView) { $prep += @('--view', "$RouteView") }
     if ($RouteDwell -gt 0) { $prep += @('--dwell', "$RouteDwell") }
+    if ($RouteAbShots) { $prep += @('--ab-shots', $RouteAbShots) }
     foreach ($c in $RouteControl) { $prep += @('--ctl', $c) }
     & $python $routeTool @prep
     if ($LASTEXITCODE -ne 0) { throw 'perf-route.py prepare failed' }

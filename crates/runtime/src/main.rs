@@ -1074,6 +1074,11 @@ fn poll_control(path: &Path, offset: &mut u64) {
                             // (`native set form <n>`: the translation's form n for the listed
                             // programs, `AB_FORM`.)
                             (Some("form"), Some(v)) => v.parse::<u8>().map_err(|_| "usage: native set form <n>".to_string()).and_then(native_rt::exec::set_form),
+                            // (`native set formalt 0|1`: the forms' alternation held, or on again.)
+                            (Some("formalt"), Some(v)) => {
+                                native_rt::exec::hold_form_alternation(v == "0");
+                                Ok(())
+                            }
                             (Some(n), Some(v)) => v.parse::<u8>().map_err(|_| format!("usage: native set {n} <0-255>")).and_then(|v| native_rt::exec::set_switch(n, v)),
                             _ => Err("usage: native set <name> <value> (0|1 for most), native set form <n>".into()),
                         }

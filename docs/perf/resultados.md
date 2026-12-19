@@ -2294,3 +2294,59 @@ en orden. Adelantar el arranque de N+1 a la cola de N, en la misma cola de Vulka
 paralelo, haría que la interfaz de N leyera constantes de N+1. Se descarta sin prototipo.
 Renombrar esos búferes en el port sería un cambio de fondo en la memoria espejo, sin una cota
 que lo justifique.
+
+## Proyecto de shaders, fase 0: el banco (2026-12-18/19)
+
+### 0a. A/B dentro de una sesión
+
+- `DS_NATIVE_PROG_TIMER=<hash>+…` (`tail`: los nueve programas caros de la cola): dos marcas de
+  tiempo de la GPU alrededor de cada dispatch de esos programas y el tiempo ocupado de la GPU por
+  flip, a `prog-timer.tsv` del run.
+- `DS_NATIVE_FORM_ALT=<n>,<n>,…`: la forma cambia cada flip, la lista de ida y vuelta
+  (0,1,1,0,…). Cada variante cae en un flip par y uno impar de cada ronda y en el mismo instante
+  medio. `native set formalt 0|1` la para y la reanuda.
+- Formas nuevas: `same` (ningún cambio, para el A/A), `fma` (sin `NoContraction`), `nonan` (sin
+  `SignedZeroInfNanPreserve`), `roots` (recíprocos y raíces a partir de 1/raíz aproximada). Un
+  cambio puede ser de un solo programa: `noguards@<hash>`. No tocan el traductor: se aplican al
+  SPIR-V ya traducido, y la caché de traducciones sigue valiendo.
+- `scripts/prog-ab.py <run> --names …`: diferencias emparejadas por ronda, por programa y vista,
+  con su intervalo.
+
+Comprobación (-232547, 7 vistas, 20 s cada una, 693 rondas de 12 flips):
+- A/A: 0,006 ms como mucho (`7761ec896045ec47`, el ruidoso); el resto, ≤0,001. Pedido: <0,01.
+- `noguards` en `b65ee39a31c6fa92`: −0,061 ms. En el plan 1 daba −0,06.
+- La GPU ocupada por flip entera tiene un ruido de ±0,04 ms.
+
+### 0b. Detector de glitches
+
+`perf-run.ps1 -Route 1-1 -RouteViews -RouteAbShots <formas>` saca en cada vista, en la forma de
+control, en cada forma pedida y otra vez en la de control, 3 capturas fijas y 3 durante un giro de
+cámara de 24°. `scripts/glitch-check.py <run>` compara cada forma con los dos controles de su misma
+sesión. Alarmas: puntos negros o brillantes, colores imposibles, manchas, exposición y parpadeo.
+Lo que cambia solo (fuego, niebla, agua) lo dan los dos controles entre sí.
+
+Comprobación (-233858, 7 vistas, 294 capturas):
+
+| Forma | Vistas con alarma |
+| --- | --- |
+| A/A | 0 de 7 |
+| `nolock` en los 7 programas de exposición (fallo conocido) | 6 de 7: 13-80 puntos de brillo de 255 |
+
+Los umbrales se ajustaron una vez con estas mismas capturas: la vista 6 oscila sola y daba una
+falsa alarma en el A/A. La vista que no marca el fallo conocido es la 10.
+
+### 0c. Qué es cada programa caro
+
+De la biblioteca de shaders del juego (`native-compile --find ""`):
+
+| Programa | Pase del juego |
+| --- | --- |
+| `b65ee39a31c6fa92`, `bf0460d47979f8d3` | iluminación directa (`runtimelightingcompute`) |
+| `61c638df4c69edb5`, `a91aab21188b3a2a` | iluminación indirecta por octree (`girender_ambient`) |
+| `cb83739fea041817` | niebla volumétrica (`fogscatter`) |
+| `7761ec896045ec47` | actualización de las sondas de iluminación indirecta (`giupdate_renderprobes`) |
+| `923c122b30d4a7d1` | reflejos por sondas (`iblfullscreen`, especular) |
+| `52d0f685f98e5777` | sombras ambientales (`ambientshadows`) |
+| `3dfa62e0bca80b80` | TAA del juego (`temporalaa`) |
+| `3b31ceed6871c6c3` (draw) | composición de la interfaz (`shaderuicompose`) |
+| `8c3e2137be9ee141` (draw) | material PBR de la geometría |
