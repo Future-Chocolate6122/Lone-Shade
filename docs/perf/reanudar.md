@@ -12,6 +12,14 @@ que queda de `b65ee39a31c6fa92` (`scripts/sass.py`), después la fase 2 (opcione
 el usuario) y las subidas del port fuera del camino crítico. Para medir un cambio de shader: `DS_NATIVE_FORMS` con
 `DS_NATIVE_FORM_ALT` y `DS_NATIVE_PROG_TIMER`, `scripts/prog-ab.py` y `scripts/glitch-check.py`.
 
+**Actualización (2026-12-19, noche):** por defecto desde hoy: siesta de los hilos ociosos del juego
+(`DS_JOB_NAP`), luz indirecta cada 2 fotogramas (`DS_GI_EVERY`), objetos lejanos a 780 líneas en el
+recorte en GPU (`DS_FAR_LINES`) y el culling de índices del juego apagado (`DS_INDEX_CULL=1` lo
+devuelve). El objetivo se mide con "fotogramas a 60 fps (<= 18,75 ms)"; "en un vblank" contaba hasta
+25 ms. Caminando por 1-1: 60-67 % a 60 fps; 91-95 % en las zonas rápidas y 38-51 fps en las abiertas.
+Vistas: v01 25, v02 20, v06 32, v08 15, v10 19, v13 16, v15 20 ms. En marcha: el arranque del fotograma
+N+1 antes del DLSS y la interfaz del N, separando los búferes que comparten (cota 1,5-2,5 ms).
+
 ## Antes de empezar
 
 1. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el
