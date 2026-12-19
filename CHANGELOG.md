@@ -4,6 +4,8 @@
 
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- Light that bounces off walls is now updated every other frame: about 0.4 ms less a frame standing
+  still, with no difference seen in play.
 - The game's own worker threads no longer get in each other's way while they wait for work: about 2 fps
   more walking in 1-1 on an 8-core PC.
 - Far fewer stutters on 8 GB cards when video memory is nearly full: the textures on screen are no

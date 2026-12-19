@@ -2572,3 +2572,33 @@ Caminando, tres parejas alternadas (`local-data/siesta-runs.txt`):
 Mejoran las tres parejas (+3,4, +3,2 y +0,5 fps). Los tirones no cambian. Sin probar: procesadores
 con otro número de núcleos y otras zonas del juego.
 
+### Luz indirecta: las sondas, en uno de cada dos fotogramas
+
+La actualización de las sondas cae entera en la cola del fotograma (`7761ec896045ec47` y los
+programas de selección). El juego ya la reparte entre fotogramas. `convar <opción> every:<n>` pone
+una opción a "no" en la copia de los ajustes que el juego hace al empezar cada fotograma
+(`dispmode::hook_snapshot`), así que cada fotograma ve un solo valor.
+
+7 vistas, en sesión (-152556, base con desviación de 0,06-0,31 ms):
+
+| Cada | Media (ms) | Por vista |
+| --- | --- | --- |
+| 2 | −0,43 | −0,28 a −0,58 |
+| 3 | −0,54 | −0,30 a −0,90 |
+| 4 | −0,58 | −0,40 a −0,85 |
+| Nunca | −0,79 | −0,55 a −0,95 |
+
+Por defecto cada 2 (`DS_GI_EVERY=1` como el juego): decisión del usuario. Comparó las dos en
+partida con una tecla (-161708, 11 cambios) y no notó diferencia. El rebote de la luz tarda el doble
+en seguir un cambio.
+
+Caminando no se ve diferencia, con cinco sesiones válidas de seis: 51,5 y 52,4 fps como el juego
+(-162352, -165342); 52,0, 52,0 y 50,7 cada 2 (-163118, -163712, -165939). Sin errores del port. En la
+sexta (-164311, como el juego) la ruta no pasó del menú y el juego repitió el vídeo de inicio.
+
+Otras sustituciones miradas con el perfil de las 7 vistas (-151726) y descartadas o pendientes:
+- ordenación de partículas (`50fef57139662162`, 0,32 ms): nada en la cola, no acorta el fotograma;
+- relleno de memoria (`9bd4e2b821404a17`, 0,31 ms): solo 0,10 en la cola;
+- ordenación del histograma de exposición (`b7e3163eb143e89c`, 17 pasadas): 0,12 en la cola, pendiente;
+- `923c122b30d4a7d1` y `52d0f685f98e5777` por carril: cota de 0,14 y 0,05 ms con una forma
+  incorrecta; no compensa el riesgo.

@@ -694,6 +694,10 @@ pub extern "sysv64" fn hook_ui_canvas(regs: *const u64, _arg: u32) {
 /// eboot+0xa4f2e9, after the frame's copy of the settings (memcpy of 0xD8A
 /// bytes to r14+0x390): the copy's option (+0xD30) becomes the chosen mode.
 pub extern "sysv64" fn hook_snapshot(regs: *const u64, _arg: u32) {
+    let copy = unsafe { *regs.add(14) };
+    if copy != 0 {
+        crate::pcsettings::convar::frame_copy(copy + 0x390);
+    }
     let m = MODE.load(Ordering::Relaxed);
     if m == 0 {
         return;

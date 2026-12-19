@@ -92,6 +92,8 @@ pub const VARS: &[Var] = &[
     // eboot+0x95ec9a and +0x95ed37).
     v("particleRibbonTessDensity", 0x242dc91, 0x2f26fa8, Kind::Float),
     v("particleRibbonTessLimit", 0x23ebafa, 0x2f270a8, Kind::Int),
+    // Whether the frame updates the indirect light's probes (bool; `pcsettings::gi_every`).
+    v("GIEnableUpdates", 0x23f53b5, 0x2f21d28, Kind::Bool),
     // The culling switches, for diagnosis (`DS_CONVARS`): which of the title's in-frame waits for
     // GPU culling results each one removes (bool ConVars, found by their name's lea and the
     // constructor call after it).
@@ -141,6 +143,55 @@ fn parse_line(line: &str) -> Option<Var> {
     };
     let obj = hex(obj).filter(|o| *o >= DATA.start && *o + 0x70 <= DATA.end)?;
     Some(v(Box::leak(name.to_string().into_boxed_str()), hex(string)?, obj, kind))
+}
+
+/// The render settings block (its storage the render variables' own) and its size.
+const SETTINGS: u64 = 0x2f13b40;
+const SETTINGS_LEN: u64 = 0xD8A;
+
+/// Bool variables on in one frame of every so many alone (`want_every`): (variable, frames). Their
+/// value is changed in the frame's copy of the settings, so each frame's work reads one value
+/// throughout, and the title's own stays as it is.
+static EVERY: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
+static ANY_EVERY: AtomicBool = AtomicBool::new(false);
+
+/// Wants a bool variable on in one of every `n` frames only (1 or 0: in all, as the title has it).
+pub fn want_every(name: &str, n: u64) -> Result<(), String> {
+    let i = index(name).filter(|&i| vars()[i].kind == Kind::Bool).ok_or_else(|| format!("no bool console variable {name}"))?;
+    let mut e = EVERY.lock();
+    e.retain(|x| x.0 != i);
+    if n > 1 {
+        e.push((i, n));
+    }
+    ANY_EVERY.store(!e.is_empty(), Ordering::Relaxed);
+    Ok(())
+}
+
+/// The frame's copy of the render settings just made at `copy` (`dispmode::hook_snapshot`).
+pub fn frame_copy(copy: u64) {
+    if !ANY_EVERY.load(Ordering::Relaxed) {
+        return;
+    }
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    let frame = FRAMES.fetch_add(1, Ordering::Relaxed);
+    let base = BASE.load(Ordering::Relaxed);
+    for &(i, n) in EVERY.lock().iter() {
+        if frame % n == 0 || base == 0 || !ok(i) {
+            continue;
+        }
+        let obj = base + vars()[i].obj;
+        if unsafe { (obj as *const u64).read_volatile() } == 0 {
+            continue;
+        }
+        if let Some(at) = fields(base, obj).1.and_then(|s| copy_offset(s - base)) {
+            unsafe { ((copy + at) as *mut u8).write_volatile(0) };
+        }
+    }
+}
+
+/// Where a variable whose storage lies at `storage` (module-relative) is in a copy of the settings.
+fn copy_offset(storage: u64) -> Option<u64> {
+    storage.checked_sub(SETTINGS).filter(|o| *o < SETTINGS_LEN)
 }
 
 const VALUE: u64 = 0x68;
@@ -418,6 +469,13 @@ pub fn report() {
 /// A variable set by name for a test (`convar <name> <value|title>`): the value parsed by the
 /// variable's kind; `title` puts the title's own back.
 pub fn set_for_test(name: &str, value: &str) -> Result<(), String> {
+    // (`every:<n>`: on in one of every n frames, `want_every`.)
+    if let Some(n) = value.strip_prefix("every:") {
+        return want_every(name, n.parse().map_err(|_| format!("bad number of frames '{n}'"))?);
+    }
+    if ANY_EVERY.load(Ordering::Relaxed) && value == "title" {
+        let _ = want_every(name, 1);
+    }
     let i = index(name).ok_or_else(|| format!("no console variable {name} (known: {})", vars().iter().map(|v| v.name).collect::<Vec<_>>().join(", ")))?;
     let bits = if value == "title" {
         None
@@ -439,6 +497,13 @@ pub fn set_for_test(name: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_offsets() {
+        assert_eq!(copy_offset(SETTINGS + 0xd30), Some(0xd30));
+        assert_eq!(copy_offset(SETTINGS + SETTINGS_LEN), None);
+        assert_eq!(copy_offset(SETTINGS - 1), None);
+    }
 
     #[test]
     fn file_lines() {

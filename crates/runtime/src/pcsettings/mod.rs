@@ -498,6 +498,9 @@ pub fn apply() {
             crate::gpu::vk::window::set_window_mode(m.min(2));
         }
     }
+    if let Err(e) = convar::want_every("GIEnableUpdates", gi_every()) {
+        crate::warn!("pc settings: {e}");
+    }
     // `DS_CONVARS=<name>=<value>[,...]` (diagnosis): console variables set as the `convar` control
     // command sets them, after the settings' own (over them).
     if let Ok(list) = std::env::var("DS_CONVARS") {
@@ -508,6 +511,15 @@ pub fn apply() {
             }
         }
     }
+}
+
+/// The indirect light's probes are updated in one of every so many frames (`DS_GI_EVERY`, 2 by
+/// default, 1 as the title does): the title spreads their updates over frames anyway, so light that
+/// bounces follows a change in half the pace. -0.43 ms a frame over seven views, all of them
+/// faster (docs/perf/resultados.md, 2026-12-19; the user's choice).
+fn gi_every() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_GI_EVERY").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2))
 }
 
 /// Motion Blur Fix (`MouseMotionBlur`): 0 Game's Blur (the game's own Motion Blur; "Off" until

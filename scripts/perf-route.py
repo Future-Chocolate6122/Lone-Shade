@@ -111,10 +111,12 @@ OPT_ROUNDS, OPT_SETTLE_S, OPT_WINDOW_S = 2, 1.5, 3.0
 def options_script(tag, options, shots, ctl):
     """The options' comparison at a view: `options` a list of `name=value[+name=value]`. The
     windows are named `opt <view> <option's number> <round>`, the game's own values number 0.
-    (`tune:<switch>=<value>/<default>`: a switch of the port's, `tune`, in the same way.)"""
+    (`tune:<switch>=<value>/<default>` and `native:<switch>=<value>/<default>`: a switch of the
+    port's, `tune` or `native set`, in the same way.)"""
     def line(n, v, back):
-        if n.startswith("tune:"):
-            return ctl(f"tune {n[5:]} {v.split('/')[1 if back else 0]}")
+        for kind, command in (("tune:", "tune"), ("native:", "native set")):
+            if n.startswith(kind):
+                return ctl(f"{command} {n[len(kind):]} {v.split('/')[1 if back else 0]}")
         return ctl(f"convar {n} {'title' if back else v}")
     def window(k, r):
         return [f"wait {OPT_SETTLE_S:.1f}", 'print "dsport-frames: reset"', f"wait {OPT_WINDOW_S:.1f}", f'print "dsport-frames: opt {tag} {k} {r}"']
