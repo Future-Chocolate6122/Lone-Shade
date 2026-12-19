@@ -9,6 +9,11 @@ use parking_lot::Mutex;
 /// The vblank period the intervals are counted in (60 Hz).
 const VBLANK_US: f64 = 1_000_000.0 / 60.0;
 
+/// The longest interval that still holds 60 fps: half a refresh of a 240 Hz screen over one 60 Hz
+/// vblank. (The nearest count of vblanks takes up to 25 ms as one: a frame a refresh late, 20.8 ms
+/// at 240 Hz, is 48 fps.)
+const ON_TIME_US: u32 = 18_750;
+
 struct State {
     /// The last flip's time (us) and number.
     last: Option<(u64, u64)>,
@@ -58,6 +63,7 @@ pub fn report_and_reset() -> String {
         let v = ((d as f64 / VBLANK_US).round() as usize).clamp(1, 9);
         by[v - 1] += 1;
     }
+    let on_time = iv.iter().filter(|&&(d, _)| d <= ON_TIME_US).count();
     let by: Vec<String> = by.iter().enumerate().filter(|&(_, &c)| c > 0).map(|(i, c)| format!("{}{}:{c}", i + 1, if i == 8 { "+" } else { "" })).collect();
     let mut worst = iv.clone();
     worst.sort_by(|a, b| b.0.cmp(&a.0));
@@ -65,7 +71,7 @@ pub fn report_and_reset() -> String {
     // (Long frames by size, whatever the median: the hitch census's classes, NATIVE-DESIGN.md 9.)
     let over: Vec<String> = [25.0, 50.0, 100.0, 250.0, 1000.0].iter().map(|&t| format!("{t:.0} {}", ms.iter().filter(|&&x| x > t).count())).collect();
     format!(
-        "{n} intervals, {:.2} flips/s; ms mean {:.1}, p50 {:.1}, p90 {:.1}, p99 {:.1}, max {:.1}; by vblanks {}; stalls (>2x median) {} ({:.0} ms); worst {}; over ms: {}; {hitches}{gpu}{cpu}{host}",
+        "{n} intervals, {:.2} flips/s; ms mean {:.1}, p50 {:.1}, p90 {:.1}, p99 {:.1}, max {:.1}; by vblanks {}; on time {on_time}; stalls (>2x median) {} ({:.0} ms); worst {}; over ms: {}; {hitches}{gpu}{cpu}{host}",
         n as f64 * 1000.0 / total,
         total / n as f64,
         median,

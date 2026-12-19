@@ -172,6 +172,8 @@ def parse(run, t_from=0.0, t_to=float("inf")):
             over = {int(a.split()[0]): int(a.split()[1]) for a in g[10].split(", ") if a}
             # (A route's windows are named, `dsport-frames: <name>`; perf-run's are numbered by flip.)
             r["frametimes"].append({"t": t, "name": g[0], "n": int(g[1]), "fps": float(g[2]), "mean": float(g[3]), "p50": float(g[4]), "p90": float(g[5]), "p99": float(g[6]), "max": float(g[7]), "by_vblanks": by, "worst": worst, "over": over})
+            on = re.search(r"; on time (\d+);", line)
+            r["frametimes"][-1]["on_time"] = int(on[1]) if on else None
             continue
         c = CENSUS.search(text) if m.group(2) == "mem-census" else None
         if c:
@@ -282,7 +284,11 @@ def summary(r):
             by.update(w["by_vblanks"])
         # (An interval counts as round(ms / 16.7) vblanks, so the step holds +-half a vblank;
         # 9 is "9 or more".)
-        # The goal's indicator: the share of frames shown at one vblank (60 fps's step).
+        # The goal's indicator: the share of frames within 18.75 ms (half a refresh at 240 Hz over
+        # one vblank). `one_vblank_pct`, all there is in logs before 2026-12-20, takes up to 25 ms
+        # as one vblank: frames shown at 48 fps count in it.
+        if all(w.get("on_time") is not None for w in ft):
+            fr["on_time_pct"] = round(100 * sum(w["on_time"] for w in ft) / max(1, n), 1)
         fr["one_vblank_pct"] = round(100 * by.get(1, 0) / max(1, sum(by.values())), 1)
         steps = sorted(k for k, c in by.items() for _ in range(c))
         k99 = pct(steps, 99.0)
@@ -429,8 +435,10 @@ def show(s):
     elif "lows_note" in fr:
         w(f"   {fr['lows_note']}: 1% <= {fr.get('low_1pct_fps_at_most')} fps, 0,1% <= {fr.get('low_0_1pct_fps_at_most')} fps")
     w("-- indicadores")
+    if "on_time_pct" in fr:
+        w(f"   fotogramas a 60 fps (<= 18,75 ms, el objetivo): {fr['on_time_pct']} %")
     if "one_vblank_pct" in fr:
-        w(f"   fotogramas en un vblank (16,7 ms, el objetivo): {fr['one_vblank_pct']} %")
+        w(f"   fotogramas de menos de 25 ms (\"en un vblank\" en los informes antiguos): {fr['one_vblank_pct']} %")
     c = s.get("chain")
     if c:
         w(f"   cadena (entrega del juego -> paso de la GPU), mediana de {c['windows']} tramos: {c['median']} ms (p90 {c['p90']}); "
@@ -507,7 +515,8 @@ def compare(a, b):
         ("fps media", ("frame_rate", "mean_fps"), 1),
         ("fps media (frametimes)", ("frame_rate", "mean_fps_frametimes"), 1),
         ("fps peor ventana", ("frame_rate", "window_fps_min"), 1),
-        ("fotogramas en un vblank (%)", ("frame_rate", "one_vblank_pct"), 1),
+        ("fotogramas a 60 fps (%)", ("frame_rate", "on_time_pct"), 1),
+        ("fotogramas de menos de 25 ms (%)", ("frame_rate", "one_vblank_pct"), 1),
         ("cadena, mediana (ms)", ("chain", "median"), -1),
         ("cadena: hasta el envío (ms)", ("chain", "to_submission"), -1),
         ("cadena: GPU hasta el juego (ms)", ("chain", "gpu_to_guest"), -1),

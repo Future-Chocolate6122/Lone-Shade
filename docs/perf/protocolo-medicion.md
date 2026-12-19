@@ -163,3 +163,14 @@ python scripts\perf-report.py --last --from 140 --to 740
 
 Los runs, las partidas copiadas (`local-data\perf-saves`) y los informes viven en `local-data`,
 que Git ignora. En la rama solo van los scripts y estos documentos.
+
+## Fotogramas a 60 fps (2026-12-20)
+
+- El objetivo se mide con **"fotogramas a 60 fps (<= 18,75 ms)"**. Hasta hoy el informe daba
+  "fotogramas en un vblank", que cuenta como uno todo lo que dure menos de 25 ms: a 240 Hz, un
+  fotograma un refresco tarde (20,8 ms, 48 fps) entraba. Ejemplo, partida del usuario -155131:
+  92,7 % con la medida antigua, 65,8 % a 60 fps, 24,3 % un refresco tarde, 9,9 % más.
+- Las sesiones desatendidas corren con el monitor apagado: el port no puede seguir sus refrescos
+  (`display clock: ... cannot be waited for`) y usa su temporizador. Sin límite no cambia nada (240
+  Hz igualmente). **Con el límite de 60, un fotograma tarde dura 33 ms en vez de 21**, cosa que no
+  ocurre con el monitor encendido: para probar con límite, `DS_DISPLAY_SIM=240`.
