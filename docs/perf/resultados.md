@@ -2714,3 +2714,16 @@ y `GIUpdateNumIteraions` ya estaban en ese valor. Línea cerrada.
 Los fotogramas tarde en las zonas rápidas caminando (`DS_PACE_TRACE=2`, -211852, `local-data/late.py`):
 el juego entrega cada ~17,1 ms y cada 6-20 fotogramas uno sale un refresco tarde; los de 25 ms caen en
 los giros de cámara de la ruta. No hay un fallo periódico del port.
+
+### Cerrojos y reservas de memoria en las funciones de dibujo del port (2026-12-19)
+
+Muestreo propio de los hilos en v06 (`DS_PROFILE_GUEST=1`, -220326; las muestras cada 14 ms, contadas
+por hilo despierto): los trabajos del juego que emiten los draws suman ~8,4 ms por fotograma entre
+todos los hilos, ~5,4 de ellos en `sceAgc*` del port. Cada draw tomaba dos cerrojos globales con una
+tabla hash, solo para no repetir una línea del log, y cada `SET_SH_REG` pasaba por un `Vec`. Ahora,
+lecturas atómicas y los paquetes escritos en su sitio (`Once`, `emit_with` en `agc_cmd.rs`).
+
+Ejecutables alternados (`local-data/cerrojo-runs.txt`), dos sesiones de vistas cada uno: v01 +0,21,
+v02 0,00, v06 −0,42, v08 −0,30, v10 −0,17, v13 −0,23, v15 −0,37; media −0,18 ms. Caminando, tres
+parejas: 62,9 % de fotogramas a 60 fps antes y 60,5 % después, 53,7 y 53,0 fps: dentro del ruido. Se
+queda por ser menos trabajo con las mismas órdenes, no por los fps.

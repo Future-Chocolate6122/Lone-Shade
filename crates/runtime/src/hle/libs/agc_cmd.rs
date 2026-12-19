@@ -139,6 +139,53 @@ fn emit(cb: u64, dw: &[u32]) -> u64 {
     p
 }
 
+/// A packet of `n` dwords that `fill` writes in place at the command buffer's cursor.
+fn emit_with(cb: u64, n: u32, fill: impl FnOnce(&mut [u32])) -> u64 {
+    if emit_census() {
+        EMITS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let p = alloc_dw(cb, n);
+    if p != 0 {
+        let dw = unsafe { std::slice::from_raw_parts_mut(p as *mut u32, n as usize) };
+        fill(dw);
+        if crate::native_rt::cmdcheck::on() {
+            crate::native_rt::cmdcheck::wrote(p, dw);
+        }
+    }
+    p
+}
+
+/// Values told apart once each, for a log line, where every draw the title writes asks: its jobs
+/// write them from several threads at once, and the lock and the set this was waited for each
+/// other there (docs/perf/resultados.md, 2026-12-19). Reads alone once a value was seen; the first
+/// 16 values are told apart, later ones never are.
+struct Once([std::sync::atomic::AtomicU64; 16]);
+
+impl Once {
+    const fn new() -> Self {
+        Once([const { std::sync::atomic::AtomicU64::new(0) }; 16])
+    }
+
+    /// Whether `v` comes for the first time.
+    fn first(&self, v: u64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        // (0: a free place.)
+        let k = v.wrapping_add(1);
+        for s in &self.0 {
+            match s.load(Relaxed) {
+                x if x == k => return false,
+                0 => match s.compare_exchange(0, k, Relaxed, Relaxed) {
+                    Ok(_) => return true,
+                    Err(x) if x == k => return false,
+                    Err(_) => {}
+                },
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
 fn private(cb: u64, compute: bool, operation: u32, args: &[u32]) -> u64 {
     let mut v = Vec::with_capacity(3 + args.len());
     v.push(hdr(op::NOP, 2 + args.len() as u32, compute));
@@ -164,8 +211,8 @@ fn split_reg(r: u64) -> (u32, u32) {
 /// selects a variant without it). Source select is added by each draw.
 fn draw_initiator(modifier: u64, source_select: u32) -> u32 {
     // Each distinct modifier once (its layout is not fully known).
-    static SEEN: parking_lot::Mutex<Option<std::collections::HashSet<(u64, u32)>>> = parking_lot::Mutex::new(None);
-    if SEEN.lock().get_or_insert_with(Default::default).insert((modifier, source_select)) {
+    static SEEN: [Once; 4] = [const { Once::new() }; 4];
+    if SEEN[source_select as usize & 3].first(modifier) {
         crate::info!("agc: draw modifier {modifier:#018x} (source select {source_select})");
     }
     let extra = if modifier & (1 << 32) != 0 { 0 } else { ((modifier as u32) >> 3) & 0x20 };
@@ -409,12 +456,12 @@ unsafe fn set_regs_direct(cb: u64, compute: bool, opcode: u32, regs: *const u32,
     if n == 0 || regs.is_null() {
         return 0;
     }
-    let mut v = Vec::with_capacity(3 * n as usize);
-    for i in 0..n as usize {
-        let (off, val) = unsafe { (*regs.add(2 * i), *regs.add(2 * i + 1)) };
-        v.extend_from_slice(&[hdr(opcode, 2, compute), off & 0xFFFF, val]);
-    }
-    emit(cb, &v)
+    emit_with(cb, n.saturating_mul(3), |v| {
+        for (i, p) in v.chunks_exact_mut(3).enumerate() {
+            let (off, val) = unsafe { (*regs.add(2 * i), *regs.add(2 * i + 1)) };
+            p.copy_from_slice(&[hdr(opcode, 2, compute), off & 0xFFFF, val]);
+        }
+    })
 }
 
 /// With `values` NULL the packet is reserved (values zeroed) for the title to
@@ -423,13 +470,15 @@ unsafe fn set_reg_range(cb: u64, compute: bool, opcode: u32, offset: u32, values
     if n == 0 || n > 0x3FF0 {
         return 0;
     }
-    let mut v = vec![hdr(opcode, 1 + n, compute), offset & 0xFFFF];
-    if values.is_null() {
-        v.resize(2 + n as usize, 0);
-    } else {
-        v.extend_from_slice(unsafe { std::slice::from_raw_parts(values, n as usize) });
-    }
-    emit(cb, &v)
+    emit_with(cb, 2 + n, |v| {
+        v[0] = hdr(opcode, 1 + n, compute);
+        v[1] = offset & 0xFFFF;
+        if values.is_null() {
+            v[2..].fill(0);
+        } else {
+            unsafe { std::ptr::copy(values, v[2..].as_mut_ptr(), n as usize) };
+        }
+    })
 }
 
 /// Patch helpers receive the packet address returned by a writer.
@@ -603,8 +652,8 @@ sysv! {
         emit(cb, &[hdr(op::SET_BASE, 3, compute), if compute { 2 } else { 1 }, lo(addr), hi(addr)])
     }
     fn sceAgcDcbDrawIndexIndirect(cb: u64, offset: u32, modifier: u64) -> u64 {
-        static SEEN: parking_lot::Mutex<Option<std::collections::HashSet<u64>>> = parking_lot::Mutex::new(None);
-        if SEEN.lock().get_or_insert_with(Default::default).insert(modifier) {
+        static SEEN: Once = Once::new();
+        if SEEN.first(modifier) {
             crate::info!("agc: DrawIndexIndirect modifier {modifier:#018x}");
         }
         indirect_trace("DrawIndexIndirect", offset);
@@ -877,4 +926,48 @@ pub fn register(r: &mut Registry) {
     r.func_nid("libSceAgc", "-KRzWekV120", "-KRzWekV120 (unnamed: set VGT_INDEX_TYPE)", ds_agc_dcb_set_index_type as *const () as u64);
     r.func_nid("libSceAgc", "qj7QZpgr9Uw", "qj7QZpgr9Uw (unnamed: context state operation)", ds_agc_dcb_context_state_op as *const () as u64);
     r.func_nid("libSceAgc", "V++UgBtQhn0", "V++UgBtQhn0 (unnamed: data packet payload address)", ds_agc_get_data_packet_payload_address as *const () as u64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command buffer object over `mem`, its cursor at the start.
+    fn buffer(mem: &mut [u32]) -> [u64; 16] {
+        use super::super::agc::cb;
+        let mut b = [0u64; 16];
+        b[cb::CURSOR_UP as usize / 8] = mem.as_ptr() as u64;
+        b[cb::CURSOR_DOWN as usize / 8] = mem.as_ptr() as u64 + 4 * mem.len() as u64;
+        b
+    }
+
+    #[test]
+    fn register_packets() {
+        let mut mem = [0xAAAA_AAAAu32; 16];
+        let b = buffer(&mut mem);
+        let cb = b.as_ptr() as u64;
+        let at = mem.as_ptr() as u64;
+        assert_eq!(unsafe { set_reg_range(cb, DCB, op::SET_SH_REG, 0x1_004C, [7u32, 8].as_ptr(), 2) }, at);
+        assert_eq!(unsafe { set_reg_range(cb, DCB, op::SET_SH_REG, 0x50, std::ptr::null(), 2) }, at + 16);
+        assert_eq!(unsafe { set_regs_direct(cb, DCB, op::SET_SH_REG, [0x10u32, 1, 0x11, 2].as_ptr(), 2) }, at + 32);
+        let (r, s) = (hdr(op::SET_SH_REG, 3, DCB), hdr(op::SET_SH_REG, 2, DCB));
+        assert_eq!(mem[..14], [r, 0x4C, 7, 8, r, 0x50, 0, 0, s, 0x10, 1, s, 0x11, 2]);
+        assert_eq!(mem[14], 0xAAAA_AAAA);
+        // (No room left and no callback: nothing written.)
+        assert_eq!(unsafe { set_reg_range(cb, DCB, op::SET_SH_REG, 0, [1u32, 2].as_ptr(), 2) }, 0);
+        assert_eq!(mem[14], 0xAAAA_AAAA);
+    }
+
+    #[test]
+    fn values_seen_once() {
+        let o = Once::new();
+        assert!(o.first(0));
+        assert!(!o.first(0));
+        for v in 1..16 {
+            assert!(o.first(v));
+        }
+        assert!(!o.first(15));
+        // (Full: a later value is never told apart.)
+        assert!(!o.first(99));
+    }
 }
