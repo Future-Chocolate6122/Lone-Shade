@@ -1330,6 +1330,9 @@ static VRAM_LOOK: AtomicU64 = AtomicU64::new(0);
 /// Set when the pressure comes from more than the budget (memory the driver refused, the commit
 /// short): every texture unused for 30 flips given back then, as before.
 static VRAM_PRESSURE_HARD: AtomicBool = AtomicBool::new(false);
+/// The pressure is video memory's alone and at most `drain_soft_pct` of its budget (the memory
+/// thread's): the rounds drain only slabs with no texture in use (`Reg::evict_slabs`).
+static VRAM_PRESSURE_SOFT: AtomicBool = AtomicBool::new(false);
 /// The pressure is the PC's commit alone: short of `LOW_COMMIT_MIB` but not under
 /// `COMMIT_CRITICAL_MIB`, nothing refused lately and video memory under its line. The eviction
 /// rounds then give back textures unused for 300 flips, not 30 (`slab_drain_first`): another
@@ -1354,6 +1357,16 @@ pub fn request_tex_remake() {
 pub(crate) fn slab_drain_first() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("DS_NATIVE_SLAB_DRAIN_FIRST").ok().as_deref() != Some("0"))
+}
+
+/// `DS_NATIVE_DRAIN_SOFT_PCT=<n>` (96 by default, 0 off): up to n% of the budget the eviction
+/// rounds drain only slabs whose textures were all unused for the rounds' `keep` flips. The
+/// textures in use of a drained slab are made and filled again in the next frame, 60-75 ms at the
+/// heavy views, every 15 flips for as long as the pressure lasts; on an 8 GB card it begins at 90%
+/// and video memory peaked at 92-94% (docs/perf/resultados.md, 2026-12-19).
+fn drain_soft_pct() -> u64 {
+    static N: OnceLock<u64> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_NATIVE_DRAIN_SOFT_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(96))
 }
 
 /// The share of the budget the eviction rounds bring video memory down to, and below which the
@@ -21199,7 +21212,7 @@ impl Run {
                         if pressed && super::tex::on() {
                             let te = Instant::now();
                             let lx = self.k.sync();
-                            let (sn, sb) = lx.img.evict_slabs(&mut lx.ex, keep, 64 << 20, 64);
+                            let (sn, sb) = lx.img.evict_slabs(&mut lx.ex, keep, 64 << 20, 64, VRAM_PRESSURE_SOFT.load(Ordering::Relaxed));
                             self.stats.drain_stuck = drain_first && sn == 0;
                             tp[1] += te.elapsed();
                             // (`DS_PACE_TRACE`: the round beside the flips' lines.)
@@ -27074,6 +27087,7 @@ fn run(rx: Receiver<Msg>) {
                     crate::info!("native exec: Texture Detail's Automatic: Reduced from now on, video memory short for {} s of the session ({}; video memory {} MiB of budget {} MiB; textures held without their top level now: {})", vram_short_ticks / 2, if changed { "the textures made again under it at their next use" } else { "the setting's own choice stays" }, budget.map_or(0, |(u, _)| u >> 20), budget.map_or(0, |(_, b)| b >> 20), ::native::exec::tex_less());
                 }
                 VRAM_PRESSURE_HARD.store(hard, Ordering::Relaxed);
+                VRAM_PRESSURE_SOFT.store(!hard && budget.is_some_and(|(u, b)| b > 0 && u * 100 <= b * drain_soft_pct()), Ordering::Relaxed);
                 let refused_now = ticks <= refused_until && refused_seen > 0;
                 let vram_over = budget.is_some_and(|(u, b)| b > 0 && u * 100 > b * line);
                 VRAM_COMMIT_ONLY.store(commit_short && !refused_now && !vram_over && commit >= COMMIT_CRITICAL_MIB, Ordering::Relaxed);

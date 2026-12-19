@@ -232,8 +232,10 @@ Candidatos, en el orden que dé la tabla:
   - variante con ellas como constantes, con una guarda que vuelve a la genérica si una cambia;
   - compilación en segundo plano (pipelines precompiladas, `pbin`), sin tirones.
 - [x] **4f. El registro de cada orden como búfer uniforme** (salió de la primera lectura del código
-  máquina): hecho en dispatches y draws sueltos. Queda para las series agrupadas
-  (`Spec::sgpr_ubo` 3, una ventana del anillo) y los draws unidos con tabla.
+  máquina): hecho en dispatches, draws sueltos y la etapa de píxeles de los draws unidos. En las
+  series agrupadas no gana (0,94 a 0,92 ms) y se retiró.
+- [x] **4g. Lecturas escalares enteras y en grupos** en los programas por carril (c866df8f):
+  `b65ee39a31c6fa92` −16,5 %, `bf0460d47979f8d3` −14 %, los demás igual; en los draws, nada.
 - **Herramienta opcional:** si los cambios estructurales necesitan comprobar el bit a bit con
   rapidez, se hace aquí el banco fuera del juego: `native replay` y `native-gpu replay-check`
   ampliados para capturar imágenes, y `replay-bench` con repeticiones.

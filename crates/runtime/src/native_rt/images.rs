@@ -3628,7 +3628,10 @@ impl Reg {
     /// image not yet filled, nor a depth image whose stencil the draws sample: a slab left with
     /// only such, or whose written image comes into use, is given up for 600 flips. Returns the
     /// images and bytes given back.
-    pub fn evict_slabs(&mut self, ex: &mut Exec, keep: u64, max_bytes: u64, max_images: usize) -> (u64, u64) {
+    ///
+    /// `soft` (`exec::drain_soft_pct`): only a slab with no texture used in the last `keep` flips,
+    /// and given up once one is used again.
+    pub fn evict_slabs(&mut self, ex: &mut Exec, keep: u64, max_bytes: u64, max_images: usize, soft: bool) -> (u64, u64) {
         let now = self.now;
         let stencils: HashSet<ImageKey> = self.stencil_of.values().copied().collect();
         let target = match ex.images.draining() {
@@ -3664,7 +3667,7 @@ impl Reg {
                     }
                 }
                 // (Not a slab in system memory, a refusal's: draining it frees no video memory.)
-                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).min_by_key(|(s, (used, _))| drain_key(in_use.get(s).copied().unwrap_or(0), *used)).map(|(s, _)| s);
+                let pick = per.into_iter().filter(|(s, (_, bad))| !*bad && self.drain_skip.get(s).is_none_or(|&u| u <= now) && !ex.images.slab_alone(*s) && !ex.images.slab_in_system(*s)).filter(|(s, _)| drains(in_use.get(s).copied().unwrap_or(0), soft)).min_by_key(|(s, (used, _))| drain_key(in_use.get(s).copied().unwrap_or(0), *used)).map(|(s, _)| s);
                 let Some(s) = pick else { return (0, 0) };
                 ex.images.set_draining(Some(s));
                 self.stats.slabs_draining += 1;
@@ -3684,6 +3687,10 @@ impl Reg {
             if self.gpu_written(k) && (at + keep >= now || (self.keeps_content(k) && !self.pageable(k))) {
                 stuck = u32::MAX;
                 break;
+            }
+            if soft && super::exec::drain_by_use() && at + keep >= now {
+                stuck += 1;
+                continue;
             }
             imgs.push((at, *k));
         }
@@ -5876,9 +5883,21 @@ fn drain_key(in_use: u64, held: u64) -> (u64, u64) {
     (in_use, held)
 }
 
+/// Whether a round may drain a slab with `in_use` bytes of textures in use: under the soft
+/// pressure only one without any.
+fn drains(in_use: u64, soft: bool) -> bool {
+    !soft || in_use == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soft_pressure_drains_no_texture_in_use() {
+        assert!(drains(0, true) && drains(0, false) && drains(1, false));
+        assert!(!drains(1, true));
+    }
 
     #[test]
     fn drain_key_orders_by_use_then_emptiest() {

@@ -2432,3 +2432,74 @@ Tres parejas alternadas en cada ruta, DLSS Calidad, límite 2 (sin límite). Lis
   mantenimiento de Windows (Service Control Manager, 02:13:16 a 02:13:46). Causa probable, no
   demostrada: vigilar si vuelve.
 - Sin probar: una sesión con la caché de pipelines vacía, otras zonas del juego y otras tarjetas.
+
+## Proyecto de shaders, fase 4 (2026-12-19)
+
+### El registro como búfer uniforme en lo que faltaba: sin efecto en los fps
+
+- **Draws unidos** (~2.450 draws en ~390 multi-draws por fotograma): el registro de píxeles es el
+  mismo para todos los de un multi-draw, así que su etapa es la de un draw suelto. La de vértices
+  sigue leyendo el anillo con su tabla.
+- **Series de dispatches** (`Spec::sgpr_ubo` 3, una ventana de 64 KiB del anillo): 0,94 a 0,92 ms
+  en todos los programas agrupados. No compensa el código; retirado
+  (`local-data/patches/fase4-ventana-uniforme-series.patch`).
+- **Tabla de cada serie:** reservaba y copiaba 8 KiB para unas 15 entradas, 160-220 veces por
+  fotograma. Con 256 entradas, 1-1,5 MiB menos de copia del anillo por fotograma en las vistas
+  cargadas (9,9 a 8,7).
+- Corregido: si el anillo daba la vuelta al reservar la tabla, el command buffer de la serie ya se
+  había enviado y la serie se perdía. Visto al leer el código, no en partida.
+
+Tres parejas en vistas (`local-data/fase4-runs.txt`, con la ventana): 42,7 / 42,7 / 41,4 fps sin el
+cambio y 41,6 / 40,9 / 42,6 con él. En v08, v10, v13 y v15 son iguales; v01, v02 y v06 dependen de
+si la VRAM pasa del 90 % (3 de 3 sesiones con el cambio y 1 de 3 sin él; 5 de 6 en las parejas de
+la fase 1, con y sin sus cambios).
+
+### Lecturas escalares enteras y en grupos en los programas por carril
+
+El código máquina de `b65ee39a31c6fa92` tenía 125 lecturas de 32 bits y ~900 instrucciones de
+límites y direcciones. Las lecturas enteras y en grupos (`Spec::lean_loads`, `smem_groups`) solo se
+activan en los programas en un subgrupo o `per_lane`: los 157 pasados a por carril en 600da3d7 las
+habían perdido.
+
+A/B en sesión (-100508, 519 rondas, 7 vistas):
+
+| Programa | Enteras y en grupos | Enteras sin grupos |
+| --- | --- | --- |
+| `b65ee39a31c6fa92` (0,858 ms) | −0,142 (−16,5 %) | +0,126 |
+| `bf0460d47979f8d3` (0,161 ms) | −0,023 (−14 %) | +0,027 |
+| `7761ec896045ec47` (0,345 ms) | −0,001 | +0,044 |
+| `cb83739fea041817` (0,331 ms) | 0 | +0,024 |
+| Los otros seis | 0 | 0 |
+
+- Por defecto en esos programas (`spec.smem_wide` en `cs_spec`).
+- `glitch-check.py` (-101154): una alarma de exposición en v06, igual en el A/A. Ninguna propia.
+- Lo mismo en los draws: 2,57-2,59 ms con ellas y 2,52-2,59 sin ellas. Descartado.
+
+### Nivel suave de presión de VRAM: muchos menos tirones
+
+Con la VRAM sobre el 90 % del presupuesto (6.410 de ~7.123 MB) se vaciaba un slab de imágenes cada
+15 flips aunque tuviera texturas en uso; rehacerlas daba fotogramas de 60-75 ms en v01, v02 y v06.
+Ahora, hasta el 96 %, solo se vacían slabs sin texturas usadas hace poco
+(`DS_NATIVE_DRAIN_SOFT_PCT`, 96 por defecto; 0 = lo de antes). Por encima del 96 %, o si el driver
+niega memoria, todo sigue como antes.
+
+Tres parejas alternadas en cada ruta, el mismo binario (`local-data/fase4c-runs.txt`):
+
+| | Antes (0) | Nivel suave (96) |
+| --- | --- | --- |
+| Vistas: fps | 42,9 / 44,1 / 41,8 | 43,4 / 43,3 / 44,1 |
+| Vistas: tirones por sesión | 251 / 109 / 253 | 96 / 86 / 95 |
+| Vistas: p99 medio de v01 / v02 / v06 | 44,5 / 37,6 / 54,3 ms | 33,5 / 25,2 / 41,8 ms |
+| Vistas: peor p99 de una vista | 54,5 / 45,9 / 75,0 ms | 42,0 / 42,0 / 41,5 ms |
+| Caminando: fps | 51,7 / 48,9 / 44,9 | 51,2 / 49,2 / 49,4 |
+| Caminando: tirones por sesión | 115 / 408 / 623 | 65 / 63 / 86 |
+| Caminando: p99 mediano | 25,4 / 50,0 / 58,5 ms | 29,0 / 25,4 / 25,5 ms |
+| Caminando: fotogramas en un vblank | 88,8 / 81,9 / 78,1 % | 89,3 / 87,9 / 87,7 % |
+| Pico de VRAM sobre el presupuesto | 87,2-91,7 % | 89,6-91,8 % |
+
+- Los fps medios no se separan del ruido en ninguna ruta. Lo que cambia es la regularidad: las
+  sesiones malas de antes no aparecen en las seis del nivel suave.
+- La VRAM nunca pasó del presupuesto. Ningún `DEVICE_LOST`, cierre ni fallo de DLSS en las 12;
+  capturas de las vistas sin diferencias propias.
+- Sin probar: el tramo por encima del 96 % con el nivel suave puesto (ninguna sesión llegó),
+  texturas completas en 8 GB y otras zonas del juego.

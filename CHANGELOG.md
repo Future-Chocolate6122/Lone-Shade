@@ -4,6 +4,8 @@
 
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- Far fewer stutters on 8 GB cards when video memory is nearly full: the textures on screen are no
+  longer thrown out and loaded again while there is still room.
 - Texture Detail on Automatic now picks Reduced textures on cards with up to 10 GB, 8 GB cards
   included. With Full textures an 8 GB card ran out of video memory: DLSS turned itself off, and
   once the game fell to about 4 fps. Cards with 12 GB or more keep Full textures, whatever
