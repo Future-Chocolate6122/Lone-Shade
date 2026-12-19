@@ -3220,6 +3220,10 @@ pub(super) fn cs_spec(prog: &Prog, wave64: bool, local: [u32; 3], rsrc2: u32, cl
     // records are uniform buffers: docs/perf/resultados.md, "Proyecto de shaders, fase 1".)
     if prog.lanes && wave64 {
         spec.lockstep_off = true;
+        // (Their scalar loads whole and in groups too, which the lean loads give only to the
+        // programs run as one subgroup: 16 % off the direct lighting, the rest alike; whole but
+        // not in groups it was 15 % slower. resultados.md, "Proyecto de shaders, fase 4".)
+        spec.smem_wide = lean_loads() && smem_groups();
     }
     own_record(&mut spec, prog);
     spec
@@ -3263,12 +3267,13 @@ fn note_count_spec(hash: u64, spec: &rdna::translate::Spec) {
 #[allow(clippy::too_many_arguments)]
 fn gfx_specs_of(vs: &Prog, ps: Option<&Prog>, vclasses: &[(usize, rdna::translate::NumClass)], pclasses: &[(usize, rdna::translate::NumClass)], ps_state: &super::draws::PsState, vs_wave64: bool, base_instance: Option<u16>, batched: bool, partitioned: bool) -> (rdna::translate::Spec, Option<rdna::translate::Spec>) {
     let mut v = vs_spec_of(vs, vclasses, vs_wave64, base_instance, partitioned);
-    let mut p = ps.map(|x| ps_spec_of(x, pclasses, ps_state, partitioned));
-    // (Draws joined with user words of their own, `Front::join_items`: each draw's records by
-    // `DrawIndex` from a table.)
-    for s in std::iter::once(&mut v).chain(p.as_mut()).filter(|_| batched) {
-        ::native::exec::record_ring(s);
-        s.batched = true;
+    let p = ps.map(|x| ps_spec_of(x, pclasses, ps_state, partitioned));
+    // (Draws joined with user words of their own, `Front::join_items`: each draw's vertex record
+    // by `DrawIndex` from a table. The pixel stage's record is the same for all of them: its
+    // stage is a draw's own.)
+    if batched {
+        ::native::exec::record_ring(&mut v);
+        v.batched = true;
     }
     (v, p)
 }

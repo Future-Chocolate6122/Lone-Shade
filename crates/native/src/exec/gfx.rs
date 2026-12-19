@@ -1087,7 +1087,8 @@ impl Exec {
     /// each of `users` with those user words in it, its loads (`rec_loads`, as `draw`'s) copied
     /// into each, the pixel stage's once; then a table of `BATCH_DRAW_ENTRY_DWORDS` a draw, draw
     /// `k`'s entry its record `of[k]`'s SGPR data offset and the pixel stage's; push byte 0 the
-    /// table's offset. The rest as `draw`. `gather` (empty: the indirect records `args` names):
+    /// table's offset, byte 4 the pixel stage's record's, which every draw shares (a pixel stage
+    /// not batched reads it there, or as its uniform buffer). The rest as `draw`. `gather` (empty: the indirect records `args` names):
     /// each draw's indirect record's guest address and the rebase added to its first index (its
     /// index buffer's distance from the one `args` binds, in indices), the records gathered by
     /// the guard pass (`guard_gather`).
@@ -1150,8 +1151,10 @@ impl Exec {
                 }
             }
         }
+        // (The pixel stage's record is every draw's: its offset as a draw's own, `gfx_specs_of`.)
         let mut push = [0u8; 8];
         push[..4].copy_from_slice(&((tab / 4) as u32).to_le_bytes());
+        push[4..].copy_from_slice(&((at_p / 4) as u32).to_le_bytes());
         self.stats.item_draws += of.len() as u64;
         self.stats.item_records += users.len() as u64;
         self.draw_placed(p, push, copies, t, s, args, gather)

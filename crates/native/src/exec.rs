@@ -1406,7 +1406,9 @@ fn stretch_on() -> bool {
 }
 
 /// A run's workgroups at most (its table, `BATCH_ENTRY_DWORDS` each, allocated whole).
-const RUN_GROUPS: u32 = 1024;
+/// 256 since 2026-12-19: the table's 8 KiB at 1,024 were copied to video memory with the ring for
+/// each of 160-220 runs a flip of ~15 dispatches each.
+const RUN_GROUPS: u32 = 256;
 /// A dispatch joins a run with at most this many workgroups (main's `BATCH_SMALL`).
 pub const RUN_SMALL: u32 = 64;
 
@@ -4161,34 +4163,46 @@ impl Exec {
     /// A direct dispatch of one row of a batched program (`Pipe::batched`) joined into the open run,
     /// or a new run begun: its record into the ring, its table entries, its records' copies.
     fn dispatch_run(&mut self, pipe: &Pipe, rec: &[u32], gx: u32, label: Option<u64>, timed: u64) -> Result<(), String> {
-        let at = self.ring_alloc(4 * rec.len() as u64)?;
-        self.ring_put(at, 0, rec, ring::Put::Record(pipe.rec_parts), Some(0));
-        let mut copies: Vec<vk::BufferCopy> = Vec::new();
+        let bytes = 4 * rec.len() as u64;
         let mut sources: Vec<(u64, u64)> = Vec::new();
-        for &(d, a, n) in &self.rec_loads[0] {
+        for &(_, a, n) in &self.rec_loads[0] {
             if n > 0 && a & 3 == 0 && self.mirror.contains(a, 4 * n as u64) {
-                copies.push(vk::BufferCopy { src_offset: a - self.mirror.base, dst_offset: at + 4 * d as u64, size: 4 * n as u64 });
                 sources.push((a, 4 * n as u64));
             }
         }
-        self.rec_loads[0].clear();
         // (Another program, a barrier due, no command buffer, a full table, or its record's words
         // in a range an earlier dispatch of the run writes (its copy goes before the run's dispatch,
         // where those words are not yet written): the open batch or run recorded, the barrier
         // after it, and a new run.)
         let loads_written = |r: &CsRun| sources.iter().any(|&(a, n)| r.writes.iter().any(|&(b, m)| a < b + m && b < a + n));
-        let join = self.cb.is_some() && !self.dirty && self.batch.is_none() && self.crun.as_ref().is_some_and(|r| r.pipeline == pipe.pipeline && r.set == pipe.set && r.groups + gx <= RUN_GROUPS && !loads_written(r));
+        let joins = |e: &Exec| e.cb.is_some() && !e.dirty && e.batch.is_none() && e.crun.as_ref().is_some_and(|r| r.pipeline == pipe.pipeline && r.set == pipe.set && r.groups + gx <= RUN_GROUPS && !loads_written(r));
         if self.crun.is_some() && !sources.is_empty() && self.crun.as_ref().is_some_and(|r| loads_written(r)) {
             self.stats.run_breaks += 1;
         }
-        if !join {
-            self.cb_in(false)?;
+        // (Allocated before it is decided: a wrap of the ring records the open run and submits it.)
+        let mut at = self.ring_alloc(bytes)?;
+        if !joins(self) {
+            // (The table before the command buffer is taken: a wrap submits that one, and the run
+            // begun in it would be lost. Where it wrapped, the record again after it, in the same
+            // submission as its dispatch.)
             let table = self.ring_alloc(4 * (rdna::translate::BATCH_ENTRY_DWORDS * RUN_GROUPS) as u64)?;
+            if table < at {
+                at = self.ring_alloc(bytes)?;
+            }
+            self.cb_in(false)?;
             let set = self.lane_set(pipe)?;
             self.crun = Some(CsRun { pipeline: pipe.pipeline, layout: pipe.layout, set, table, groups: 0, copies: Vec::new(), writes: Vec::new(), marker: None, hash: 0, label: label.unwrap_or(0), timed });
         }
-        let item = (at / 4) as u32;
+        self.ring_put(at, 0, rec, ring::Put::Record(pipe.rec_parts), Some(0));
+        let mut copies: Vec<vk::BufferCopy> = Vec::new();
+        for &(d, a, n) in &self.rec_loads[0] {
+            if n > 0 && a & 3 == 0 && self.mirror.contains(a, 4 * n as u64) {
+                copies.push(vk::BufferCopy { src_offset: a - self.mirror.base, dst_offset: at + 4 * d as u64, size: 4 * n as u64 });
+            }
+        }
+        self.rec_loads[0].clear();
         let (table, groups) = self.crun.as_ref().map(|r| (r.table, r.groups)).ok_or("no run")?;
+        let item = (at / 4) as u32;
         if self.ring_census.is_some() {
             // (Contiguous `[item, k]` pairs: an entry is two dwords, as the unsafe path writes it.)
             const _: () = assert!(rdna::translate::BATCH_ENTRY_DWORDS == 2);

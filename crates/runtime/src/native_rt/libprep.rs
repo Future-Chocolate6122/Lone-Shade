@@ -312,6 +312,8 @@ fn base_key(g: &::native::gpu::Gpu, exact: bool) -> ::native::store::Key {
     base.u64(g.max_reconv as u64);
     let d = ::native::gpu::decl();
     base.u64(d.fma as u64 | (d.ubo as u64) << 1 | (d.lanes as u64) << 2);
+    // (The programs per lane with their scalar loads in groups, 2026-12-19, `cs_spec`.)
+    base.u64((d.lanes as u64) << 1);
     base.u64(exact as u64);
     base
 }
