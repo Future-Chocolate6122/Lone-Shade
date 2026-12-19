@@ -164,7 +164,7 @@ python scripts\perf-report.py --last --from 140 --to 740
 Los runs, las partidas copiadas (`local-data\perf-saves`) y los informes viven en `local-data`,
 que Git ignora. En la rama solo van los scripts y estos documentos.
 
-## Fotogramas a 60 fps (2026-12-20)
+## Fotogramas a 60 fps (2026-12-19)
 
 - El objetivo se mide con **"fotogramas a 60 fps (<= 18,75 ms)"**. Hasta hoy el informe daba
   "fotogramas en un vblank", que cuenta como uno todo lo que dure menos de 25 ms: a 240 Hz, un

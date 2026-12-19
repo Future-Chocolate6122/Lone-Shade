@@ -285,7 +285,7 @@ def summary(r):
         # (An interval counts as round(ms / 16.7) vblanks, so the step holds +-half a vblank;
         # 9 is "9 or more".)
         # The goal's indicator: the share of frames within 18.75 ms (half a refresh at 240 Hz over
-        # one vblank). `one_vblank_pct`, all there is in logs before 2026-12-20, takes up to 25 ms
+        # one vblank). `one_vblank_pct`, all there is in logs before 2026-12-19, takes up to 25 ms
         # as one vblank: frames shown at 48 fps count in it.
         if all(w.get("on_time") is not None for w in ft):
             fr["on_time_pct"] = round(100 * sum(w["on_time"] for w in ft) / max(1, n), 1)
