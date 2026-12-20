@@ -1,7 +1,8 @@
 //! Every text the launcher shows, in one place to be translated.
 
-pub const APP: &str = "Regaliant";
+pub const APP: &str = "Lone Shade";
 pub const GAME: &str = "Demon's Souls";
+pub const BASED_ON: &str = "basado en Regaliant";
 
 pub const NAV_PLAY: &str = "Jugar";
 pub const NAV_GRAPHICS: &str = "Gráficos";

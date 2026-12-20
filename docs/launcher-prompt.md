@@ -116,8 +116,8 @@ abrir los registros.
 
 - Contraste mínimo de 4,5:1 en el texto. Todo se maneja con teclado y el foco se ve. Nítido al 100, 150 y 200 %
   de escala de Windows.
-- La cabecera se dibuja (degradado y niebla) o usa arte propio. No metas en Git ni en el ejecutable imágenes
-  del juego ni de Lone Hunter: la captura solo sirve para sacar colores.
+- La cabecera lleva la imagen que eligió el usuario (claustro en ruinas con antorchas), oscurecida bajo el título.
+  Falta confirmar su origen antes de guardarla en Git o publicarla. Nada de imágenes del juego ni de Lone Hunter.
 - Textos en español, reunidos en un solo archivo para poder traducirlos.
 
 ## Técnica

@@ -6,7 +6,6 @@
 
 #![windows_subsystem = "windows"]
 
-mod backdrop;
 mod shots;
 mod texts;
 mod theme;
@@ -74,7 +73,7 @@ impl State {
 
 struct App {
     state: State,
-    backdrop: egui::TextureHandle,
+    banner: egui::TextureHandle,
     shots: Option<shots::Shots>,
 }
 
@@ -82,8 +81,10 @@ impl App {
     fn new(cc: &eframe::CreationContext, shots: Option<shots::Shots>) -> App {
         theme::install(&cc.egui_ctx);
         dark_caption(cc);
-        let backdrop = cc.egui_ctx.load_texture("backdrop", backdrop::draw(), egui::TextureOptions::LINEAR);
-        App { state: State::default(), backdrop, shots }
+        let picture = image::load_from_memory(include_bytes!("../banner.jpg")).expect("the banner built into the program").into_rgb8();
+        let picture = egui::ColorImage::from_rgb([picture.width() as usize, picture.height() as usize], &picture);
+        let banner = cc.egui_ctx.load_texture("banner", picture, egui::TextureOptions::LINEAR);
+        App { state: State::default(), banner, shots }
     }
 }
 
@@ -113,7 +114,7 @@ impl eframe::App for App {
         side_bar(ctx, st);
         bottom_bar(ctx, st);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
-            header(ui, st, &self.backdrop);
+            header(ui, st, &self.banner);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 8, bottom: 20 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -138,7 +139,7 @@ fn side_bar(ctx: &egui::Context, st: &mut State) {
             ui.add_space(10.0);
             ui.vertical(|ui| {
                 ui.label(RichText::new(texts::APP).font(title(23.0)).color(TEXT));
-                ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).font(text(12.5)).color(TEXT_2));
+                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), texts::BASED_ON)).font(text(12.5)).color(TEXT_2));
             });
         });
         ui.add_space(22.0);
@@ -158,34 +159,39 @@ fn edge_line(ctx: &egui::Context, ends: [egui::Pos2; 2]) {
     ctx.layer_painter(layer).line_segment(ends, stroke(1.0, EDGE));
 }
 
-fn header(ui: &mut Ui, st: &State, backdrop: &egui::TextureHandle) {
+/// A rectangle shaded between its corners' colours (left top, right top, left and right bottom).
+fn fade(p: &egui::Painter, r: Rect, colours: [egui::Color32; 4]) {
+    let mut m = egui::Mesh::default();
+    for (at, c) in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()].into_iter().zip(colours) {
+        m.colored_vertex(at, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 2, 3);
+    p.add(m);
+}
+
+fn header(ui: &mut Ui, st: &State, banner: &egui::TextureHandle) {
     let compact = st.page == Page::Graphics;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if compact { 150.0 } else { 250.0 }), Sense::hover());
-    // The picture covers the header, cut to its shape, the castle's side kept.
-    let [w, h] = backdrop::SIZE.map(|v| v as f32);
+    // The picture covers the header, cut to its shape round its lamps.
+    let [w, h] = banner.size().map(|v| v as f32);
     let shape = rect.width() / rect.height();
-    let mut uv = if shape > w / h {
+    let uv = if shape > w / h {
         let part = (w / h) / shape;
-        Rect::from_min_max(pos2(0.0, 1.0 - part), pos2(1.0, 1.0))
+        let top = (0.36 - part / 2.0).clamp(0.0, 1.0 - part);
+        Rect::from_min_max(pos2(0.0, top), pos2(1.0, top + part))
     } else {
         Rect::from_min_max(pos2(1.0 - shape / (w / h), 0.0), pos2(1.0, 1.0))
     };
-    if compact {
-        // (The towers' upper part; its foot fades below.)
-        uv = uv.translate(vec2(0.0, 0.1 - uv.top()));
-    }
     let p = ui.painter_at(rect);
-    p.image(backdrop.id(), rect, uv, egui::Color32::WHITE);
+    p.image(banner.id(), rect, uv, egui::Color32::WHITE);
+    // Dark under the title, and down into the window's background.
+    let clear = egui::Color32::TRANSPARENT;
+    let x = egui::lerp(rect.x_range().min..=rect.x_range().max, 0.68);
+    fade(&p, Rect::from_min_max(rect.min, pos2(x, rect.bottom())), [BG.gamma_multiply(0.94), clear, BG.gamma_multiply(0.94), clear]);
+    fade(&p, Rect::from_min_max(pos2(rect.left(), rect.bottom() - 0.45 * rect.height()), rect.max), [clear, clear, BG, BG]);
     let left = rect.left() + 40.0;
     if compact {
-        let mut fade = egui::Mesh::default();
-        for (y, c) in [(rect.center().y, egui::Color32::TRANSPARENT), (rect.bottom(), BG)] {
-            fade.colored_vertex(pos2(rect.left(), y), c);
-            fade.colored_vertex(pos2(rect.right(), y), c);
-        }
-        fade.add_triangle(0, 1, 2);
-        fade.add_triangle(1, 2, 3);
-        p.add(fade);
         p.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, texts::NAV_GRAPHICS, title(36.0), TEXT);
         return;
     }
