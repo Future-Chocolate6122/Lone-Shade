@@ -1,4 +1,4 @@
-// The program icon (assets/regaliant.ico) as a Windows resource, written without a resource
+// The program icon (assets/lone-shade.ico) as a Windows resource, written without a resource
 // compiler: the launcher's and the runtime's build scripts include this file. The MSVC linker
 // takes the .res file among its inputs (beside an embedded manifest).
 

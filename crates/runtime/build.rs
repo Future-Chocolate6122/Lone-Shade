@@ -20,7 +20,7 @@ fn main() {
     // address range (16 GiB .. 8 TiB) can be reserved at startup. Image ASLR stays on.
     println!("cargo:rustc-link-arg-bins=/HIGHENTROPYVA:NO");
     // The program icon, also the game window's (`gpu::vk::window`).
-    link_icon(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/regaliant.ico"));
+    link_icon(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/lone-shade.ico"));
 
     // Audio decoders (third_party/, see THIRD_PARTY.md).
     let tp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party");

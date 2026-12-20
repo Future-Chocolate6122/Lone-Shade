@@ -148,3 +148,19 @@ pub fn first_instance(name: &str) -> bool {
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, wide(&format!("Local\\{name}")).as_ptr()) };
     h.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
+
+/// Gives the window the program's own icon (its resource 1, `icon_res.rs`): for the title bar and
+/// for the taskbar, each from the picture drawn for its size.
+pub fn own_icon(window: HWND) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON};
+    for (which, side) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+        unsafe {
+            let px = GetSystemMetrics(side);
+            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, px, px, 0);
+            if !icon.is_null() {
+                SendMessageW(window, WM_SETICON, which as usize, icon as isize);
+            }
+        }
+    }
+}

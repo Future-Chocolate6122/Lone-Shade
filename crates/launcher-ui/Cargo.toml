@@ -16,7 +16,7 @@ launcher-core = { path = "../launcher-core" }
 eframe = { version = "0.32", default-features = false, features = ["wgpu", "accesskit"] }
 # (The drawing library eframe uses, only to choose DirectX 12 in it.)
 wgpu = { version = "25", default-features = false, features = ["dx12"] }
-# The icon, the banner (JPEG) and the screenshots (`--shots`, PNG).
-image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png"] }
+# The logo (PNG), the banner (JPEG) and the screenshots (`--shots`, PNG).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }

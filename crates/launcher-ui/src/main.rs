@@ -30,7 +30,7 @@ enum Source {
 struct App {
     source: Source,
     place: Place,
-    banner: egui::TextureHandle,
+    art: pages::Art,
 }
 
 impl App {
@@ -38,9 +38,15 @@ impl App {
         theme::install(&cc.egui_ctx);
         let window = window_handle(cc);
         dark_caption(window);
+        shell::own_icon(window as _);
         let picture = image::load_from_memory(include_bytes!("../banner.jpg")).expect("the banner built into the program").into_rgb8();
         let picture = egui::ColorImage::from_rgb([picture.width() as usize, picture.height() as usize], &picture);
         let banner = cc.egui_ctx.load_texture("banner", picture, egui::TextureOptions::LINEAR);
+        // (Twice its size in the side bar, smoothly reduced: crisp at 100 to 200 %.)
+        let logo = image::load_from_memory(include_bytes!("../../../assets/lone-shade-logo.png")).expect("the logo built into the program");
+        let logo = logo.resize(2 * pages::LOGO as u32, 2 * pages::LOGO as u32, image::imageops::FilterType::Lanczos3).into_rgba8();
+        let logo = egui::ColorImage::from_rgba_unmultiplied([logo.width() as usize, logo.height() as usize], &logo);
+        let logo = cc.egui_ctx.load_texture("logo", logo, egui::TextureOptions::LINEAR);
         let source = match shots {
             Some(s) => Source::Shots(s),
             None => {
@@ -48,7 +54,7 @@ impl App {
                 Source::Engine(Box::new(engine::Engine::new(Arc::new(move || ctx.request_repaint()), window)))
             }
         };
-        App { source, place: Place { page: Page::Play, advanced: false }, banner }
+        App { source, place: Place { page: Page::Play, advanced: false }, art: pages::Art { banner, logo } }
     }
 }
 
@@ -75,7 +81,7 @@ impl eframe::App for App {
         match &mut self.source {
             Source::Shots(s) => {
                 if let Some((view, mut place)) = s.step(ctx) {
-                    pages::draw(ctx, &view, &mut place, &self.banner);
+                    pages::draw(ctx, &view, &mut place, &self.art);
                 }
             }
             Source::Engine(e) => {
@@ -85,7 +91,7 @@ impl eframe::App for App {
                 if ctx.input(|i| i.viewport().close_requested()) && !e.may_close() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                for a in pages::draw(ctx, &e.view(), &mut self.place, &self.banner) {
+                for a in pages::draw(ctx, &e.view(), &mut self.place, &self.art) {
                     e.act(a);
                     // (Drawn again with what it changed.)
                     ctx.request_repaint();
@@ -96,12 +102,6 @@ impl eframe::App for App {
             }
         }
     }
-}
-
-/// The window's icon, the program's own (`build.rs`).
-fn icon() -> egui::IconData {
-    let i = image::load_from_memory(include_bytes!("../../../assets/regaliant.ico")).expect("the icon built into the program").into_rgba8();
-    egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
 }
 
 fn main() {
@@ -118,7 +118,9 @@ fn main() {
         }
         return;
     }
-    let viewport = egui::ViewportBuilder::default().with_title(texts::APP).with_inner_size(CLIENT).with_min_inner_size([940.0, 620.0]).with_icon(icon());
+    let viewport = egui::ViewportBuilder::default().with_title(texts::APP).with_inner_size(CLIENT).with_min_inner_size([940.0, 620.0])
+        // (None of egui's: the program's own is set when the window is made, `shell::own_icon`.)
+        .with_icon(egui::IconData::default());
     // (DirectX 12, which Windows 10 and 11 have: with OpenGL the window stayed white on the test
     // PC, an RTX 5060 Ti.)
     let setup = egui_wgpu::WgpuSetupCreateNew { instance_descriptor: wgpu::InstanceDescriptor { backends: wgpu::Backends::DX12, ..Default::default() }, power_preference: wgpu::PowerPreference::LowPower, ..Default::default() };

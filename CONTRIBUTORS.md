@@ -11,6 +11,8 @@ Lone Shade es una versión modificada de Regaliant. Aquí está quién ha hecho 
 | SulphurS16 y los contribuyentes del port nativo de Bloodborne | El port anterior del que deriva buena parte de `crates/runtime`, `crates/sce-elf` y `crates/rdna` | MIT |
 | [Future-Chocolate6122](https://github.com/Future-Chocolate6122) | Lone Shade: el launcher nuevo (`crates/launcher-ui`, `crates/launcher-core`), las mejoras de rendimiento y de memoria de vídeo, y las herramientas de medición, desde diciembre de 2026 | GPL-3.0 o posterior, con el mismo permiso |
 
+El logo de Lone Shade parte del de Regaliant.
+
 Buena parte del código se ha escrito con ayuda de Claude, la IA de Anthropic. Figura como coautora en los commits correspondientes.
 
 ## Código de terceros incluido en el repositorio

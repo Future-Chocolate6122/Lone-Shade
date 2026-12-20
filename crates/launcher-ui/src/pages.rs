@@ -20,12 +20,21 @@ pub struct Place {
     pub advanced: bool,
 }
 
-pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, banner: &egui::TextureHandle) -> Vec<Action> {
+/// The logo's side in the side bar.
+pub const LOGO: f32 = 48.0;
+
+/// The window's pictures.
+pub struct Art {
+    pub banner: egui::TextureHandle,
+    pub logo: egui::TextureHandle,
+}
+
+pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, art: &Art) -> Vec<Action> {
     let mut acts = Vec::new();
-    side_bar(ctx, at, &mut acts);
+    side_bar(ctx, at, &art.logo, &mut acts);
     bottom_bar(ctx, v, &mut acts);
     egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
-        header(ui, v, at.page, banner);
+        header(ui, v, at.page, &art.banner);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 8, bottom: 20 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -42,15 +51,17 @@ pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, banner: &egui::Textur
     acts
 }
 
-fn side_bar(ctx: &egui::Context, at: &mut Place, acts: &mut Vec<Action>) {
+fn side_bar(ctx: &egui::Context, at: &mut Place, logo: &egui::TextureHandle, acts: &mut Vec<Action>) {
     let frame = egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(14, 20));
     let panel = egui::SidePanel::left("side").exact_width(236.0).resizable(false).show_separator_line(false).frame(frame).show(ctx, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.image((logo.id(), vec2(LOGO, LOGO)));
             ui.vertical(|ui| {
-                ui.label(RichText::new(texts::APP).font(title(23.0)).color(TEXT));
-                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), texts::BASED_ON)).font(text(12.5)).color(TEXT_2));
+                ui.add_space(2.0);
+                ui.label(RichText::new(texts::APP).font(title(20.0)).color(TEXT));
+                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), texts::BASED_ON)).font(text(11.5)).color(TEXT_2));
             });
         });
         ui.add_space(22.0);

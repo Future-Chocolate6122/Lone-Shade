@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="180"></p>
+
 # Lone Shade
 
 **Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
