@@ -6,7 +6,7 @@
 
 - In the game: SETTINGS > PC. The tab has window mode, resolution, render scale, Anti-Aliasing / Upscaler, Upscaling, the frame rate limit and mouse sensitivity. Its lists hold the rest: Graphics & Display, Controls, Sound & Saves, and the key and controller bindings. Most settings take effect at once.
 - The game starts in fullscreen. SETTINGS > PC > Window Mode changes it, and Alt+Enter switches to a window and back.
-- In the launcher: Frame Generation and the textures (Texture Detail), before the game starts.
+- In the launcher: the anti-aliasing (DLSS, FSR, XeSS, TAA or none), Frame Generation and the textures (Texture Detail), before the game starts.
 - Motion Blur Fix is No Blur by default: the game's motion blur is off, so plants and detail stay sharp while the camera moves. Game's Blur uses the game's own Motion Blur setting, which smears every camera move. Reduced Blur keeps a tenth of it.
 - Shadow Distance (Graphics & Display) shortens how far the sun's shadows reach. A shorter distance raises the frame rate in busy places.
 - Texture Detail (Graphics & Display): Full keeps every texture at full size. Reduced draws large textures at half size, which saves video memory on 6 GB cards. Automatic picks Reduced on cards with up to 10 GB (8 GB included) and Full on cards with 12 GB or more.
@@ -25,7 +25,7 @@ The game runs at the same speed at every frame rate. With the 60 limit each fram
 
 Upscaling (SETTINGS > PC) sets how far below your screen's resolution DLSS, FSR or XeSS render: Quality, Balanced, Performance or Ultra Performance. The upscaler then fills in to your screen's resolution. Performance runs faster, Quality looks sharper. Native AA renders at your screen's resolution and only smooths edges. With the game's TAA, Render Scale sets the resolution instead.
 
-NVIDIA's 'nvngx_dlss.dll' is under NVIDIA's own license and not included. On RTX 40 and RTX 50 cards, turning on Frame Generation in the launcher fetches it from NVIDIA's DLSS SDK on GitHub once you accept NVIDIA's license, and checks it is NVIDIA's file as released. You can also copy your own into the 'upscalers' folder beside 'regaliant.exe' (games with DLSS have it in their installation folder). Then DLSS appears in the Anti-Aliasing list. XeSS, FSR and NVIDIA Streamline ship in the 'upscalers' folder with their licenses, and each is loaded only after its maker's digital signature checks out. DLSS is first tried in a short separate check: if your 'nvngx_dlss.dll' cannot be loaded, the game starts without DLSS and its log says why. It is tried again when the file changes.
+NVIDIA's 'nvngx_dlss.dll' is under NVIDIA's own license and not included. On RTX cards, where the launcher chooses DLSS by default, it offers to fetch it from NVIDIA's DLSS SDK on GitHub once you accept NVIDIA's license, and checks it is NVIDIA's file as released. You can also copy your own into the 'upscalers' folder beside 'regaliant.exe' (games with DLSS have it in their installation folder). Then DLSS appears in the Anti-Aliasing list. XeSS, FSR and NVIDIA Streamline ship in the 'upscalers' folder with their licenses, and each is loaded only after its maker's digital signature checks out. DLSS is first tried in a short separate check: if your 'nvngx_dlss.dll' cannot be loaded, the game starts without DLSS and its log says why. It is tried again when the file changes.
 
 ## Frame generation
 

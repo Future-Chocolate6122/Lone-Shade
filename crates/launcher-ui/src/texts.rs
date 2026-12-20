@@ -2,6 +2,7 @@
 
 use dsconfig::game::{Problem, VERSION};
 use launcher_core::prepare::{Cause, Stale, code_text};
+use launcher_core::settings::AntiAliasing;
 
 pub const APP: &str = "Lone Shade";
 pub const GAME: &str = "Demon's Souls";
@@ -48,6 +49,11 @@ pub const NOTE_STOPPED: &str = "Preparación detenida. La próxima vez seguirá 
 pub const NOTE_BATTERY: &str = "Con batería no se preparan los shaders. Enchufa el PC y vuelve a pulsar Jugar.";
 pub const NOTE_LAST_CRASHED: &str = "La última partida no terminó bien.";
 pub const OPEN_LOGS: &str = "Ver registros";
+
+pub const AA: &str = "Antialiasing y reescalado";
+pub const AA_DLSS_MISSING: &str = "Falta el archivo de NVIDIA. Se ofrecerá descargarlo al pulsar Jugar.";
+pub const DLSS_TITLE: &str = "Descargar DLSS";
+pub const USE_TAA: &str = "Usar TAA";
 
 pub const FG: &str = "Frame Generation";
 pub const FG_HINT: &str = "Muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes.";
@@ -103,9 +109,20 @@ pub fn preparing(part: f32, minutes: Option<u64>) -> String {
     format!("{PREPARING}: {:.0} %.{left} {STATUS_PREPARING}", part * 100.0)
 }
 
-pub fn download_text(mb: u64, licences: usize) -> String {
+pub fn anti_aliasing(a: AntiAliasing) -> (&'static str, &'static str) {
+    match a {
+        AntiAliasing::Dlss => ("DLSS", "Reescalado de NVIDIA para tarjetas RTX. El juego se dibuja a menos resolución y se completa hasta la de tu pantalla."),
+        AntiAliasing::Fsr => ("FSR", "Reescalado de AMD para cualquier tarjeta. El juego se dibuja a menos resolución y se completa hasta la de tu pantalla."),
+        AntiAliasing::Xess => ("XeSS", "Reescalado de Intel para cualquier tarjeta. El juego se dibuja a menos resolución y se completa hasta la de tu pantalla."),
+        AntiAliasing::Taa => ("TAA", "El suavizado original del juego, sin reescalado."),
+        AntiAliasing::Off => ("Ninguno", "Sin suavizado. Los bordes se ven con dientes de sierra."),
+    }
+}
+
+pub fn download_text(mb: u64, licences: usize, frame_generation: bool) -> String {
     let licences = if licences > 1 { "sus licencias" } else { "su licencia" };
-    format!("Hacen falta los archivos de DLSS de NVIDIA ({mb} MB). Se descargan de los repositorios de NVIDIA en GitHub. Al descargarlos aceptas {licences}.\n\nDespués hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más.")
+    let after = if frame_generation { "\n\nDespués hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más." } else { "" };
+    format!("Hacen falta los archivos de DLSS de NVIDIA ({mb} MB). Se descargan de los repositorios de NVIDIA en GitHub. Al descargarlos aceptas {licences}.{after}")
 }
 
 pub fn low_disk(free: &str) -> String {

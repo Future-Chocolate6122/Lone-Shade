@@ -26,6 +26,8 @@ Cómo se usa
 
 Opciones
 --------
+- Antialiasing y reescalado: DLSS (por defecto en las NVIDIA RTX), FSR, XeSS, el
+  TAA del juego o ninguno.
 - Frame Generation: se ve más fluido, pero el mando no responde antes.
 - Texturas (Ajustes avanzados): Reducidas para tarjetas de 6 a 10 GB, Completas
   para las de 12 GB o más.

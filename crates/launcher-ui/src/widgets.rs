@@ -182,6 +182,30 @@ pub fn choice(ui: &mut Ui, width: f32, label: &str, hint: &str, badge: Option<&s
     hand(r)
 }
 
+/// A row of short choices, one of them chosen; the one clicked.
+pub fn segments(ui: &mut Ui, labels: &[&str], chosen: usize) -> Option<usize> {
+    let gap = 10.0;
+    let width = (ui.available_width() - gap * (labels.len() as f32 - 1.0)) / labels.len() as f32;
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (i, label) in labels.iter().enumerate() {
+            let (rect, r) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
+            let on = i == chosen;
+            r.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, *label));
+            let p = ui.painter();
+            let fill = if on { ACTIVE.gamma_multiply(0.45) } else if r.hovered() { CARD_HOVER } else { BG };
+            p.rect(rect, CornerRadius::same(8), fill, stroke(1.0, if on { SOUL } else { CONTROL_EDGE }), StrokeKind::Inside);
+            p.text(rect.center(), Align2::CENTER_CENTER, label, text(15.0), if on { TEXT } else { TEXT_2 });
+            focus_ring(ui, &r, 8);
+            if hand(r).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
 /// A small rounded label with its left middle at `at`; returns where it ends.
 pub fn pill(p: &Painter, at: Pos2, label: &str, ink: Color32, edge: Color32) -> f32 {
     let g = p.layout_no_wrap(label.to_owned(), text(12.5), ink);

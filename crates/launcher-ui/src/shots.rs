@@ -6,6 +6,7 @@ use crate::pages::{Page, Place};
 use crate::texts;
 use crate::view::{Dialog, Game, Gpu, Shaders, View};
 use eframe::egui::{self, ViewportCommand};
+use launcher_core::settings::AntiAliasing::{Dlss, Fsr, Off, Taa, Xess};
 use std::path::PathBuf;
 
 pub struct Shots {
@@ -24,6 +25,9 @@ fn ready() -> View {
         game: Game::Ready { version: "01.007.000".into(), tested: true },
         gpu: Gpu::Ready("NVIDIA GeForce RTX 5060 Ti, 8 GB".into()),
         shaders: Shaders::Ready,
+        anti_aliasing: Dlss,
+        anti_aliasing_offered: vec![Dlss, Fsr, Xess, Taa, Off],
+        dlss_missing: false,
         frame_generation: true,
         full_textures: false,
         full_recommended: false,
@@ -50,7 +54,10 @@ impl Shots {
             ("5-graficos", 1.0, ready(), advanced.clone()),
             ("6-completas", 1.0, View { full_textures: true, ..ready() }, advanced.clone()),
             ("7-activar", 1.0, View { frame_generation: false, dialog: ask(texts::FG_TITLE_ON, texts::FG_CONFIRM.into(), Vec::new(), texts::TURN_ON), ..ready() }, graphics.clone()),
-            ("8-descargar", 1.0, View { frame_generation: false, dialog: ask(texts::FG_TITLE_ON, texts::download_text(67, 2), licences(), texts::DOWNLOAD), ..ready() }, graphics),
+            ("8-descargar", 1.0, View { frame_generation: false, dialog: ask(texts::FG_TITLE_ON, texts::download_text(67, 2, true), licences(), texts::DOWNLOAD), ..ready() }, graphics),
+            ("13-taa", 1.0, View { anti_aliasing: Taa, anti_aliasing_offered: vec![Fsr, Xess, Taa, Off], frame_generation: false, ..ready() }, advanced.clone()),
+            ("14-falta-dlss", 1.0, View { dlss_missing: true, ..ready() }, advanced.clone()),
+            ("15-descargar-dlss", 1.0, View { dialog: Some(Dialog { title: texts::DLSS_TITLE.into(), text: texts::download_text(59, 1, false), links: vec![(texts::LICENSE_DLSS.to_string(), "")], accept: texts::DOWNLOAD, cancel: Some(texts::USE_TAA) }), ..ready() }, play.clone()),
             ("9-descargando", 1.0, View { download: Some(0.6), shaders: pending(), ..ready() }, advanced.clone()),
             ("10-error", 1.0, View { dialog: ask(texts::GAME_ERROR, texts::game_error(5, &[]), Vec::new(), texts::OPEN_LOGS), ..ready() }, play.clone()),
             ("11-jugar-150", 1.5, ready(), play),

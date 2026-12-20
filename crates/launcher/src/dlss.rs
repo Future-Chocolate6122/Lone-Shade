@@ -13,7 +13,10 @@
 use crate::ui::{self, Builder};
 use crate::App;
 pub use launcher_core::nvidia::fetch;
-use launcher_core::nvidia::{FG_OFFERED, FILE, LICENSE, missing};
+use launcher_core::nvidia::{FG_OFFERED, FILE, LICENSE, Want, missing};
+
+/// The files this launcher offers.
+pub const WANT: Want = Want::FrameGeneration;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::HWND;
@@ -70,7 +73,7 @@ pub fn refresh(app: &App) {
     if app.dlss.status == 0 {
         return;
     }
-    let miss = missing(&app.paths.upscalers());
+    let miss = missing(&app.paths.upscalers(), WANT);
     let names = joined(&miss.iter().map(|f| f.name).collect::<Vec<_>>());
     let text = if app.dlss.job.is_some() {
         if FG_OFFERED { "Downloading NVIDIA's DLSS files.".to_string() } else { "Downloading NVIDIA's DLSS file.".to_string() }
@@ -99,7 +102,7 @@ pub fn command(app: &mut App, id: i32) {
 
 fn start(app: &mut App) {
     let dir = app.paths.upscalers();
-    let miss = missing(&dir);
+    let miss = missing(&dir, WANT);
     if app.dlss.job.is_some() || miss.is_empty() {
         return;
     }
@@ -136,7 +139,7 @@ fn start(app: &mut App) {
     let result = Arc::new(Mutex::new(None));
     let (d, r) = (done.clone(), result.clone());
     std::thread::spawn(move || {
-        let out = fetch(&dir, &d);
+        let out = fetch(&dir, WANT, &d);
         *r.lock().unwrap() = Some(out);
     });
     app.dlss.job = Some(Job { done, total, noun, result });

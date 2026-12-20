@@ -1,6 +1,8 @@
 //! What the window shows (`View`, made by the engine) and what the player asks of it (`Action`):
 //! the drawing knows nothing else of the game.
 
+use launcher_core::settings::AntiAliasing;
+
 /// The game folder, as the page shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Game {
@@ -41,6 +43,11 @@ pub struct View {
     pub game: Game,
     pub gpu: Gpu,
     pub shaders: Shaders,
+    pub anti_aliasing: AntiAliasing,
+    /// What can be chosen on this PC, in their order.
+    pub anti_aliasing_offered: Vec<AntiAliasing>,
+    /// DLSS is chosen and NVIDIA's file for it is still to be fetched.
+    pub dlss_missing: bool,
     pub frame_generation: bool,
     pub full_textures: bool,
     pub full_recommended: bool,
@@ -84,10 +91,13 @@ pub enum Action {
     StopPreparing,
     /// Prepare the shaders again after it could not be done.
     PrepareAgain,
+    AntiAliasing(AntiAliasing),
     FrameGeneration(bool),
     FullTextures(bool),
     OpenLogs,
     /// The open dialog's answer.
     Answer(bool),
+    /// The open dialog closed without an answer (Escape, a click outside it).
+    Dismiss,
     OpenLink(&'static str),
 }

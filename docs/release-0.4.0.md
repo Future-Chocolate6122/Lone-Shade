@@ -5,6 +5,7 @@ Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https
 ## Novedades
 
 - **Launcher nuevo**, en español: eliges la carpeta del juego y pulsas Jugar.
+- **DLSS, FSR, XeSS o TAA** a elegir en el launcher. En las NVIDIA RTX viene elegido DLSS.
 - **Más fps:** de unos 40 a unos 52 caminando por el nivel 1-1, en un Ryzen 7 5800X con una RTX 5060 Ti de 8 GB.
 - **Frame Generation** de DLSS funciona en tarjetas de 8 GB y se activa desde el launcher.
 - **Menos tirones en tarjetas de 8 GB.** Las de hasta 10 GB usan texturas reducidas. Se puede cambiar en Ajustes avanzados.

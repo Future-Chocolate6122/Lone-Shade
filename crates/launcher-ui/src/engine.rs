@@ -5,6 +5,8 @@ use crate::texts;
 use crate::view::{Action, Dialog, Game, Gpu, Shaders, View};
 use dsconfig::paths::{CACHE_ENV, Launch, Layout, Paths, game_exe_in};
 use launcher_core::prepare::{Cause, End, Identity, Plan, Preparation, log, outcome, state};
+use launcher_core::nvidia::Want;
+use launcher_core::settings::AntiAliasing;
 use launcher_core::{check, net, nvidia, settings, shell, sys};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -107,9 +109,27 @@ fn prepare(wake: &Wake, plan: Plan) -> Preparing {
     Preparing { shared, stop, close, end: Some(end) }
 }
 
+/// What NVIDIA's files are fetched for.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    /// Frame Generation turned on.
+    FrameGeneration,
+    /// DLSS chosen.
+    Dlss,
+    /// DLSS chosen, and Play was pressed.
+    Play,
+}
+
+impl Then {
+    fn want(self) -> Want {
+        if self == Then::FrameGeneration { Want::FrameGeneration } else { Want::Dlss }
+    }
+}
+
 struct Download {
     done: Arc<AtomicU64>,
     total: u64,
+    then: Then,
     end: Option<Task<Result<(), String>>>,
 }
 
@@ -125,8 +145,8 @@ enum Asked {
     Nothing,
     /// Frame Generation on or off.
     FrameGeneration(bool),
-    /// NVIDIA's files, then Frame Generation on.
-    Download,
+    /// NVIDIA's files, then what they are for.
+    Download(Then),
     LowDisk,
     /// Play without the shaders prepared.
     PlayAnyway,
@@ -143,6 +163,7 @@ pub struct Engine {
     game: Game,
     gpu: Option<Result<sys::Gpu, String>>,
     answer: Option<check::Answer>,
+    anti_aliasing: AntiAliasing,
     frame_generation: bool,
     full_textures: bool,
     picking: Option<Task<Option<PathBuf>>>,
@@ -173,6 +194,7 @@ impl Engine {
             game: Game::None,
             gpu: None,
             answer: None,
+            anti_aliasing: AntiAliasing::Taa,
             frame_generation: false,
             full_textures: false,
             picking: None,
@@ -217,12 +239,35 @@ impl Engine {
 
     fn read_settings(&mut self) {
         let f = self.paths.settings_file();
+        // (One this PC does not have, such as DLSS after a change of card: the game uses its TAA.)
+        self.anti_aliasing = settings::anti_aliasing(&f).filter(|a| self.anti_aliasing_offered().contains(a)).unwrap_or(AntiAliasing::Taa);
         self.frame_generation = settings::frame_generation(&f);
         self.full_textures = settings::full_textures(&f, self.vram());
     }
 
+    fn card(&self) -> Option<&sys::Gpu> {
+        self.gpu.as_ref()?.as_ref().ok()
+    }
+
+    fn anti_aliasing_offered(&self) -> Vec<AntiAliasing> {
+        settings::anti_aliasing_offered(&self.paths.upscalers(), self.card().is_some_and(dlss_card))
+    }
+
+    /// DLSS is chosen where the player never chose, on a card that has it.
+    fn default_anti_aliasing(&mut self) {
+        let f = self.paths.settings_file();
+        if self.running.is_none() && settings::anti_aliasing(&f).is_none() && self.anti_aliasing_offered().contains(&AntiAliasing::Dlss) {
+            let r = settings::set_anti_aliasing(&f, AntiAliasing::Dlss);
+            self.log(&format!("DLSS chosen by default: {r:?}"));
+        }
+    }
+
+    fn dlss_missing(&self) -> bool {
+        self.anti_aliasing == AntiAliasing::Dlss && !nvidia::missing(&self.paths.upscalers(), Want::Dlss).is_empty()
+    }
+
     fn vram(&self) -> u64 {
-        self.gpu.as_ref().and_then(|g| g.as_ref().ok()).map_or(0, |g| g.vram)
+        self.card().map_or(0, |g| g.vram)
     }
 
     fn say(&mut self, title: &str, text: &str) {
@@ -308,6 +353,9 @@ impl Engine {
                 Some(Err(_)) => Gpu::Bad,
             },
             shaders: self.shaders(),
+            anti_aliasing: self.anti_aliasing,
+            anti_aliasing_offered: self.anti_aliasing_offered(),
+            dlss_missing: self.dlss_missing(),
             frame_generation: self.frame_generation,
             full_textures: self.full_textures,
             full_recommended: settings::full_textures_recommended(self.vram()),
@@ -322,6 +370,7 @@ impl Engine {
     pub fn tick(&mut self) -> Option<Duration> {
         if let Some(g) = take(&mut self.reading_gpu) {
             self.gpu = Some(g);
+            self.default_anti_aliasing();
             self.read_settings();
         }
         if let Some(picked) = take(&mut self.picking).flatten() {
@@ -337,9 +386,9 @@ impl Engine {
             self.preparing = None;
             self.prepared(end);
         }
-        if let Some(r) = self.downloading.as_mut().and_then(|d| take(&mut d.end)) {
+        if let Some((then, r)) = self.downloading.as_mut().and_then(|d| Some((d.then, take(&mut d.end)?))) {
             self.downloading = None;
-            self.downloaded(r);
+            self.downloaded(then, r);
         }
         match &mut self.running {
             Some(Running::Ours(task)) => {
@@ -407,6 +456,8 @@ impl Engine {
                     p.stop.store(true, Relaxed);
                 }
             }
+            Action::AntiAliasing(AntiAliasing::Dlss) if !nvidia::missing(&self.paths.upscalers(), Want::Dlss).is_empty() => self.ask_download(Then::Dlss),
+            Action::AntiAliasing(a) => self.set_anti_aliasing(a),
             Action::FrameGeneration(on) => self.ask_frame_generation(on),
             Action::FullTextures(full) => {
                 let r = settings::set_full_textures(&self.paths.settings_file(), self.vram(), full);
@@ -414,6 +465,7 @@ impl Engine {
             }
             Action::OpenLogs => self.open_logs(),
             Action::OpenLink(url) => shell::open_url(url),
+            Action::Dismiss => self.dialog = None,
             Action::Answer(yes) => {
                 if let Some((_, asked)) = self.dialog.take() {
                     self.answered(asked, yes);
@@ -432,7 +484,11 @@ impl Engine {
     fn answered(&mut self, asked: Asked, yes: bool) {
         match (asked, yes) {
             (Asked::FrameGeneration(on), true) => self.set_frame_generation(on),
-            (Asked::Download, true) => self.download(),
+            (Asked::Download(then), true) => self.download(then),
+            (Asked::Download(Then::Play), false) => {
+                self.set_anti_aliasing(AntiAliasing::Taa);
+                self.play();
+            }
             (Asked::LowDisk, true) => {
                 self.low_disk_ok = true;
                 self.play();
@@ -452,8 +508,8 @@ impl Engine {
     /// NVIDIA's files Frame Generation lacks on this card: DLSS's on an RTX 40 or 50; other
     /// cards use FSR's, which comes with the port.
     fn files_missing(&self) -> Vec<&'static nvidia::NvFile> {
-        let dlss = self.gpu.as_ref().and_then(|g| g.as_ref().ok()).is_some_and(|g| g.vendor == sys::VENDOR_NVIDIA && dlss_g_card(&g.name));
-        if dlss { nvidia::missing(&self.paths.upscalers()) } else { Vec::new() }
+        let dlss = self.card().is_some_and(|g| g.vendor == sys::VENDOR_NVIDIA && dlss_g_card(&g.name));
+        if dlss { nvidia::missing(&self.paths.upscalers(), Want::FrameGeneration) } else { Vec::new() }
     }
 
     fn ask_frame_generation(&mut self, on: bool) {
@@ -461,11 +517,17 @@ impl Engine {
             return;
         }
         let missing = if on { self.files_missing() } else { Vec::new() };
-        if missing.is_empty() {
+        if !missing.is_empty() {
+            self.ask_download(Then::FrameGeneration);
+        } else {
             let (title, accept) = if on { (texts::FG_TITLE_ON, texts::TURN_ON) } else { (texts::FG_TITLE_OFF, texts::TURN_OFF) };
             self.ask(Asked::FrameGeneration(on), title, texts::FG_CONFIRM.into(), accept);
-            return;
         }
+    }
+
+    /// Offers NVIDIA's files, with their licenses.
+    fn ask_download(&mut self, then: Then) {
+        let missing = nvidia::missing(&self.paths.upscalers(), then.want());
         let bytes: u64 = missing.iter().map(|f| f.size).sum();
         let mut links = Vec::new();
         for (name, url) in [(texts::LICENSE_DLSS, nvidia::LICENSE), (texts::LICENSE_REFLEX, nvidia::REFLEX_LICENSE)] {
@@ -473,11 +535,20 @@ impl Engine {
                 links.push((name.to_string(), url));
             }
         }
-        let text = texts::download_text(bytes.div_ceil(1_000_000), links.len());
-        self.ask(Asked::Download, texts::FG_TITLE_ON, text, texts::DOWNLOAD);
+        let fg = then == Then::FrameGeneration;
+        let text = texts::download_text(bytes.div_ceil(1_000_000), links.len(), fg);
+        self.ask(Asked::Download(then), if fg { texts::FG_TITLE_ON } else { texts::DLSS_TITLE }, text, texts::DOWNLOAD);
         if let Some((d, _)) = &mut self.dialog {
             d.links = links;
+            if then == Then::Play {
+                d.cancel = Some(texts::USE_TAA);
+            }
         }
+    }
+
+    fn set_anti_aliasing(&mut self, a: AntiAliasing) {
+        let r = settings::set_anti_aliasing(&self.paths.settings_file(), a);
+        self.saved(r);
     }
 
     fn set_frame_generation(&mut self, on: bool) {
@@ -491,23 +562,27 @@ impl Engine {
         }
     }
 
-    fn download(&mut self) {
+    fn download(&mut self, then: Then) {
         let dir = self.paths.upscalers();
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| net::writable(&dir)) {
             self.say(texts::DOWNLOAD_FAILED, &e.to_string());
             return;
         }
         let done = Arc::new(AtomicU64::new(0));
-        let total = nvidia::missing(&dir).iter().map(|f| f.size).sum();
+        let total = nvidia::missing(&dir, then.want()).iter().map(|f| f.size).sum();
         self.log("NVIDIA's files: the player accepted NVIDIA's licenses, the download started");
         let d = done.clone();
-        self.downloading = Some(Download { done, total, end: Some(Task::start(&self.wake, move || nvidia::fetch(&dir, &d))) });
+        self.downloading = Some(Download { done, total, then, end: Some(Task::start(&self.wake, move || nvidia::fetch(&dir, then.want(), &d))) });
     }
 
-    fn downloaded(&mut self, r: Result<(), String>) {
+    fn downloaded(&mut self, then: Then, r: Result<(), String>) {
         self.log(&format!("NVIDIA's files: {r:?}"));
         match r {
-            Ok(()) => self.set_frame_generation(true),
+            Ok(()) => match then {
+                Then::FrameGeneration => self.set_frame_generation(true),
+                Then::Dlss => self.set_anti_aliasing(AntiAliasing::Dlss),
+                Then::Play => self.play(),
+            },
             Err(e) => self.say(texts::DOWNLOAD_FAILED, &e),
         }
     }
@@ -519,6 +594,10 @@ impl Engine {
         }
         if self.paths.cache_problem().is_some() {
             self.say(texts::CACHE_TITLE, texts::CACHE_TEXT);
+            return;
+        }
+        if self.dlss_missing() {
+            self.ask_download(Then::Play);
             return;
         }
         if self.checking_game.is_some() {
@@ -621,6 +700,11 @@ impl Engine {
     }
 }
 
+/// Whether the card has DLSS: NVIDIA's RTX ones.
+fn dlss_card(g: &sys::Gpu) -> bool {
+    g.vendor == sys::VENDOR_NVIDIA && g.name.contains("RTX")
+}
+
 /// Whether the card has DLSS Frame Generation: GeForce RTX 40 and 50.
 fn dlss_g_card(name: &str) -> bool {
     name.split_once("RTX ").is_some_and(|(_, n)| matches!(n.as_bytes(), [b'4' | b'5', b'0', b'5'..=b'9', b'0', ..]))
@@ -652,6 +736,14 @@ mod tests {
         for n in ["NVIDIA GeForce RTX 3080", "Quadro RTX 4000", "NVIDIA GeForce GTX 1080", "AMD Radeon RX 7900 XT"] {
             assert!(!dlss_g_card(n), "{n}");
         }
+    }
+
+    #[test]
+    fn cards_with_dlss() {
+        let card = |vendor, name: &str| sys::Gpu { vendor, name: name.into(), ..Default::default() };
+        assert!(dlss_card(&card(sys::VENDOR_NVIDIA, "NVIDIA GeForce RTX 2060")));
+        assert!(!dlss_card(&card(sys::VENDOR_NVIDIA, "NVIDIA GeForce GTX 1660")));
+        assert!(!dlss_card(&card(sys::VENDOR_AMD, "AMD Radeon RX 7900 XTX")));
     }
 
     #[test]

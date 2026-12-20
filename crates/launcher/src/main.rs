@@ -522,7 +522,7 @@ fn main() {
     // exit code.
     if let Some(dir) = arg("--test-fetch-dlss") {
         let dir = std::path::PathBuf::from(dir);
-        let r = dlss::fetch(&dir, &std::sync::atomic::AtomicU64::new(0));
+        let r = dlss::fetch(&dir, dlss::WANT, &std::sync::atomic::AtomicU64::new(0));
         let _ = std::fs::write(dir.join("fetch-result.txt"), format!("{r:?}\n"));
         std::process::exit(if r.is_ok() { 0 } else { 1 });
     }

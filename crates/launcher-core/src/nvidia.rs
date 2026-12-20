@@ -56,17 +56,25 @@ pub const LICENSE: &str = "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE
 /// NVIDIA's license for Reflex's library (shown before its download).
 pub const REFLEX_LICENSE: &str = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/external/reflex-sdk-vk/reflex.license.txt";
 
-/// NVIDIA's files not in the upscalers folder (of those offered).
-pub fn missing(dir: &Path) -> Vec<&'static NvFile> {
-    FILES.iter().filter(|f| (FG_OFFERED || f.name == FILE) && !dir.join(f.name).is_file()).collect()
+/// What NVIDIA's files are wanted for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Dlss,
+    /// DLSS, its frame generation and Reflex, which that needs.
+    FrameGeneration,
+}
+
+/// NVIDIA's files for `want` not in the upscalers folder.
+pub fn missing(dir: &Path, want: Want) -> Vec<&'static NvFile> {
+    FILES.iter().filter(|f| (want == Want::FrameGeneration || f.name == FILE) && !dir.join(f.name).is_file()).collect()
 }
 
 /// The missing files' downloads into `dir` (each resumed where an earlier try stopped), checked,
 /// then named; `done` counts the bytes of all of them.
-pub fn fetch(dir: &Path, done: &AtomicU64) -> Result<(), String> {
+pub fn fetch(dir: &Path, want: Want, done: &AtomicU64) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("the upscalers folder: {e}"))?;
     let mut before = 0u64;
-    for f in missing(dir) {
+    for f in missing(dir, want) {
         let part: PathBuf = dir.join(format!("{}.part", f.name));
         let this = AtomicU64::new(0);
         let r = std::thread::scope(|s| {

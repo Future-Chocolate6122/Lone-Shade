@@ -1,5 +1,5 @@
 //! The game's PC settings file (pcsettings.txt) as the launchers read and write it, and the two
-//! settings the new launcher shows: the textures and Frame Generation.
+//! settings the new launcher shows: the anti-aliasing, the textures and Frame Generation.
 
 use std::path::Path;
 
@@ -67,6 +67,48 @@ pub fn set_full_textures(file: &Path, vram: u64, full: bool) -> std::io::Result<
     set(file, &[(TEXTURES, v)])
 }
 
+const ANTI_ALIASING: &str = "AntiAliasing";
+
+/// The Anti-Aliasing / Upscaler setting, by the codes the file keeps (`pcsettings::AA_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AntiAliasing {
+    Taa = 0,
+    Off = 1,
+    Dlss = 2,
+    Fsr = 3,
+    Xess = 4,
+}
+
+use AntiAliasing::{Dlss, Fsr, Off, Taa, Xess};
+
+/// The setting as the file has it (None: never chosen).
+pub fn anti_aliasing(file: &Path) -> Option<AntiAliasing> {
+    let v = get(file, ANTI_ALIASING)?;
+    Some([Taa, Off, Dlss, Fsr, Xess].into_iter().find(|a| *a as u32 == v).unwrap_or(Taa))
+}
+
+pub fn set_anti_aliasing(file: &Path, a: AntiAliasing) -> std::io::Result<()> {
+    set(file, &[(ANTI_ALIASING, a as u32)])
+}
+
+/// What can be chosen: DLSS on a card that has it (`dlss_card`; its file may still be fetched),
+/// FSR and XeSS where their libraries are in the upscalers folder, the game's TAA and none.
+pub fn anti_aliasing_offered(upscalers: &Path, dlss_card: bool) -> Vec<AntiAliasing> {
+    let here = |names: &[&str]| names.iter().all(|n| upscalers.join(n).is_file());
+    let mut v = Vec::new();
+    if dlss_card && here(&["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll"]) {
+        v.push(Dlss);
+    }
+    if here(&["amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll"]) {
+        v.push(Fsr);
+    }
+    if here(&["libxess.dll"]) {
+        v.push(Xess);
+    }
+    v.extend([Taa, Off]);
+    v
+}
+
 const FRAME_GENERATION: &str = "FrameGeneration";
 
 /// Whether Frame Generation is on (2x, 3x or 4x).
@@ -124,6 +166,32 @@ mod tests {
         set_frame_generation(&f, true).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 1\nother = x\n");
         let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn anti_aliasing_is_kept_by_the_games_codes() {
+        let f = file("aa");
+        assert_eq!(anti_aliasing(&f), None);
+        for (a, code) in [(Taa, 0), (Off, 1), (Dlss, 2), (Fsr, 3), (Xess, 4)] {
+            set_anti_aliasing(&f, a).unwrap();
+            assert_eq!(get(&f, ANTI_ALIASING), Some(code));
+            assert_eq!(anti_aliasing(&f), Some(a));
+        }
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn only_what_this_pc_has_is_offered() {
+        let d = std::env::temp_dir().join(format!("launcher-core-{}-upscalers", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(anti_aliasing_offered(&d, true), [Taa, Off]);
+        for n in ["sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll", "libxess.dll"] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        assert_eq!(anti_aliasing_offered(&d, true), [Dlss, Fsr, Xess, Taa, Off]);
+        assert_eq!(anti_aliasing_offered(&d, false), [Fsr, Xess, Taa, Off]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

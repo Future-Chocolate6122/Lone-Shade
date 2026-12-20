@@ -191,6 +191,21 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         ui.label(RichText::new(texts::LOCKED).font(text(14.0)).color(TEXT_2));
         ui.add_space(4.0);
     }
+    widgets::card(ui, texts::AA, |ui| {
+        let names: Vec<&str> = v.anti_aliasing_offered.iter().map(|&a| texts::anti_aliasing(a).0).collect();
+        let chosen = v.anti_aliasing_offered.iter().position(|&a| a == v.anti_aliasing).unwrap_or(0);
+        ui.add_enabled_ui(v.idle(), |ui| {
+            if let Some(i) = widgets::segments(ui, &names, chosen).filter(|&i| i != chosen) {
+                acts.push(Action::AntiAliasing(v.anti_aliasing_offered[i]));
+            }
+        });
+        ui.add_space(2.0);
+        ui.label(RichText::new(texts::anti_aliasing(v.anti_aliasing).1).font(text(14.0)).color(TEXT_2));
+        if v.dlss_missing {
+            ui.label(RichText::new(texts::AA_DLSS_MISSING).font(text(14.0)).color(TEXT));
+        }
+    });
+    ui.add_space(8.0);
     widgets::card(ui, "", |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
             if widgets::switch(ui, v.frame_generation, texts::FG).clicked() {
@@ -314,8 +329,8 @@ fn dialog(ctx: &egui::Context, d: &Dialog, acts: &mut Vec<Action>) {
             }
         });
     });
-    // (Escape or a click outside it: no.)
+    // (Escape or a click outside it: no answer.)
     if modal.should_close() && !acts.iter().any(|a| matches!(a, Action::Answer(_))) {
-        acts.push(Action::Answer(false));
+        acts.push(Action::Dismiss);
     }
 }
