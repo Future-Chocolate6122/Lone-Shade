@@ -26,7 +26,7 @@ Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versió
 1. Descomprime el zip en una carpeta, por ejemplo `C:\Juegos\LoneShade`.
 2. Abre `LoneShade.exe`. Si Windows muestra un aviso, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
 3. Pulsa **Elegir...** y selecciona la carpeta del juego.
-4. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 20 minutos o más según el PC. Después el juego se abre directamente.
+4. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 25 minutos o más según el PC. Después el juego se abre directamente.
 
 ## Opciones del launcher
 

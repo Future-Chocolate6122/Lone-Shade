@@ -21,7 +21,7 @@ Cómo se usa
 2. Abre LoneShade.exe. Si Windows muestra un aviso, pulsa "Más información" y
    "Ejecutar de todas formas": el programa no está firmado.
 3. Pulsa "Elegir..." y selecciona la carpeta del juego.
-4. Pulsa "Jugar". La primera vez se preparan los shaders, unos 20 minutos o más.
+4. Pulsa "Jugar". La primera vez se preparan los shaders, unos 25 minutos o más.
 
 
 Opciones

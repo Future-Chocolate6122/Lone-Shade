@@ -20,7 +20,7 @@ Los archivos descifrados también pueden estar en una subcarpeta llamada `decryp
 4. Pulsa **Elegir...** y selecciona la carpeta del juego.
 5. Pulsa **Jugar**.
 
-La primera vez se preparan los shaders antes de abrir el juego. Tarda unos 20 minutos en un PC rápido y más en otros. Puedes detenerlo: la próxima vez sigue por donde iba. En un portátil con batería el juego se abre sin prepararlos, así que enchúfalo la primera vez.
+La primera vez se preparan los shaders antes de abrir el juego. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti) tarda unos 25 minutos. Puedes detenerlo: la próxima vez sigue por donde iba. En un portátil con batería el juego se abre sin prepararlos, así que enchúfalo la primera vez.
 
 Los shaders se preparan otra vez si cambias de tarjeta, actualizas su controlador, instalas otra versión de Lone Shade o cambias Frame Generation.
 

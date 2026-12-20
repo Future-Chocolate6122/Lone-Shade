@@ -13,7 +13,7 @@ Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https
 
 1. Descarga `LoneShade-0.4.0.zip` y descomprímelo en una carpeta.
 2. Abre `LoneShade.exe` y elige la carpeta del juego.
-3. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 20 minutos o más.
+3. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 25 minutos o más.
 
 Windows puede mostrar un aviso porque el programa no está firmado.
 

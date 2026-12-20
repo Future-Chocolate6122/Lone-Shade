@@ -63,7 +63,7 @@ pub const LOCKED: &str = "Estas opciones se pueden cambiar con el juego cerrado 
 
 pub const FG_TITLE_ON: &str = "Activar Frame Generation";
 pub const FG_TITLE_OFF: &str = "Desactivar Frame Generation";
-pub const FG_CONFIRM: &str = "Con este cambio hay que preparar otra vez los shaders. Se hará al pulsar Jugar y puede tardar 20 minutos o más.";
+pub const FG_CONFIRM: &str = "Con este cambio hay que preparar otra vez los shaders. Se hará al pulsar Jugar y puede tardar 25 minutos o más.";
 pub const CANCEL: &str = "Cancelar";
 pub const ACCEPT: &str = "Aceptar";
 pub const TURN_ON: &str = "Activar";
@@ -105,7 +105,7 @@ pub fn preparing(part: f32, minutes: Option<u64>) -> String {
 
 pub fn download_text(mb: u64, licences: usize) -> String {
     let licences = if licences > 1 { "sus licencias" } else { "su licencia" };
-    format!("Hacen falta los archivos de DLSS de NVIDIA ({mb} MB). Se descargan de los repositorios de NVIDIA en GitHub. Al descargarlos aceptas {licences}.\n\nDespués hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 20 minutos o más.")
+    format!("Hacen falta los archivos de DLSS de NVIDIA ({mb} MB). Se descargan de los repositorios de NVIDIA en GitHub. Al descargarlos aceptas {licences}.\n\nDespués hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más.")
 }
 
 pub fn low_disk(free: &str) -> String {

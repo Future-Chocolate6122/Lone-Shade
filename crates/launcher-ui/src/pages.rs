@@ -277,7 +277,7 @@ fn bottom_bar(ctx: &egui::Context, v: &View, acts: &mut Vec<Action>) {
 
 fn dialog(ctx: &egui::Context, d: &Dialog, acts: &mut Vec<Action>) {
     let frame = egui::Frame::new().fill(CARD).stroke(stroke(1.0, EDGE)).corner_radius(10).inner_margin(Margin::same(26));
-    let modal = egui::Modal::new(egui::Id::new("dialog")).backdrop_color(egui::Color32::from_black_alpha(170)).frame(frame).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::new(("dialog", &d.title))).backdrop_color(egui::Color32::from_black_alpha(170)).frame(frame).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.label(RichText::new(&d.title).font(title(19.0)).color(TITLE));
         ui.add_space(6.0);
@@ -293,8 +293,8 @@ fn dialog(ctx: &egui::Context, d: &Dialog, acts: &mut Vec<Action>) {
             });
         }
         ui.add_space(14.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let size = vec2(132.0, 40.0);
+        let size = vec2(132.0, 40.0);
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), size.y), Layout::right_to_left(Align::Center), |ui| {
             if widgets::button(ui, d.accept, size, Kind::Accept, true).clicked() {
                 acts.push(Action::Answer(true));
             }
