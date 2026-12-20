@@ -27,13 +27,15 @@ pub fn name_key(id: u32) -> String {
 
 /// The notices' text keys and texts (with the PC settings' lines): a small line saying what
 /// could not take effect, a large one saying what the game does instead.
-pub const NOTE_TEXTS: [(&str, &str); 6] = [
+pub const NOTE_TEXTS: [(&str, &str); 8] = [
     ("PC_NOTE_DLSS", "DLSS COULD NOT RUN"),
     ("PC_NOTE_FSR", "FSR COULD NOT RUN"),
     ("PC_NOTE_XESS", "XESS COULD NOT RUN"),
     ("PC_NOTE_FG", "FRAME GENERATION COULD NOT RUN"),
     ("PC_NOTE_TAA", "The game's TAA is used"),
     ("PC_NOTE_FG_OFF", "It stays off for now"),
+    ("PC_NOTE_FG_NEXT", "FRAME GENERATION NEEDS A RESTART"),
+    ("PC_NOTE_FG_RESTART", "It turns on the next time you start the game"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]

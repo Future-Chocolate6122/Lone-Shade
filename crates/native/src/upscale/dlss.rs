@@ -515,8 +515,13 @@ fn result_name(r: i32) -> &'static str {
     usize::try_from(r).ok().and_then(|i| NAMES.get(i)).copied().unwrap_or("an unknown result")
 }
 
+/// `eWarnOutOfVRAM`: the call did its work (Streamline gives it in place of `eOk` alone,
+/// commonInterface.cpp), with video memory at its budget. Taken as a failure until 2026-12-20, it
+/// turned DLSS off for the session over a few MiB, and the title's own 4K TAA then needed far more.
+const WARN_OUT_OF_VRAM: i32 = 39;
+
 fn check(what: &str, r: i32) -> Result<(), String> {
-    if r == 0 { Ok(()) } else { Err(format!("{what} failed ({}, {r})", result_name(r))) }
+    if r == 0 || r == WARN_OUT_OF_VRAM { Ok(()) } else { Err(format!("{what} failed ({}, {r})", result_name(r))) }
 }
 
 /// Streamline's log lines since the last call (its callback's, for the runtime's log).
@@ -528,6 +533,15 @@ unsafe extern "C" fn on_log(ty: u32, msg: *const c_char) {
     }
     // SAFETY: a NUL-terminated string, read before the call returns.
     let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().trim_end().to_string();
+    // (The memory warning comes with every call while it lasts: at powers of two, counted.)
+    if text.contains("Exceeded VRAM budget") {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n.is_power_of_two() {
+            MESSAGES.lock().unwrap_or_else(|e| e.into_inner()).push(format!("warning: {text} ({n} so far)"));
+        }
+        return;
+    }
     // (Its information lines only while few: the warnings and errors always.)
     let mut m = MESSAGES.lock().unwrap_or_else(|e| e.into_inner());
     if ty >= 1 || m.len() < 400 {
@@ -1918,6 +1932,16 @@ impl FrameGen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Streamline gives `eWarnOutOfVRAM` in place of `eOk` after work that went well, while video
+    /// memory is at its budget: no failure.
+    #[test]
+    fn the_memory_warning_is_no_failure() {
+        assert!(check("slEvaluateFeature(DLSS)", 0).is_ok());
+        assert!(check("slEvaluateFeature(DLSS)", 39).is_ok());
+        assert_eq!(check("slEvaluateFeature(DLSS)", 15).unwrap_err(), "slEvaluateFeature(DLSS) failed (eErrorNGXFailed, 15)");
+        assert!(check("slEvaluateFeature(DLSS)", 40).is_err());
+    }
 
     /// The structures' sizes as Streamline's headers lay them out (x64).
     #[test]

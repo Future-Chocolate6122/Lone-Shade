@@ -3169,6 +3169,11 @@ This happens when other software takes that range. Restart the PC and try again.
     // session: no window, settings, saves or stores. It takes no one-session lock and may run
     // beside a game session (it ran their start-up until 2026-11-14: a pending Save Folder move
     // or PS5 import applied under a running game, the stores' unfinished files deleted).
+    // (Before anything asks how the programs are given to the device, the launcher's check of the
+    // prepared shaders too: `native::gpu::ubo_default`.)
+    if !cfg.safe_mode && pcsettings::frame_generation_in(&cfg.paths.settings_file()) {
+        ::native::gpu::FRAME_GENERATION.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if cfg.translation_fingerprint {
         // (A check takes seconds, 2.3 s on the development PC, ~50 s on the other PC's first: one
         // not done in 150 s is a driver call that does not return (60 s until 2026-11-21 night,

@@ -1987,6 +1987,23 @@ pub struct Decl {
 
 static DECL: std::sync::OnceLock<Decl> = std::sync::OnceLock::new();
 
+/// Frame generation is on as the game starts (the runtime's settings, before `decl` is asked).
+pub static FRAME_GENERATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the commands' records are uniform buffers by default (`Decl::ubo`): on NVIDIA's devices,
+/// but never with frame generation. With DLSS-G at work on the GPU beside them, programs read
+/// garbage for their records and the device was lost (RTX 5060 Ti, driver 617.42, 2026-12-20: 9 of
+/// 15 starts at the level's load, 0 of 15 with storage buffers; naming uniform reads in every
+/// barrier did not help; without frame generation never seen).
+fn ubo_default(nvidia: bool, frame_generation: bool) -> bool {
+    nvidia && !frame_generation
+}
+
+/// Whether the records are uniform buffers in this process, once that was decided.
+pub fn ubo_decided() -> Option<bool> {
+    DECL.get().map(|d| d.ubo)
+}
+
 /// How the translated modules are given to this process's device (`Decl`): decided by `Gpu::new`
 /// from the device it takes, or before any device is made from the device it will take (a Vulkan
 /// instance of its own, gone after).
@@ -2055,7 +2072,7 @@ fn decide(instance: &ash::Instance, p: vk::PhysicalDevice) -> Decl {
     let nan_widths = if forced("DS_NATIVE_NAN_PRESERVE").unwrap_or(!checked) { nan_offered } else { 0 };
     let nvidia = pr.vendor_id == 0x10de;
     let fma = forced("DS_NATIVE_FMA").unwrap_or(nvidia);
-    let ubo = forced("DS_NATIVE_UBO").unwrap_or(nvidia);
+    let ubo = forced("DS_NATIVE_UBO").unwrap_or(ubo_default(nvidia, FRAME_GENERATION.load(std::sync::atomic::Ordering::Relaxed)));
     let lanes = forced("DS_NATIVE_LANES").unwrap_or(nvidia);
     let said = format!(
         "device {:04x}:{:04x} {} for the lane modes; {}; multiplies and adds {}; records as {} buffers; exact programs per lane: {lanes}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
@@ -4509,4 +4526,17 @@ mod decl_tests {
 fn pre_turing_nvidia(instance: &ash::Instance, pick: vk::PhysicalDevice) -> bool {
     let pr = unsafe { instance.get_physical_device_properties(pick) };
     pr.vendor_id == 0x10de && pr.device_id < 0x1e00 && !(0x1db0..=0x1dbf).contains(&pr.device_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The records are uniform buffers on NVIDIA's devices, never with frame generation.
+    #[test]
+    fn records_with_frame_generation() {
+        assert!(ubo_default(true, false));
+        assert!(!ubo_default(true, true));
+        assert!(!ubo_default(false, false));
+    }
 }

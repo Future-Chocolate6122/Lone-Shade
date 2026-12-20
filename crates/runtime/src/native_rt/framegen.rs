@@ -46,6 +46,17 @@ pub fn set_choice(v: u32) {
     if LAST.swap(v, Relaxed) == v {
         return;
     }
+    if v != 0 {
+        // (Turned on in a game started without it: from the next start, when the programs take
+        // their records in the form that frame generation needs, `gpu::ubo_default`.)
+        if ::native::gpu::ubo_decided() == Some(true) {
+            crate::info!("native framegen: Frame Generation {} chosen: from the next start", ["off", "2x", "3x", "4x"][v as usize]);
+            AB_FG.store(0, Relaxed);
+            crate::pcsettings::popup::note("PC_NOTE_FG_NEXT", "PC_NOTE_FG_RESTART");
+            return;
+        }
+        ::native::gpu::FRAME_GENERATION.store(true, Relaxed);
+    }
     AB_FG.store(v as u8, Relaxed);
     crate::info!("native framegen: Frame Generation {} in the settings", ["off", "2x", "3x", "4x"][v as usize]);
 }
