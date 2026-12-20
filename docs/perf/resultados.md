@@ -2776,3 +2776,11 @@ la recogen), la latencia medida, FSR FG y otras tarjetas.
 
 Salida del juego al tamaño de la pantalla (`DS_OUTPUT_SIZE=2560x1440`): rompe la interfaz (sus piezas son
 las de 4K). Descartada.
+
+**Por qué más tirones con FG.** Los recuentos de arriba incluyen la carga (26-42 por sesión, con o sin FG).
+Solo en juego: 30 sin FG (-045825) y 56 / 121 / 75 con FG (-044435, -045151, -050418); de más de 50 ms,
+12 y 11 / 21 / 19. Con FG se crean ~350 imágenes por cada 600 fotogramas (78 sin FG). Causa probable, sin
+probar: con la VRAM en ~6,5 de 7,0 GB el port suelta texturas sin uso reciente y las rehace; por tramos,
+tirones e imágenes creadas van juntos (correlación 0,60-0,82), pero entrar en una zona nueva también mueve
+las dos. Además la GPU tarda más por fotograma (8,6 frente a 6,4 ms en la cadena, un paseo de cada).
+Prueba pendiente: con FG, empezar a soltar texturas más tarde. Aparcada salvo que el usuario los note.

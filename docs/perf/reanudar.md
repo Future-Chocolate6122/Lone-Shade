@@ -20,6 +20,10 @@ devuelve). El objetivo se mide con "fotogramas a 60 fps (<= 18,75 ms)"; "en un v
 Vistas: v01 25, v02 20, v06 32, v08 15, v10 19, v13 16, v15 20 ms. En marcha: el arranque del fotograma
 N+1 antes del DLSS y la interfaz del N, separando los búferes que comparten (cota 1,5-2,5 ms).
 
+**Actualización (2026-12-20):** optimización aparcada por decisión del usuario. Frame Generation x2
+funciona en 8 GB con texturas reducidas (`resultados.md`, "Frame Generation x2 en 8 GB"). La interfaz
+del launcher se hace en otro chat: lo que condiciona su diseño está en `docs/launcher-fg.md`.
+
 ## Antes de empezar
 
 1. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el
