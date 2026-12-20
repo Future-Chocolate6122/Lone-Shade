@@ -21,12 +21,12 @@ mod game;
 mod saves;
 mod shaders;
 mod shot;
-mod sys;
 mod ui;
 mod uninstall;
 mod update;
 
 use dsconfig::paths::{Launch, Paths};
+use launcher_core::sys;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use ui::{Builder, Scale, wide};

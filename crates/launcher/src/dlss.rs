@@ -12,62 +12,12 @@
 
 use crate::ui::{self, Builder};
 use crate::App;
-use std::path::{Path, PathBuf};
+pub use launcher_core::nvidia::fetch;
+use launcher_core::nvidia::{FG_OFFERED, FILE, LICENSE, missing};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDOK, KillTimer, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, SetTimer};
-
-/// DLSS's file's name in the upscalers folder.
-pub const FILE: &str = "nvngx_dlss.dll";
-/// Whether frame generation's files are offered: since 0.2.0, whose native renderer has DLSS's
-/// frame generation (0.1.10 left it out: the user's word of 2026-12-02).
-const FG_OFFERED: bool = true;
-/// Frame generation's.
-pub const FG_FILE: &str = "nvngx_dlssg.dll";
-/// Reflex's Vulkan library, which frame generation needs (Streamline's sl.reflex loads it).
-pub const REFLEX_FILE: &str = "NvLowLatencyVk.dll";
-
-/// One of NVIDIA's files: its name, its place in NVIDIA's repository on GitHub, its size, SHA-256
-/// and license.
-struct NvFile {
-    name: &'static str,
-    url: &'static str,
-    size: u64,
-    sha256: &'static str,
-    license: &'static str,
-}
-
-const FILES: [NvFile; 3] = [
-    NvFile {
-        name: FILE,
-        url: "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
-        size: 58_956_912,
-        sha256: "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
-        license: LICENSE,
-    },
-    NvFile {
-        name: FG_FILE,
-        url: "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssg.dll",
-        size: 7_506_544,
-        sha256: "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
-        license: LICENSE,
-    },
-    NvFile {
-        // (Streamline's repository keeps it in Git LFS: GitHub's media host serves the file
-        // itself, its pointer at the tag names this SHA-256 and size.)
-        name: REFLEX_FILE,
-        url: "https://media.githubusercontent.com/media/NVIDIA-RTX/Streamline/v2.14.16/external/reflex-sdk-vk/lib/NvLowLatencyVk.dll",
-        size: 57_840,
-        sha256: "2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6",
-        license: REFLEX_LICENSE,
-    },
-];
-
-/// NVIDIA's license for DLSS's files (shown before the download and on the page's button).
-pub const LICENSE: &str = "https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt";
-/// NVIDIA's license for Reflex's library (shown before its download).
-pub const REFLEX_LICENSE: &str = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/external/reflex-sdk-vk/reflex.license.txt";
 
 pub const TIMER: usize = 21;
 pub const ID_GET: i32 = 450;
@@ -104,11 +54,6 @@ pub fn build(app: &mut App, page: usize) {
         app.put(page, b.button("NVIDIA's license", r, ID_LICENSE), r);
     }
     refresh(app);
-}
-
-/// NVIDIA's files not in the upscalers folder (of those offered).
-fn missing(dir: &Path) -> Vec<&'static NvFile> {
-    FILES.iter().filter(|f| (FG_OFFERED || f.name == FILE) && !dir.join(f.name).is_file()).collect()
 }
 
 /// "a", "a and b", "a, b and c".
@@ -174,7 +119,7 @@ fn start(app: &mut App) {
     let lic = if licenses.contains('\n') { "NVIDIA's licenses" } else { "NVIDIA's license" };
     // (The folder first: Windows may refuse changes to it, as it refused a player's update
     // folder, 2026-12-02. Made when missing, as the download would make it.)
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| crate::update::writable(&dir)) {
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| launcher_core::net::writable(&dir)) {
         crate::shaders::log(app, &format!("DLSS {noun}: Windows refuses changes to {}: {e}", dir.display()));
         let own = if one { "a copy of NVIDIA's file" } else { "copies of NVIDIA's files" };
         let t = format!("Windows does not let the launcher change this folder:\n{}\n\nCopy {own} into it yourself, or move Regaliant to a folder outside Program Files.", dir.display());
@@ -198,50 +143,6 @@ fn start(app: &mut App) {
     crate::shaders::log(app, &format!("DLSS {noun}: the player accepted NVIDIA's license, the download of {names} started"));
     unsafe { SetTimer(app.hwnd, TIMER, 250, None) };
     refresh(app);
-}
-
-/// The missing files' downloads into `dir` (each resumed where an earlier try stopped), checked,
-/// then named; `done` counts the bytes of all of them.
-pub fn fetch(dir: &Path, done: &AtomicU64) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("the upscalers folder: {e}"))?;
-    let mut before = 0u64;
-    for f in missing(dir) {
-        let part: PathBuf = dir.join(format!("{}.part", f.name));
-        let this = AtomicU64::new(0);
-        let r = std::thread::scope(|s| {
-            let watch = s.spawn(|| {
-                // (The whole download's count for the page: the files before this one and this one's.)
-                while done.load(Relaxed) != u64::MAX {
-                    done.store(before + this.load(Relaxed), Relaxed);
-                    if this.load(Relaxed) >= f.size {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-            });
-            let r = crate::update::download(f.url, &part, f.size, &this);
-            this.store(f.size, Relaxed);
-            let _ = watch.join();
-            r
-        });
-        r?;
-        let got = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let sha = dsconfig::sha::file_sha256(&part).map_err(|e| format!("reading the download: {e}"))?;
-        if got != f.size || !sha.eq_ignore_ascii_case(f.sha256) {
-            let _ = std::fs::remove_file(&part);
-            return Err(format!("the download of {} is not NVIDIA's file as released", f.name));
-        }
-        let to = dir.join(f.name);
-        if to.exists() {
-            // (One appeared meanwhile, the player's own: it stays.)
-            let _ = std::fs::remove_file(&part);
-        } else {
-            std::fs::rename(&part, &to).map_err(|e| format!("naming {}: {e}", f.name))?;
-        }
-        before += f.size;
-        done.store(before, Relaxed);
-    }
-    Ok(())
 }
 
 pub fn tick(app: &mut App) {

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dsconfig = { path = "../dsconfig" }
+launcher-core = { path = "../launcher-core" }
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 miniz_oxide = "0.8"
 # The updates' signature check (Ed25519 verification only; docs/UPDATES.md).

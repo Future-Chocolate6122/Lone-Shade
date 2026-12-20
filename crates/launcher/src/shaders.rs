@@ -15,6 +15,7 @@ use crate::sys;
 use crate::ui::{self, Builder};
 use crate::App;
 use dsconfig::paths::read_kv;
+use launcher_core::prepare::{code_text, reason, utc_stamp, worth_retry, write_record};
 use std::path::PathBuf;
 use std::process::Child;
 use std::time::Instant;
@@ -46,78 +47,15 @@ const STAGE_CONTINUE: i32 = 17;
 /// Such new sessions in a preparation at most (each takes a minute or so of loading).
 const MAX_CONTINUES: u8 = 40;
 
-/// Whether a step's exit status is worth one more try: the graphics device lost
-/// (`main::EXIT_DEVICE_LOST`, 5), memory exhausted (`EXIT_MEMORY`, 7), hung (14) or a crash (a
-/// status the game does not give itself). Not: played (0), stopped (12), could not go on (13: it
-/// would stop there again), the drive full (15), the game files, the CPU, a start too early, no
-/// graphics card (3, 8, 10, 11), the game's modules not loaded (`EXIT_START`, 0xD502).
-fn worth_retry(code: i32) -> bool {
-    !matches!(code, 0 | 3 | 8 | 9 | 10 | 11 | STAGE_STOPPED | 13 | STAGE_DISK_FULL | STAGE_UNWRITABLE | 20 | 21 | 22 | 0xD502)
-}
-
-/// An exit status as the player is told it: small ones in decimal, Windows' exception codes in
-/// hexadecimal (as the launcher shows a game's).
-fn code_text(c: i32) -> String {
-    if (0..=255).contains(&c) { c.to_string() } else { format!("{:#x}", c as u32) }
-}
-
-/// What a step's exit status means, in the player's words, with the status after it.
-fn reason(code: i32) -> String {
-    let what = match code {
-        1 | 2 => "it ended with an error",
-        3 => "the game's files could not be read",
-        5 => "the graphics card stopped responding",
-        7 => "Windows ran out of memory",
-        8 => "this PC's processor lacks instructions the game needs",
-        10 => "the game could not set itself up at its start, most often because another program holds memory it needs (Open logs shows why)",
-        11 => "no graphics card the game can use was found",
-        13 => "it could not go on",
-        STAGE_HUNG => "it stopped responding",
-        STAGE_DISK_FULL => "the drive is full",
-        STAGE_UNWRITABLE => "the shaders folder cannot be written to",
-        0xD502 => "the game could not start",
-        _ => "it crashed",
-    };
-    format!("{what} (status {})", code_text(code))
-}
-
 /// Statuses no other step would end otherwise on this PC: the game's files, the processor, the
 /// memory range, no graphics card, the game's start.
 fn fatal(code: i32) -> bool {
     matches!(code, 3 | 8 | 10 | 11 | 0xD502)
 }
 
-/// A record written whole or not at all: beside it first, flushed to the drive, then put in its
-/// place (a power loss while it was written would leave an empty file, read as nothing prepared:
-/// the whole preparation again).
-fn write_record(p: &std::path::Path, text: &str) {
-    use std::io::Write;
-    let tmp = p.with_extension("txt.new");
-    let whole = std::fs::File::create(&tmp).and_then(|mut f| {
-        f.write_all(text.as_bytes())?;
-        f.sync_all()
-    });
-    if whole.and_then(|_| std::fs::rename(&tmp, p)).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        let _ = std::fs::write(p, text);
-    }
-}
-
-/// The launcher's own log (`<logs>\launcher.log`): the preparation's steps, their ends and the
-/// launcher's decisions, for a player's report (the review of 2026-11-20: none was kept). Kept
-/// under ~1 MB (the older half dropped). No folder names.
+/// The launcher's own log (`launcher_core::prepare::log`).
 pub fn log(app: &App, line: &str) {
-    use std::io::Write;
-    let p = app.paths.logs().join("launcher.log");
-    let _ = std::fs::create_dir_all(app.paths.logs());
-    if std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20) {
-        if let Ok(b) = std::fs::read(&p) {
-            let _ = std::fs::write(&p, &b[b.len() / 2..]);
-        }
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "{} {line}", utc_stamp());
-    }
+    launcher_core::prepare::log(&app.paths.logs(), line);
 }
 
 /// This build's translation fingerprint (`dsport --translation-fingerprint`): None while the
@@ -161,46 +99,11 @@ pub fn start_check(app: &App) {
         return;
     }
     std::thread::spawn(move || {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("--translation-fingerprint").current_dir(&dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-        // (In the launcher's job, and waited for 75 s at most: a check whose driver call does not
-        // return ends itself after 60 s, and is ended here otherwise; until 2026-11-20 the
-        // launcher would have waited for it for ever. Its output read only once it has ended.)
-        let r = sys::spawn_in_job(&mut cmd, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS).map_err(|e| e.to_string()).and_then(|mut child| {
-            // (Its output read on a thread of its own and waited for at most 10 s after the exit: a
-            // process the check left behind holding the pipe had kept the read, and so the answer
-            // and everything waiting for it, for ever; the review of 2026-11-21 night.)
-            let (tx, rx) = std::sync::mpsc::channel::<String>();
-            if let Some(mut so) = child.stdout.take() {
-                std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut out = String::new();
-                    let _ = so.read_to_string(&mut out);
-                    let _ = tx.send(out);
-                });
-            }
-            let t = Instant::now();
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(s)) => break Ok(s),
-                    Ok(None) if t.elapsed().as_secs() < 165 => std::thread::sleep(std::time::Duration::from_millis(50)),
-                    Ok(None) => {
-                        let _ = child.kill();
-                        break Err("no answer in 165 s".to_string());
-                    }
-                    Err(e) => break Err(e.to_string()),
-                }
-            }?;
-            let out = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_default();
-            let get = |k: &str| out.lines().find_map(|l| l.trim().strip_prefix(k).map(|v| v.trim().to_string())).filter(|v| !v.is_empty());
-            if let Some(v) = get("version = ") {
-                *GAME_ID.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, get("device = ").unwrap_or_default(), get("driver = ").unwrap_or_default()));
-            }
-            get("translation = ").ok_or_else(|| format!("no answer (exit code {:?})", status.code()))
-        });
-        *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        let a = launcher_core::check::ask(&exe, &dir);
+        if let Some(g) = a.game {
+            *GAME_ID.lock().unwrap_or_else(|e| e.into_inner()) = Some((g.version, g.device, g.driver));
+        }
+        *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.translation);
     });
 }
 
@@ -974,30 +877,16 @@ fn compute_state(app: &App) -> (bool, String) {
 /// for this card and driver, and for the game's check's key (the translator, its form, the
 /// driver and the switches: `translation = native-...`).
 fn native_state(app: &App) -> (bool, String) {
-    let kv = read_kv(&marker(app));
-    let get = |k: &str| kv.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()).unwrap_or_default();
-    let translation = get("translation");
-    if kv.is_empty() || !translation.starts_with("native-") {
-        return (false, "The shaders are not prepared on this PC yet.".into());
+    use launcher_core::prepare::{Identity, Stale, state};
+    let (translation, device, driver) = identity();
+    match state(&app.paths.shaders(), &Identity { translation, device: device.clone(), driver }) {
+        Ok(date) => (true, format!("The shaders are prepared (on {date}, for this graphics card and driver).")),
+        Err(Stale::Never) => (false, "The shaders are not prepared on this PC yet.".into()),
+        Err(_) if device.is_empty() => (false, sys::gpu().err().unwrap_or_else(|| "The graphics card could not be read.".into())),
+        Err(Stale::Card) => (false, "The graphics card changed since the shaders were prepared. Prepare them again.".into()),
+        Err(Stale::Driver) => (false, "The graphics driver changed since the shaders were prepared. Prepare them again.".into()),
+        Err(Stale::Updated) => (false, "The game was updated since the shaders were prepared. Prepare them again.".into()),
     }
-    let date = get("date");
-    let date = if date.len() >= 8 { format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..8]) } else { date };
-    let (_, device, driver) = identity();
-    if device.is_empty() {
-        return (false, sys::gpu().err().unwrap_or_else(|| "The graphics card could not be read.".into()));
-    }
-    if device != get("device") {
-        return (false, "The graphics card changed since the shaders were prepared. Prepare them again.".into());
-    }
-    if driver != get("driver") {
-        return (false, "The graphics driver changed since the shaders were prepared. Prepare them again.".into());
-    }
-    if let Some(Ok(current)) = checked_translation() {
-        if current != translation {
-            return (false, "The game was updated since the shaders were prepared. Prepare them again.".into());
-        }
-    }
-    (true, format!("The shaders are prepared (on {date}, for this graphics card and driver)."))
 }
 
 /// How the self-play went (played.txt): the new game's end, the levels' parts played, the last
@@ -1134,23 +1023,6 @@ fn has_save(dir: &std::path::Path, depth: u32) -> bool {
         }
         (e.file_name().to_string_lossy().contains("PlayerProfile") && p.join("USR-DATA").is_file()) || (depth > 0 && has_save(&p, depth - 1))
     })
-}
-
-/// Now as `YYYYMMDD-HHMMSS` (UTC).
-fn utc_stamp() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
-    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
-    // Civil from days (Howard Hinnant).
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", rem / 3600, (rem / 60) % 60, rem % 60)
 }
 
 /// The store check's record (`Step::CheckRead`): its result for a card and driver.

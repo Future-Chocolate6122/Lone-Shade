@@ -399,7 +399,7 @@ pub fn free_space(p: &std::path::Path) -> Option<u64> {
     while !dir.exists() {
         dir = dir.parent()?.to_path_buf();
     }
-    let w = crate::ui::wide(&dir.display().to_string());
+    let w = crate::shell::wide(&dir.display().to_string());
     let mut free = 0u64;
     (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(free)
 }

@@ -1,0 +1,137 @@
+//! The game's PC settings file (pcsettings.txt) as the launchers read and write it, and the two
+//! settings the new launcher shows: the textures and Frame Generation.
+
+use std::path::Path;
+
+/// A PC setting's value in pcsettings.txt (`Setting_PC_<id> = <n>`).
+pub fn get(file: &Path, id: &str) -> Option<u32> {
+    let key = format!("Setting_PC_{id}");
+    dsconfig::paths::read_kv(file).into_iter().find(|(k, _)| *k == key).and_then(|(_, v)| v.parse().ok())
+}
+
+/// Sets PC settings in pcsettings.txt (its other lines kept as they are).
+pub fn set(path: &Path, values: &[(&str, u32)]) -> std::io::Result<()> {
+    // (A file that is there but cannot be read is left as it is: its settings would be lost.)
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# PC settings (the game's SETTINGS screen, PC tab); written by the port\n".into(),
+        Err(e) => return Err(e),
+    };
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    for (id, v) in values {
+        let key = format!("Setting_PC_{id}");
+        let line = format!("{key} = {v}");
+        match lines.iter().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key)) {
+            Some(i) => lines[i] = line,
+            None => lines.push(line),
+        }
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, lines.join("\n") + "\n")
+}
+
+/// The Texture Detail setting's id and values.
+const TEXTURES: &str = "TextureDetail";
+const TEX_AUTOMATIC: u32 = 0;
+const TEX_FULL: u32 = 1;
+const TEX_REDUCED: u32 = 2;
+/// A card with less video memory than this is given the reduced textures by Automatic: the
+/// game's own limit (`native::exec::TEX_AUTO_BELOW_MIB`).
+const FULL_FROM_MIB: u64 = 11264;
+
+/// Whether full textures are right for a card with `vram` bytes of video memory, as the game's
+/// Automatic decides it (an unknown size, 0, counts as enough there).
+pub fn full_textures_recommended(vram: u64) -> bool {
+    vram == 0 || vram >> 20 >= FULL_FROM_MIB
+}
+
+/// Whether the settings file gives a card with `vram` bytes the full textures.
+pub fn full_textures(file: &Path, vram: u64) -> bool {
+    match get(file, TEXTURES) {
+        Some(TEX_FULL) => true,
+        Some(TEX_REDUCED) => false,
+        _ => full_textures_recommended(vram),
+    }
+}
+
+/// Chooses the full or the reduced textures: the recommended one as Automatic, which also
+/// reduces them when video memory runs short.
+pub fn set_full_textures(file: &Path, vram: u64, full: bool) -> std::io::Result<()> {
+    let v = match full {
+        _ if full == full_textures_recommended(vram) => TEX_AUTOMATIC,
+        true => TEX_FULL,
+        false => TEX_REDUCED,
+    };
+    set(file, &[(TEXTURES, v)])
+}
+
+const FRAME_GENERATION: &str = "FrameGeneration";
+
+/// Whether Frame Generation is on (2x, 3x or 4x).
+pub fn frame_generation(file: &Path) -> bool {
+    get(file, FRAME_GENERATION).unwrap_or(0) != 0
+}
+
+/// Turns Frame Generation on (2x; 3x or 4x chosen in the game stay) or off.
+pub fn set_frame_generation(file: &Path, on: bool) -> std::io::Result<()> {
+    if on == frame_generation(file) {
+        return Ok(());
+    }
+    set(file, &[(FRAME_GENERATION, on as u32)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str) -> std::path::PathBuf {
+        let f = std::env::temp_dir().join(format!("launcher-core-{}-{name}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        f
+    }
+
+    const GB: u64 = 1 << 30;
+
+    #[test]
+    fn the_recommended_textures_follow_the_video_memory() {
+        // (As cards report it, a little under their name's size.)
+        for (mib, full) in [(6_000, false), (8_151, false), (10_240, false), (11_264, true), (12_282, true), (16_376, true)] {
+            assert_eq!(full_textures_recommended(mib << 20), full, "{mib} MiB");
+        }
+    }
+
+    #[test]
+    fn choosing_textures_writes_automatic_for_the_recommended() {
+        let f = file("textures");
+        for (vram, full, want) in [(8 * GB, false, 0), (8 * GB, true, 1), (16 * GB, true, 0), (16 * GB, false, 2)] {
+            set_full_textures(&f, vram, full).unwrap();
+            assert_eq!(get(&f, TEXTURES), Some(want));
+            assert_eq!(full_textures(&f, vram), full);
+        }
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn a_setting_leaves_the_other_lines_alone() {
+        let f = file("lines");
+        std::fs::write(&f, "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 3\nother = x\n").unwrap();
+        // 4x chosen in the game stays when it is on already.
+        set_frame_generation(&f, true).unwrap();
+        assert_eq!(get(&f, FRAME_GENERATION), Some(3));
+        set_frame_generation(&f, false).unwrap();
+        set_frame_generation(&f, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 1\nother = x\n");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_not_replaced() {
+        let f = file("bytes");
+        std::fs::write(&f, [0xFF, 0xFE, 0x00, 0xD8]).unwrap();
+        assert!(set(&f, &[("FrameGeneration", 1)]).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), [0xFF, 0xFE, 0x00, 0xD8]);
+        let _ = std::fs::remove_file(&f);
+    }
+}
