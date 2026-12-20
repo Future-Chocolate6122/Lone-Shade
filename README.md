@@ -4,15 +4,13 @@
 
 **Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
 
+Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
+
 > [!IMPORTANT]
 > **No incluye el juego.** Necesitas tu propio volcado desencriptado de Bloodborne, de cualquier edición (EE. UU.
 > CUSA00900, Europa CUSA00207, las ediciones Game of the Year como CUSA03173…), en SELF o ELF. Para los parches de
 > la comunidad (60/90 FPS o sin límite, resolución, efectos) hace falta la versión 1.09; las demás funcionan a
 > 30 FPS. Este proyecto no está afiliado a Sony Interactive Entertainment ni a FromSoftware.
-
-![Launcher de Lone Shade](docs/images/launcher-jugar.png)
-
-Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
 
 > **Necesitas tu propia copia del juego.** Aquí no hay archivos del juego, ni claves, ni nada que descifre. No pidas ni compartas enlaces para descargarlo.
 
