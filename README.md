@@ -8,6 +8,7 @@
 <p align="center">
   Windows 10/11 · Vulkan · NVIDIA DLSS · AMD FSR 4 · Frame Generation
 </p>
+
 **Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
 
 Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
