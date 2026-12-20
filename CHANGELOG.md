@@ -9,6 +9,7 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
   launcher is no longer in the package.
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- The game starts in fullscreen unless you chose another window mode. Alt+Enter switches to a window.
 - Frame Generation works on 8 GB cards: the game no longer closes while a level loads with DLSS Frame
   Generation on, and no longer runs out of video memory. Turned on during play, it starts with the next
   start of the game.

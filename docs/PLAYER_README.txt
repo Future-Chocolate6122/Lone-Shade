@@ -29,6 +29,7 @@ Opciones
 - Frame Generation: se ve más fluido, pero el mando no responde antes.
 - Texturas (Ajustes avanzados): Reducidas para tarjetas de 6 a 10 GB, Completas
   para las de 12 GB o más.
+- El juego se abre en pantalla completa. Con Alt+Intro pasa a una ventana.
 - El resto está dentro del juego, en SETTINGS > PC.
 
 

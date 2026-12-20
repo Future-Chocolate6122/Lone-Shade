@@ -148,7 +148,8 @@ pub fn items() -> Vec<Item> {
             id: s("WindowMode"),
             label: s("Window Mode"),
             tooltip: s("A window or fullscreen. Alt+Enter switches too."),
-            kind: ItemKind::Choice(vec![s("Windowed"), s("Borderless Fullscreen"), s("Fullscreen")], 0),
+            // (Fullscreen until the player chooses otherwise, since 0.4.0: the user's choice.)
+            kind: ItemKind::Choice(vec![s("Windowed"), s("Borderless Fullscreen"), s("Fullscreen")], 2),
         },
         Item {
             id: s("Resolution"),
@@ -778,8 +779,8 @@ pub fn init(path: std::path::PathBuf, safe: bool) {
     }
     if safe {
         // (HDR off besides the defaults: an HDR swapchain is the display path most likely to
-        // differ between drivers.)
-        store::init_session(defs, &[("Setting_PC_HdrOutput", 1)]);
+        // differ between drivers. A window, as exclusive fullscreen is another.)
+        store::init_session(defs, &[("Setting_PC_HdrOutput", 1), ("Setting_PC_WindowMode", 0)]);
     } else {
         store::init(path, defs);
     }

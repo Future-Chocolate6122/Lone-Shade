@@ -106,7 +106,7 @@ pub fn refresh(app: &mut App) {
         app.display.monitors.iter().enumerate().map(|(i, m)| format!("{}: {}{}", i + 1, m.name, if m.primary { " (primary)" } else { "" })).collect()
     };
     unsafe {
-        fill(h(app.display.mode), &MODES.iter().map(|s| s.to_string()).collect::<Vec<_>>(), setting(app, "WindowMode").unwrap_or(0) as usize);
+        fill(h(app.display.mode), &MODES.iter().map(|s| s.to_string()).collect::<Vec<_>>(), setting(app, "WindowMode").unwrap_or(2) as usize);
         fill(h(app.display.monitor), &mons, mon_i);
         fill(h(app.display.scale), &SCALES.iter().map(|s| s.to_string()).collect::<Vec<_>>(), setting(app, "RenderScale").unwrap_or(0) as usize);
         fill(h(app.display.limit), &LIMITS.iter().map(|s| s.to_string()).collect::<Vec<_>>(), setting(app, "FrameRateLimit").unwrap_or(1) as usize);
