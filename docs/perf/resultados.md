@@ -2727,3 +2727,52 @@ Ejecutables alternados (`local-data/cerrojo-runs.txt`), dos sesiones de vistas c
 v02 0,00, v06 −0,42, v08 −0,30, v10 −0,17, v13 −0,23, v15 −0,37; media −0,18 ms. Caminando, tres
 parejas: 62,9 % de fotogramas a 60 fps antes y 60,5 % después, 53,7 y 53,0 fps: dentro del ruido. Se
 queda por ser menos trabajo con las mismas órdenes, no por los fps.
+
+## Frame Generation x2 en 8 GB (2026-12-20)
+
+El port ya traía DLSS Frame Generation (y la de FSR en otras tarjetas), sin ejecutar nunca en este PC.
+Con texturas reducidas, DLSS Calidad y límite de 60 fallaba de tres maneras:
+
+**1. DLSS se apagaba y la sesión se hundía (-001050).** Al rozar el presupuesto, Streamline devuelve
+`eWarnOutOfVRAM` (39) en vez de `eOk` *después* de evaluar bien (`commonInterface.cpp`, público). El port
+lo tomaba como fallo: TAA del juego a 4K, 8,4 GB y 2 fps. Ahora es un éxito con aviso. Vale también sin
+FG: era la causa de las caídas a TAA con texturas completas.
+
+**2. Pérdida de la GPU.** Lectura de una dirección imposible, casi siempre al cargar el nivel y con los
+mismos programas en marcha. Arranques cortos:
+
+| | Pérdidas |
+| --- | --- |
+| Por defecto | 9 de 15 |
+| `DS_NATIVE_UBO=0` (sola o con los otros dos) | 0 de 15 |
+| `DS_NATIVE_LANES=0` | 1 de 9 |
+| Por defecto, con lectura uniforme explícita en cada barrera | 1 de 1 |
+
+Los registros como búfer uniforme (600da3d7) no conviven con DLSS-G; por qué, sin saber. Arrancando con
+FG los registros van como búfer de almacenamiento (`gpu::ubo_default`). Si se activa en partida, espera
+al siguiente arranque y lo avisa. La clave de la preparación de shaders cambia con FG: se repite.
+
+**3. Memoria por encima del presupuesto toda la sesión** (7,0-7,5 de 7,0 GB; 230-895 drenajes, 41 fps
+propios, 150-940 tirones). FG ocupa ~1,1-1,3 GB. Dos recortes sin cambio de imagen:
+- Los slabs de imágenes, de 256 a 64 MiB: ~1,0 de 2,5 GB no tenían nada. **Se queda.**
+- La hoja de la interfaz del juego (0x1193b00000, 4096x4096x5 RGBA8 de un nivel, 320 MiB, llena al 90 %)
+  en memoria del sistema. Con los slabs pequeños no hace falta y cuesta +0,83 ms con FG y +0,57 sin él
+  (7 vistas, dos sesiones de cada, `local-data/atlas-runs.txt`). **Retirada**
+  (`local-data/patches/hoja-en-ram.patch`).
+
+| Caminando con FG x2 | fps propios | Tirones | Drenajes | Pico de VRAM |
+| --- | --- | --- | --- | --- |
+| Solo 1 y 2 arreglados (4 sesiones) | 41,4 | 147-941 | 226-895 | 6.981-7.567 |
+| + hoja en RAM (3) | 42,4 | 56 / 208 / 404 | 3 / 106 / 273 | 6.679-7.137 |
+| + slabs de 64 MiB (-040210) | 44,6 | 83 | 6 | ~6.550 |
+| **Final: slabs de 64 MiB, hoja en la VRAM (3)** | **45,7** | 98 / 149 / 101 | 1 / 19 / 1 | 6.642-6.798 |
+| Sin FG, misma versión (-045825) | 52,9 | 57 | 0 | 6.106 |
+
+Final: ninguna pérdida de la GPU ni aviso de memoria en 3 paseos y 2 sesiones de vistas con FG. En los
+paseos se muestran 72-119 imágenes por segundo en juego. FG cuesta al juego ~1,6 ms por fotograma
+(23,0 frente a 21,4 de media en las vistas). Con FG hay más tirones que sin él (98-149 frente a 57).
+Sin probar: otras zonas del juego, partidas de horas, la imagen generada en movimiento (las capturas no
+la recogen), la latencia medida, FSR FG y otras tarjetas.
+
+Salida del juego al tamaño de la pantalla (`DS_OUTPUT_SIZE=2560x1440`): rompe la interfaz (sus piezas son
+las de 4K). Descartada.

@@ -4,6 +4,12 @@
 
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
+- Frame Generation works on 8 GB cards: the game no longer closes while a level loads with DLSS Frame
+  Generation on, and no longer runs out of video memory. Turned on during play, it starts with the next
+  start of the game.
+- DLSS stays on when video memory is nearly full. Before, it turned itself off for the rest of the session
+  and the frame rate could fall very low.
+- Textures take up to 1 GB less video memory, with the same picture.
 - The game's removal of hidden triangles before drawing is off: it cost more than it saved on PC. More
   frames hold 60 fps walking in 1-1 (52 to 63 %), with the same picture.
 - Views over long distances run faster: far objects drop to simpler models a little sooner, with the
