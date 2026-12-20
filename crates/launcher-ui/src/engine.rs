@@ -1,0 +1,670 @@
+//! The launcher behind its window: the game folder, the settings, the shaders prepared ahead and
+//! the game itself. What takes time runs on threads of its own; `tick` takes their answers.
+
+use crate::texts;
+use crate::view::{Action, Dialog, Game, Gpu, Shaders, View};
+use dsconfig::paths::{CACHE_ENV, Launch, Layout, Paths, game_exe_in};
+use launcher_core::prepare::{Cause, End, Identity, Plan, Preparation, log, outcome, state};
+use launcher_core::{check, net, nvidia, settings, shell, sys};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Wakes the window so that it takes an answer.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// A thread's answer to come.
+struct Task<T>(Receiver<T>);
+
+impl<T: Send + 'static> Task<T> {
+    fn start(wake: &Wake, f: impl FnOnce() -> T + Send + 'static) -> Task<T> {
+        let (tx, rx) = channel();
+        let wake = wake.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+            wake();
+        });
+        Task(rx)
+    }
+}
+
+/// The answer of the task in `slot`, once it has come; the slot is empty then.
+fn take<T>(slot: &mut Option<Task<T>>) -> Option<T> {
+    match slot.as_ref()?.0.try_recv() {
+        Ok(v) => {
+            *slot = None;
+            Some(v)
+        }
+        Err(TryRecvError::Empty) => None,
+        // (The thread ended without an answer: nothing more to wait for.)
+        Err(TryRecvError::Disconnected) => {
+            *slot = None;
+            None
+        }
+    }
+}
+
+/// A checked folder: the game's version and whether its executable is the tested one, or what it
+/// lacks.
+struct Checked {
+    path: PathBuf,
+    result: Result<(PathBuf, String, bool), String>,
+    /// Chosen by the player just now (else the one kept from before).
+    chosen: bool,
+}
+
+fn check_folder(path: PathBuf, chosen: bool) -> Checked {
+    let result = dsconfig::game::check(&path).map(|g| {
+        let tested = dsconfig::game::tested_executable(&g).unwrap_or(false);
+        (g.app, g.version, tested)
+    });
+    Checked { path, result: result.map_err(|p| texts::problem(&p)), chosen }
+}
+
+/// What the preparation's thread shares with the window.
+#[derive(Default)]
+struct Progress {
+    part: f32,
+    minutes: Option<u64>,
+    stopping: bool,
+}
+
+struct Preparing {
+    shared: Arc<Mutex<Progress>>,
+    stop: Arc<AtomicBool>,
+    close: Arc<AtomicBool>,
+    end: Option<Task<End>>,
+}
+
+/// Runs a preparation on a thread of its own (the window may sleep or be minimized meanwhile).
+fn prepare(wake: &Wake, plan: Plan) -> Preparing {
+    let shared = Arc::new(Mutex::new(Progress::default()));
+    let (stop, close) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (sh, st, cl, wk) = (shared.clone(), stop.clone(), close.clone(), wake.clone());
+    let end = Task::start(wake, move || {
+        let mut p = match Preparation::begin(plan) {
+            Ok(p) => p,
+            Err(end) => return end,
+        };
+        loop {
+            if let Some(end) = p.tick() {
+                return end;
+            }
+            if cl.load(Relaxed) {
+                p.end_for_close();
+                return End::Stopped;
+            }
+            if st.load(Relaxed) {
+                p.stop();
+            }
+            *sh.lock().unwrap_or_else(|e| e.into_inner()) = Progress { part: p.part(), minutes: p.left().map(|d| d.as_secs().div_ceil(60)), stopping: p.stopping() };
+            wk();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+    Preparing { shared, stop, close, end: Some(end) }
+}
+
+struct Download {
+    done: Arc<AtomicU64>,
+    total: u64,
+    end: Option<Task<Result<(), String>>>,
+}
+
+/// The running game: one this launcher started answers with its exit status; one found running
+/// at the start is looked at now and then.
+enum Running {
+    Ours(Option<Task<i32>>),
+    Found { pid: u32, looked: Instant },
+}
+
+/// What the open dialog's answer decides.
+enum Asked {
+    Nothing,
+    /// Frame Generation on or off.
+    FrameGeneration(bool),
+    /// NVIDIA's files, then Frame Generation on.
+    Download,
+    LowDisk,
+    /// Play without the shaders prepared.
+    PlayAnyway,
+    OpenLogs,
+    Close,
+}
+
+pub struct Engine {
+    paths: Paths,
+    launch: Launch,
+    wake: Wake,
+    window: usize,
+    folder: Option<PathBuf>,
+    game: Game,
+    gpu: Option<Result<sys::Gpu, String>>,
+    answer: Option<check::Answer>,
+    frame_generation: bool,
+    full_textures: bool,
+    picking: Option<Task<Option<PathBuf>>>,
+    checking_folder: Option<Task<Checked>>,
+    reading_gpu: Option<Task<Result<sys::Gpu, String>>>,
+    checking_game: Option<Task<check::Answer>>,
+    preparing: Option<Preparing>,
+    downloading: Option<Download>,
+    running: Option<Running>,
+    /// Play pressed while the game's check had not answered: it goes on then.
+    play_wanted: bool,
+    /// The player agreed to prepare with little space left.
+    low_disk_ok: bool,
+    note: Option<String>,
+    dialog: Option<(Dialog, Asked)>,
+    /// Set once the player agreed to close during a preparation.
+    pub closing: bool,
+}
+
+impl Engine {
+    /// `window`: the window's handle, for the folder picker and to come back after the game.
+    pub fn new(wake: Wake, window: usize) -> Engine {
+        let paths = Paths::current();
+        let launch = Launch::load(&paths);
+        let mut e = Engine {
+            launch,
+            folder: None,
+            game: Game::None,
+            gpu: None,
+            answer: None,
+            frame_generation: false,
+            full_textures: false,
+            picking: None,
+            checking_folder: None,
+            reading_gpu: Some(Task::start(&wake, sys::gpu)),
+            checking_game: None,
+            preparing: None,
+            downloading: None,
+            running: None,
+            play_wanted: false,
+            low_disk_ok: false,
+            note: None,
+            dialog: None,
+            closing: false,
+            paths,
+            wake,
+            window,
+        };
+        e.read_settings();
+        if e.paths.cache_problem().is_some() {
+            e.say(texts::CACHE_TITLE, texts::CACHE_TEXT);
+        } else if e.paths.layout == Layout::Installed {
+            // (One folder for every process this launcher starts: `CACHE_ENV`.)
+            // SAFETY: Windows guards the environment block with its own lock, and nothing here
+            // reads the environment through the C runtime.
+            unsafe { std::env::set_var(CACHE_ENV, &e.paths.cache) };
+        }
+        e.find_running();
+        if let Some(dir) = e.paths.chosen_game().filter(|d| d.exists()) {
+            e.check_folder(dir, false);
+        }
+        e
+    }
+
+    fn log(&self, line: &str) {
+        log(&self.paths.logs(), line);
+    }
+
+    fn exe(&self) -> PathBuf {
+        game_exe_in(&self.paths.exe_dir)
+    }
+
+    fn read_settings(&mut self) {
+        let f = self.paths.settings_file();
+        self.frame_generation = settings::frame_generation(&f);
+        self.full_textures = settings::full_textures(&f, self.vram());
+    }
+
+    fn vram(&self) -> u64 {
+        self.gpu.as_ref().and_then(|g| g.as_ref().ok()).map_or(0, |g| g.vram)
+    }
+
+    fn say(&mut self, title: &str, text: &str) {
+        self.dialog = Some((Dialog { title: title.into(), text: text.into(), links: Vec::new(), accept: texts::ACCEPT, cancel: None }, Asked::Nothing));
+    }
+
+    fn ask(&mut self, asked: Asked, title: &str, text: String, accept: &'static str) {
+        self.dialog = Some((Dialog { title: title.into(), text, links: Vec::new(), accept, cancel: Some(texts::CANCEL) }, asked));
+    }
+
+    /// A game left running by an earlier launcher, or a session that did not end well.
+    fn find_running(&mut self) {
+        let marker = self.paths.running_marker();
+        let Ok(t) = std::fs::read_to_string(&marker) else { return };
+        let pid = t.lines().find_map(|l| l.strip_prefix("pid ")).and_then(|p| p.trim().parse::<u32>().ok());
+        match pid.filter(|&p| sys::process_alive(p)) {
+            Some(pid) => self.running = Some(Running::Found { pid, looked: Instant::now() }),
+            None => {
+                let _ = std::fs::remove_file(&marker);
+                self.note = Some(texts::NOTE_LAST_CRASHED.into());
+            }
+        }
+    }
+
+    fn check_folder(&mut self, path: PathBuf, chosen: bool) {
+        if !chosen {
+            self.folder = Some(path.clone());
+            self.game = Game::Checking;
+        }
+        self.checking_folder = Some(Task::start(&self.wake, move || check_folder(path, chosen)));
+    }
+
+    /// Asks the game for its card, driver and the shaders' key, again after a setting they
+    /// depend on changed (an earlier check's answer is dropped).
+    fn check_game(&mut self) {
+        self.answer = None;
+        self.checking_game = None;
+        if !matches!(self.game, Game::Ready { .. }) || self.paths.cache_problem().is_some() {
+            return;
+        }
+        let (exe, dir) = (self.exe(), self.paths.exe_dir.clone());
+        self.checking_game = Some(Task::start(&self.wake, move || check::ask(&exe, &dir)));
+    }
+
+    /// What prepared shaders must hold for: as the game's check says, else this PC's card.
+    fn identity(&self) -> Identity {
+        let translation = self.answer.as_ref().and_then(|a| a.translation.clone().ok()).unwrap_or_default();
+        if let Some(g) = self.answer.as_ref().and_then(|a| a.game.as_ref()).filter(|g| !g.device.is_empty() && !g.driver.is_empty()) {
+            return Identity { translation, device: g.device.clone(), driver: g.driver.clone() };
+        }
+        match &self.gpu {
+            Some(Ok(g)) => Identity { translation, device: g.name.clone(), driver: g.driver.to_string() },
+            _ => Identity { translation, ..Default::default() },
+        }
+    }
+
+    fn shaders(&self) -> Shaders {
+        if let Some(p) = &self.preparing {
+            let s = p.shared.lock().unwrap_or_else(|e| e.into_inner());
+            return Shaders::Preparing { part: s.part, minutes: s.minutes, stopping: s.stopping || p.stop.load(Relaxed) };
+        }
+        if self.checking_game.is_some() || self.checking_folder.is_some() && self.answer.is_none() {
+            return Shaders::Checking;
+        }
+        if self.answer.is_none() {
+            return Shaders::Unknown;
+        }
+        let (dir, id) = (self.paths.shaders(), self.identity());
+        match state(&dir, &id) {
+            Ok(_) => Shaders::Ready,
+            Err(_) if outcome(&dir, &id).is_some() => Shaders::GivenUp,
+            Err(s) => Shaders::Pending(texts::stale(s)),
+        }
+    }
+
+    pub fn view(&self) -> View {
+        View {
+            folder: self.folder.as_ref().map(|p| p.display().to_string()),
+            game: self.game.clone(),
+            gpu: match &self.gpu {
+                None => Gpu::Reading,
+                Some(Ok(g)) => Gpu::Ready(format!("{}, {} GB", g.name, (g.vram as f64 / (1u64 << 30) as f64).round())),
+                Some(Err(_)) => Gpu::Bad,
+            },
+            shaders: self.shaders(),
+            frame_generation: self.frame_generation,
+            full_textures: self.full_textures,
+            full_recommended: settings::full_textures_recommended(self.vram()),
+            running: self.running.is_some(),
+            download: self.downloading.as_ref().map(|d| d.done.load(Relaxed) as f32 / d.total.max(1) as f32),
+            note: if self.play_wanted { Some(texts::STATUS_WAIT_CHECK.into()) } else { self.note.clone() },
+            dialog: self.dialog.as_ref().map(|(d, _)| d.clone()),
+        }
+    }
+
+    /// Takes the threads' answers. How soon it must be called again when none comes.
+    pub fn tick(&mut self) -> Option<Duration> {
+        if let Some(g) = take(&mut self.reading_gpu) {
+            self.gpu = Some(g);
+            self.read_settings();
+        }
+        if let Some(picked) = take(&mut self.picking).flatten() {
+            self.check_folder(picked, true);
+        }
+        if let Some(c) = take(&mut self.checking_folder) {
+            self.folder_checked(c);
+        }
+        if let Some(a) = take(&mut self.checking_game) {
+            self.game_checked(a);
+        }
+        if let Some(end) = self.preparing.as_mut().and_then(|p| take(&mut p.end)) {
+            self.preparing = None;
+            self.prepared(end);
+        }
+        if let Some(r) = self.downloading.as_mut().and_then(|d| take(&mut d.end)) {
+            self.downloading = None;
+            self.downloaded(r);
+        }
+        match &mut self.running {
+            Some(Running::Ours(task)) => {
+                if let Some(code) = take(task) {
+                    self.ended(Some(code));
+                }
+            }
+            Some(Running::Found { pid, looked }) if looked.elapsed().as_secs() >= 1 => {
+                *looked = Instant::now();
+                if !sys::process_alive(*pid) {
+                    self.ended(None);
+                }
+            }
+            _ => {}
+        }
+        let soon = self.downloading.is_some() || matches!(self.running, Some(Running::Found { .. }));
+        soon.then(|| Duration::from_millis(500))
+    }
+
+    fn folder_checked(&mut self, c: Checked) {
+        match c.result {
+            Ok((app, version, tested)) => {
+                if c.chosen {
+                    if let Err(e) = self.paths.set_game(&app) {
+                        self.say(texts::NOT_SAVED, &e.to_string());
+                        return;
+                    }
+                }
+                self.folder = Some(app);
+                self.game = Game::Ready { version, tested };
+                self.note = self.note.take().filter(|_| !c.chosen);
+                self.check_game();
+            }
+            // (A folder that does not serve leaves the one before in its place.)
+            Err(why) if c.chosen => self.say(texts::FOLDER_REFUSED, &why),
+            Err(why) => {
+                self.folder = Some(c.path);
+                self.game = Game::Bad(why);
+            }
+        }
+    }
+
+    fn game_checked(&mut self, a: check::Answer) {
+        self.log(&format!("Lone Shade {}; the game's check: {:?}", env!("CARGO_PKG_VERSION"), a));
+        self.answer = Some(a);
+        if std::mem::take(&mut self.play_wanted) {
+            self.play();
+        }
+    }
+
+    pub fn act(&mut self, a: Action) {
+        match a {
+            Action::ChooseFolder if self.picking.is_none() && self.checking_folder.is_none() => {
+                let window = self.window;
+                self.picking = Some(Task::start(&self.wake, move || shell::pick_folder_apart(window as _, texts::PICK_FOLDER)));
+            }
+            Action::ChooseFolder => {}
+            Action::Play => self.play(),
+            Action::PrepareAgain => {
+                launcher_core::prepare::clear_outcome(&self.paths.shaders());
+                self.play();
+            }
+            Action::StopPreparing => {
+                if let Some(p) = &self.preparing {
+                    p.stop.store(true, Relaxed);
+                }
+            }
+            Action::FrameGeneration(on) => self.ask_frame_generation(on),
+            Action::FullTextures(full) => {
+                let r = settings::set_full_textures(&self.paths.settings_file(), self.vram(), full);
+                self.saved(r);
+            }
+            Action::OpenLogs => self.open_logs(),
+            Action::OpenLink(url) => shell::open_url(url),
+            Action::Answer(yes) => {
+                if let Some((_, asked)) = self.dialog.take() {
+                    self.answered(asked, yes);
+                }
+            }
+        }
+    }
+
+    fn saved(&mut self, r: std::io::Result<()>) {
+        if let Err(e) = r {
+            self.say(texts::NOT_SAVED, &e.to_string());
+        }
+        self.read_settings();
+    }
+
+    fn answered(&mut self, asked: Asked, yes: bool) {
+        match (asked, yes) {
+            (Asked::FrameGeneration(on), true) => self.set_frame_generation(on),
+            (Asked::Download, true) => self.download(),
+            (Asked::LowDisk, true) => {
+                self.low_disk_ok = true;
+                self.play();
+            }
+            (Asked::PlayAnyway, true) => self.start_game(),
+            (Asked::OpenLogs, true) => self.open_logs(),
+            (Asked::Close, true) => {
+                if let Some(p) = &self.preparing {
+                    p.close.store(true, Relaxed);
+                }
+                self.closing = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// NVIDIA's files Frame Generation lacks on this card: DLSS's on an RTX 40 or 50; other
+    /// cards use FSR's, which comes with the port.
+    fn files_missing(&self) -> Vec<&'static nvidia::NvFile> {
+        let dlss = self.gpu.as_ref().and_then(|g| g.as_ref().ok()).is_some_and(|g| g.vendor == sys::VENDOR_NVIDIA && dlss_g_card(&g.name));
+        if dlss { nvidia::missing(&self.paths.upscalers()) } else { Vec::new() }
+    }
+
+    fn ask_frame_generation(&mut self, on: bool) {
+        if on == self.frame_generation {
+            return;
+        }
+        let missing = if on { self.files_missing() } else { Vec::new() };
+        if missing.is_empty() {
+            let (title, accept) = if on { (texts::FG_TITLE_ON, texts::TURN_ON) } else { (texts::FG_TITLE_OFF, texts::TURN_OFF) };
+            self.ask(Asked::FrameGeneration(on), title, texts::FG_CONFIRM.into(), accept);
+            return;
+        }
+        let bytes: u64 = missing.iter().map(|f| f.size).sum();
+        let mut links = Vec::new();
+        for (name, url) in [(texts::LICENSE_DLSS, nvidia::LICENSE), (texts::LICENSE_REFLEX, nvidia::REFLEX_LICENSE)] {
+            if missing.iter().any(|f| f.license == url) {
+                links.push((name.to_string(), url));
+            }
+        }
+        let text = texts::download_text(bytes.div_ceil(1_000_000), links.len());
+        self.ask(Asked::Download, texts::FG_TITLE_ON, text, texts::DOWNLOAD);
+        if let Some((d, _)) = &mut self.dialog {
+            d.links = links;
+        }
+    }
+
+    fn set_frame_generation(&mut self, on: bool) {
+        let r = settings::set_frame_generation(&self.paths.settings_file(), on);
+        let ok = r.is_ok();
+        self.saved(r);
+        if ok {
+            // (The shaders' key depends on it: the game is asked again, or they would still be
+            // shown as prepared.)
+            self.check_game();
+        }
+    }
+
+    fn download(&mut self) {
+        let dir = self.paths.upscalers();
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| net::writable(&dir)) {
+            self.say(texts::DOWNLOAD_FAILED, &e.to_string());
+            return;
+        }
+        let done = Arc::new(AtomicU64::new(0));
+        let total = nvidia::missing(&dir).iter().map(|f| f.size).sum();
+        self.log("NVIDIA's files: the player accepted NVIDIA's licenses, the download started");
+        let d = done.clone();
+        self.downloading = Some(Download { done, total, end: Some(Task::start(&self.wake, move || nvidia::fetch(&dir, &d))) });
+    }
+
+    fn downloaded(&mut self, r: Result<(), String>) {
+        self.log(&format!("NVIDIA's files: {r:?}"));
+        match r {
+            Ok(()) => self.set_frame_generation(true),
+            Err(e) => self.say(texts::DOWNLOAD_FAILED, &e),
+        }
+    }
+
+    /// Play: the shaders first when they are not prepared, then the game.
+    fn play(&mut self) {
+        if !self.view().can_play() {
+            return;
+        }
+        if self.paths.cache_problem().is_some() {
+            self.say(texts::CACHE_TITLE, texts::CACHE_TEXT);
+            return;
+        }
+        if self.checking_game.is_some() {
+            self.play_wanted = true;
+            return;
+        }
+        self.note = None;
+        if let Some(v) = self.answer.as_ref().and_then(|a| a.game.as_ref()).map(|g| g.version.clone()).filter(|v| v != env!("CARGO_PKG_VERSION")) {
+            self.say(texts::NOT_STARTED, &texts::versions_differ(&v));
+            return;
+        }
+        // (Not prepared for the game's check without an answer either: the game then says
+        // itself what keeps it from starting.)
+        if !self.launch.prepare_shaders || !matches!(self.shaders(), Shaders::Pending(_)) {
+            self.start_game();
+            return;
+        }
+        // (On battery the game comes first: preparing takes an hour of full load there.)
+        if sys::battery().is_some() {
+            self.note = Some(texts::NOTE_BATTERY.into());
+            self.start_game();
+            return;
+        }
+        let shaders = self.paths.shaders();
+        if let Some(free) = sys::free_space(&shaders).filter(|&f| f < 5 << 30 && !self.low_disk_ok) {
+            self.ask(Asked::LowDisk, texts::DISK_TITLE, texts::low_disk(&sys::gb(free)), texts::PREPARE);
+            return;
+        }
+        let plan = Plan::native(&self.exe(), &shaders, &self.paths.logs(), self.identity());
+        self.preparing = Some(prepare(&self.wake, plan));
+    }
+
+    fn prepared(&mut self, end: End) {
+        match end {
+            End::Done => self.start_game(),
+            End::Stopped => self.note = Some(texts::NOTE_STOPPED.into()),
+            End::BatteryLow => self.note = Some(texts::NOTE_BATTERY.into()),
+            End::GameRunning => self.note = Some(texts::RUNNING.into()),
+            End::Failed(Cause::Stuck) => self.say(texts::FAILED_TITLE, &texts::failed(&Cause::Stuck)),
+            End::Failed(c) => self.ask(Asked::PlayAnyway, texts::FAILED_TITLE, texts::failed(&c), texts::PLAY_ANYWAY),
+        }
+        if self.running.is_none() {
+            shell::bring_back(self.window as _);
+        }
+    }
+
+    fn start_game(&mut self) {
+        let exe = self.exe();
+        match std::process::Command::new(&exe).current_dir(&self.paths.exe_dir).spawn() {
+            Ok(mut child) => {
+                self.running = Some(Running::Ours(Some(Task::start(&self.wake, move || child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)))));
+                shell::minimize(self.window as _);
+            }
+            Err(e) => {
+                let name = exe.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.say(texts::NOT_STARTED, &format!("{name}: {e}"));
+            }
+        }
+    }
+
+    /// The game ended (`code`: its exit status, when this launcher started it).
+    fn ended(&mut self, code: Option<i32>) {
+        self.running = None;
+        self.read_settings();
+        if let Some(code) = code {
+            // (This end is told here: its marker would tell the next start of a bad one.)
+            let _ = std::fs::remove_file(self.paths.running_marker());
+            if code != 0 {
+                let errors = newest_log(&self.paths.logs()).map(|d| last_errors(&d)).unwrap_or_default();
+                self.ask(Asked::OpenLogs, texts::GAME_ERROR, texts::game_error(code, &errors), texts::OPEN_LOGS);
+                if let Some((d, _)) = &mut self.dialog {
+                    d.cancel = Some(texts::CLOSE);
+                }
+            }
+            shell::bring_back(self.window as _);
+        }
+        // (The game may have changed a setting the shaders depend on.)
+        self.check_game();
+    }
+
+    fn open_logs(&mut self) {
+        match newest_log(&self.paths.logs()) {
+            Some(p) => shell::select_path(&p),
+            None => shell::open_path(&self.paths.logs()),
+        }
+    }
+
+    /// The window is asked to close: whether it may. During a preparation the player is asked.
+    pub fn may_close(&mut self) -> bool {
+        if self.preparing.is_none() || self.closing {
+            return true;
+        }
+        self.ask(Asked::Close, texts::CLOSE_TITLE, texts::CLOSE_TEXT.into(), texts::CLOSE);
+        false
+    }
+
+    /// Whether the preparation's processes have ended, for a window that waits to close.
+    pub fn closed(&self) -> bool {
+        self.closing && self.preparing.is_none()
+    }
+}
+
+/// Whether the card has DLSS Frame Generation: GeForce RTX 40 and 50.
+fn dlss_g_card(name: &str) -> bool {
+    name.split_once("RTX ").is_some_and(|(_, n)| matches!(n.as_bytes(), [b'4' | b'5', b'0', b'5'..=b'9', b'0', ..]))
+}
+
+/// The newest session's folder in the logs (they are named by their time).
+fn newest_log(logs: &Path) -> Option<PathBuf> {
+    let dated = |p: &PathBuf| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+    std::fs::read_dir(logs).ok()?.flatten().map(|e| e.path()).filter(dated).max()
+}
+
+/// The last error lines of a session's log (the time stamps left out).
+fn last_errors(dir: &Path) -> Vec<String> {
+    let Ok(b) = std::fs::read(dir.join("dsport.log")) else { return Vec::new() };
+    let t = String::from_utf8_lossy(&b);
+    let errs: Vec<String> = t.lines().filter_map(|l| l.split_once("] E: ").map(|(_, m)| m.chars().take(200).collect())).collect();
+    errs[errs.len().saturating_sub(3)..].to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_with_dlss_frame_generation() {
+        for n in ["NVIDIA GeForce RTX 5060 Ti", "NVIDIA GeForce RTX 4090", "NVIDIA GeForce RTX 4050 Laptop GPU"] {
+            assert!(dlss_g_card(n), "{n}");
+        }
+        for n in ["NVIDIA GeForce RTX 3080", "Quadro RTX 4000", "NVIDIA GeForce GTX 1080", "AMD Radeon RX 7900 XT"] {
+            assert!(!dlss_g_card(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_last_errors_of_the_newest_session() {
+        let d = std::env::temp_dir().join(format!("lone-shade-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for n in ["20261219-100000", "20261220-090000", "checks"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        let newest = newest_log(&d).unwrap();
+        assert!(newest.ends_with("20261220-090000"));
+        std::fs::write(newest.join("dsport.log"), "[1] I: a\n[2] E: one\n[3] E: two\n[4] E: three\n[5] E: four\n").unwrap();
+        assert_eq!(last_errors(&newest), ["two", "three", "four"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

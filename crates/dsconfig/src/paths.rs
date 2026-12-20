@@ -82,6 +82,13 @@ pub const GAME_EXE_DEV: &str = "dsport.exe";
 /// a launcher copied beside it starts it, the line's launcher tests.
 pub const GAME_EXE_NATIVE: &str = "dsnative.exe";
 pub const LAUNCHER_EXE: &str = "regaliant-launcher.exe";
+/// Lone Shade, the launcher the package ships (`crates/launcher-ui`).
+pub const LONE_SHADE_EXE: &str = "LoneShade.exe";
+
+/// The launcher beside the runtime in `dir`: Lone Shade, or the earlier one where only that is.
+pub fn launcher_exe_in(dir: &Path) -> &'static str {
+    if !dir.join(LONE_SHADE_EXE).is_file() && dir.join(LAUNCHER_EXE).is_file() { LAUNCHER_EXE } else { LONE_SHADE_EXE }
+}
 
 /// The runtime in the folder `dir` (the launcher's): `GAME_EXE`, or in a development build's
 /// output folder `GAME_EXE_DEV`.

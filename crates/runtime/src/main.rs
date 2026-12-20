@@ -522,9 +522,9 @@ fn parse_args() -> Config {
         Some(Err(e)) => {
             let dir = chosen.clone().unwrap_or_default();
             let what = if dsconfig::zar::is_archive_path(&dir) { "The game archive" } else { "The game folder" };
-            (dir.clone(), dir.join("decrypted"), dsconfig::zar::Source::Dir(dir.clone()), "decrypted".to_string(), Some(format!("{e}\n\n{what}: {}\nStart {} to choose another.", dir.display(), dsconfig::paths::LAUNCHER_EXE)))
+            (dir.clone(), dir.join("decrypted"), dsconfig::zar::Source::Dir(dir.clone()), "decrypted".to_string(), Some(format!("{e}\n\n{what}: {}\nStart {} to choose another.", dir.display(), dsconfig::paths::launcher_exe_in(&paths.exe_dir))))
         }
-        None => (PathBuf::new(), PathBuf::new(), dsconfig::zar::Source::Dir(PathBuf::new()), String::new(), Some(format!("The game folder is not set. Start {} and choose it.", dsconfig::paths::LAUNCHER_EXE))),
+        None => (PathBuf::new(), PathBuf::new(), dsconfig::zar::Source::Dir(PathBuf::new()), String::new(), Some(format!("The game folder is not set. Start {} and choose it.", dsconfig::paths::launcher_exe_in(&paths.exe_dir)))),
     };
     let game_unset = chosen.is_none();
     // (The launcher's quick checks log apart from the game's sessions: `Paths::check_logs`.)
@@ -3109,7 +3109,7 @@ This happens when other software takes that range. Restart the PC and try again.
         // The launcher opens, where choosing the folder is the first step, instead of an error
         // to click away (2026-11-19).
         if cfg.game_unset && !cfg.headless && cfg.paths.layout != dsconfig::paths::Layout::Dev {
-            let launcher = cfg.paths.exe_dir.join(dsconfig::paths::LAUNCHER_EXE);
+            let launcher = cfg.paths.exe_dir.join(dsconfig::paths::launcher_exe_in(&cfg.paths.exe_dir));
             if launcher.is_file() && std::process::Command::new(&launcher).current_dir(&cfg.paths.exe_dir).spawn().is_ok() {
                 info!("game files: no game folder chosen; the launcher opens");
                 log::flush();

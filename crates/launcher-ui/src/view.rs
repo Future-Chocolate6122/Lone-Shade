@@ -1,0 +1,93 @@
+//! What the window shows (`View`, made by the engine) and what the player asks of it (`Action`):
+//! the drawing knows nothing else of the game.
+
+/// The game folder, as the page shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Game {
+    /// None chosen.
+    None,
+    Checking,
+    /// Its version, and whether its executable is the one the port was tested with.
+    Ready { version: String, tested: bool },
+    Bad(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gpu {
+    Reading,
+    /// Its name and video memory.
+    Ready(String),
+    /// No Vulkan or no card with it.
+    Bad,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shaders {
+    /// No game yet, or the game's check has not answered.
+    Unknown,
+    Checking,
+    Ready,
+    /// Prepared when Play is pressed, and why.
+    Pending(&'static str),
+    /// Could not be prepared on this PC: the game makes them while it plays.
+    GivenUp,
+    Preparing { part: f32, minutes: Option<u64>, stopping: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct View {
+    /// The game's folder or archive, for its line.
+    pub folder: Option<String>,
+    pub game: Game,
+    pub gpu: Gpu,
+    pub shaders: Shaders,
+    pub frame_generation: bool,
+    pub full_textures: bool,
+    pub full_recommended: bool,
+    /// The game runs: it owns its settings file, and Play waits.
+    pub running: bool,
+    /// NVIDIA's files being downloaded: the part done.
+    pub download: Option<f32>,
+    /// The last thing to say in the bottom line, over the usual one.
+    pub note: Option<String>,
+    pub dialog: Option<Dialog>,
+}
+
+impl View {
+    /// Whether the folder and the settings can change now.
+    pub fn idle(&self) -> bool {
+        !self.running && self.download.is_none() && !matches!(self.shaders, Shaders::Preparing { .. })
+    }
+
+    /// Whether Play does something now.
+    pub fn can_play(&self) -> bool {
+        self.idle() && matches!(self.game, Game::Ready { .. })
+    }
+}
+
+/// A question or a message over the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dialog {
+    pub title: String,
+    pub text: String,
+    /// Web pages offered in it: their names and addresses.
+    pub links: Vec<(String, &'static str)>,
+    pub accept: &'static str,
+    /// None: a message with one button.
+    pub cancel: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    ChooseFolder,
+    Play,
+    StopPreparing,
+    /// Prepare the shaders again after it could not be done.
+    PrepareAgain,
+    FrameGeneration(bool),
+    FullTextures(bool),
+    OpenLogs,
+    /// The open dialog's answer.
+    Answer(bool),
+    OpenLink(&'static str),
+}

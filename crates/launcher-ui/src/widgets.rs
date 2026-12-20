@@ -117,6 +117,7 @@ pub fn button(ui: &mut Ui, label: &str, size: Vec2, kind: Kind, enabled: bool) -
         Kind::Main if enabled => (if over { EMBER_HOVER } else { EMBER }, Color32::TRANSPARENT, BG, title(20.0)),
         Kind::Main => (CARD, EDGE, CONTROL_EDGE, title(20.0)),
         Kind::Accept => (ACTIVE, if over { SOUL } else { Color32::TRANSPARENT }, TEXT, text(14.5)),
+        Kind::Plain if !enabled => (CARD, EDGE, CONTROL_EDGE, text(14.5)),
         Kind::Plain => (if over { CARD_HOVER } else { CARD }, CONTROL_EDGE, TEXT, text(14.5)),
     };
     let p = ui.painter();
@@ -189,7 +190,15 @@ pub fn check_line(ui: &mut Ui, what: Icon, colour: Color32, label: &str, state: 
     let p = ui.painter();
     icon(p, pos2(rect.left() + 10.0, rect.center().y), what, colour);
     p.text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, label, text(14.5), TEXT_2);
-    p.text(pos2(rect.left() + 170.0, rect.center().y), Align2::LEFT_CENTER, state, text(14.5), if colour == ERROR { ERROR } else { TEXT });
+    // (A long one, such as what a folder lacks, is cut at the card's edge and whole in its hint.)
+    let mut job = egui::text::LayoutJob::simple_singleline(state.to_owned(), text(14.5), if colour == ERROR { ERROR } else { TEXT });
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 170.0);
+    let g = p.layout_job(job);
+    let cut = g.elided;
+    p.galley(pos2(rect.left() + 170.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+    if cut {
+        r.on_hover_text(state);
+    }
 }
 
 pub fn progress(ui: &mut Ui, width: f32, part: f32) {

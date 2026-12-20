@@ -97,3 +97,54 @@ pub fn short(p: &std::path::Path, max: usize) -> String {
     let tail = max - head - 3;
     format!("{}...{}", c[..head].iter().collect::<String>(), c[c.len() - tail..].iter().collect::<String>())
 }
+
+/// `pick_folder` from a thread that has no window (it starts COM for itself).
+pub fn pick_folder_apart(parent: HWND, title: &str) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let p = pick_folder(parent, title);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        p
+    }
+}
+
+/// Minimizes the window (the game starts).
+pub fn minimize(window: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_MINIMIZE, ShowWindow};
+    unsafe { ShowWindow(window, SW_MINIMIZE) };
+}
+
+/// Shows the window again if it was minimized, in front.
+pub fn bring_back(window: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+}
+
+/// A window titled `title`, if there is one.
+pub fn find_window(title: &str) -> Option<HWND> {
+    let w = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(std::ptr::null(), wide(title).as_ptr()) };
+    (!w.is_null()).then_some(w)
+}
+
+/// An error box, for a program that has no window yet.
+pub fn error_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), MB_ICONERROR) };
+}
+
+/// Whether this is the first program to take `name` in this Windows session; it holds it until
+/// it ends.
+pub fn first_instance(name: &str) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, wide(&format!("Local\\{name}")).as_ptr()) };
+    h.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
+}
