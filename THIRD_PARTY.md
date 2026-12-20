@@ -18,6 +18,7 @@ Zlib, 0BSD, CC0).
 | serde_json | reading the game's `param.json` | MIT OR Apache-2.0 |
 | mimalloc / libmimalloc-sys | the memory allocator (libmimalloc-sys builds Microsoft's mimalloc C sources bundled in it) | MIT |
 | zstd / zstd-safe / zstd-sys | the game read from a `.zar` archive and the launcher's Compress (zstd-sys builds Meta's zstd C sources bundled in it) | BSD-3-Clause (zstd-sys: BSD-3-Clause AND BSD-2-Clause; the zstd library: BSD-3-Clause) |
+| eframe / egui | the new launcher's window (`crates/launcher-ui`; not in the player package yet) | MIT OR Apache-2.0 |
 | cc (build dependency) | compiles the vendored C sources below and mimalloc | MIT OR Apache-2.0 |
 
 Their dependencies are MIT and/or Apache-2.0, except libloading (ISC, used by ash to load
@@ -31,6 +32,7 @@ Their dependencies are MIT and/or Apache-2.0, except libloading (ISC, used by as
 | minimp3 (lieff) | `third_party/minimp3/minimp3.h` | MP3 audio decoding | CC0-1.0 (`third_party/minimp3/LICENSE`) |
 | Mesa addrlib's gfx10 swizzle patterns and layout logic (Advanced Micro Devices, Inc.) | `crates/runtime/src/gpu/swizzle_tables.rs` (tables generated from `gfx10SwizzlePattern.h`), `crates/runtime/src/gpu/tiling.rs` (a re-implementation) | the GPU's texture and surface layouts | MIT |
 | The earlier native port by the same author | much of `crates/runtime`, `crates/sce-elf` and `crates/rdna` derives from it | the loader, system library layers and shader translator | MIT ("Copyright (c) 2026 SulphurS16 and the Bloodborne native port contributors") |
+| Cinzel Bold and Inter (The Cinzel Project Authors, The Inter Project Authors) | `crates/launcher-ui/fonts` | the new launcher's fonts | SIL Open Font License 1.1 (`Cinzel-OFL.txt`, `Inter-OFL.txt`) |
 | License texts of crates that ship none | `third_party/licenses` | read by `scripts/notices.py` | iced-x86: MIT (its repository's text), rspirv and spirv: Apache-2.0 (the license text) |
 
 ## In the programs built from this repository

@@ -1,0 +1,18 @@
+[package]
+name = "launcher-ui"
+version.workspace = true
+description = "Regaliant's new launcher (a mockup so far): the game folder, Frame Generation, the textures, Play"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "regaliant-launcher-ui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "accesskit"] }
+# The screenshots (`--shots`); eframe already builds it for its icons.
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
