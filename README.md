@@ -12,8 +12,6 @@ Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emul
 > la comunidad (60/90 FPS o sin límite, resolución, efectos) hace falta la versión 1.09; las demás funcionan a
 > 30 FPS. Este proyecto no está afiliado a Sony Interactive Entertainment ni a FromSoftware.
 
-> **Necesitas tu propia copia del juego.** Aquí no hay archivos del juego, ni claves, ni nada que descifre. No pidas ni compartas enlaces para descargarlo.
-
 ## Descargar
 
 Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versión>.zip`.
