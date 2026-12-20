@@ -2,6 +2,8 @@
 
 [Back to the main page](../README.md)
 
+The issue numbers are those of [Regaliant](https://github.com/SulphurS16/Regaliant/issues), the original project.
+
 - The frame rate is below 60 in the busiest places: about 35 to 45 fps at 1440p on the tested PC.
 - In a window on a 144 or 165 Hz screen the game shows an even 48 or 55 fps. Borderless or fullscreen with G-SYNC or FreeSync, or a 120 Hz screen, gives 60 ([more](settings.md#frame-rate-and-refresh-rate)).
 - A level's first arrival and some effects the first time they show can still pause briefly. On a slower PC the shader preparation takes longer than 20 minutes, and the launcher says how long.

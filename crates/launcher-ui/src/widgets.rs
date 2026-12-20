@@ -8,6 +8,8 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, FontId, Marg
 pub enum Icon {
     Play,
     Sliders,
+    /// A page of text.
+    Lines,
     Check,
     Info,
     Cross,
@@ -31,6 +33,12 @@ pub fn icon(p: &Painter, c: Pos2, what: Icon, colour: Color32) {
                 line(&[(-8.0, y), (knob - 2.4, y)]);
                 line(&[(knob + 2.4, y), (8.0, y)]);
                 p.circle_stroke(at(knob, y), 2.2, s);
+            }
+        }
+        Icon::Lines => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(13.0, 16.0)), CornerRadius::same(2), s, StrokeKind::Middle);
+            for y in [-3.5, 0.0, 3.5] {
+                line(&[(-3.5, y), (3.5, y)]);
             }
         }
         Icon::Check => line(&[(-6.0, 0.5), (-2.0, 4.5), (6.5, -4.5)]),

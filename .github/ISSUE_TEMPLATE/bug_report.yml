@@ -21,9 +21,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Regaliant version
-      description: Shown in the launcher's title bar.
-      placeholder: "0.1.0"
+      label: Lone Shade version
+      description: Shown under the launcher's name.
+      placeholder: "0.4.0"
     validations:
       required: true
   - type: textarea
@@ -41,7 +41,7 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: In the launcher, click Open logs (the newest session's folder is selected), zip that folder and drag the zip here.
+      description: In the launcher, click Ver registros (the newest session's folder is selected), zip that folder and drag the zip here.
   - type: markdown
     attributes:
       value: Please don't share game files, keys, decrypted files or download links.

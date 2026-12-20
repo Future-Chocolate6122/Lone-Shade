@@ -1,5 +1,5 @@
 r"""Writes THIRD_PARTY_NOTICES.txt: the license notices of the third-party code compiled into
-regaliant.exe and regaliant-launcher.exe (this project's own code: LICENSE).
+regaliant.exe and LoneShade.exe (this project's own code: LICENSE).
 
     python -I scripts\notices.py
 
@@ -23,9 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'THIRD_PARTY_NOTICES.txt'
 TARGET = 'x86_64-pc-windows-msvc'
-PROGRAMS = ('dsport', 'launcher')
+PROGRAMS = ('dsport', 'launcher-ui')
 # Where a crate offers several licenses, the first of these it offers is used.
-PREFERENCE = ('MIT', 'ISC', 'Zlib', '0BSD', 'Apache-2.0', 'BSD-3-Clause')
+PREFERENCE = ('MIT', 'ISC', 'Zlib', '0BSD', 'Apache-2.0', 'BSD-3-Clause', 'BSL-1.0', 'Unicode-3.0', 'CC0-1.0')
 EXT = r'(\.(md|txt))?'
 LICENSE_FILES = {
     'MIT': [rf'licen[cs]e[-_.]?mit{EXT}', rf'mit[-_.]licen[cs]e{EXT}'],
@@ -34,12 +34,19 @@ LICENSE_FILES = {
     '0BSD': [rf'licen[cs]e[-_.]?0bsd{EXT}'],
     'Apache-2.0': [rf'licen[cs]e[-_.]?apache(-2\.0)?{EXT}'],
     'BSD-3-Clause': [rf'licen[cs]e[-_.]?bsd[-_.]?3[-_.]?clause{EXT}'],
+    'BSL-1.0': [rf'licen[cs]e[-_.]?(bsl|boost){EXT}'],
+    'Unicode-3.0': [rf'licen[cs]e[-_.]?unicode{EXT}'],
+    'CC0-1.0': [rf'licen[cs]e[-_.]?cc0{EXT}'],
 }
 # Crates whose license expression joins licenses that all apply: the expression decided on and
 # the crate's files that carry them, all included (a new expression fails, to be decided again).
 BY_HAND = {
     # (Its own code BSD-3-Clause; the zstd sources' legacy decoders BSD-2-Clause.)
     'zstd-sys': ('BSD-3-Clause AND BSD-2-Clause', ['LICENSE', 'LICENSE.BSD-2-Clause']),
+    # (winit's Apache-2.0 and, for a few float functions, libm's MIT.)
+    'dpi': ('Apache-2.0 AND MIT', ['LICENSE', 'LICENSE-LIBM-MIT']),
+    # (MIT chosen; its tables are Unicode data.)
+    'unicode-ident': ('(MIT OR Apache-2.0) AND Unicode-3.0', ['LICENSE-MIT', 'LICENSE-UNICODE']),
 }
 # Accepted as well when the crate has a single license.
 SINGLE_FILES = [rf'licen[cs]e{EXT}', rf'copying{EXT}']
@@ -54,6 +61,16 @@ UPSTREAM_TEXTS = {
     'rspirv': ('Apache-2.0', 'third_party/licenses/Apache-2.0.txt'),
     'spirv': ('Apache-2.0', 'third_party/licenses/Apache-2.0.txt'),
     'spirv-tools-sys': ('Apache-2.0', 'third_party/licenses/Apache-2.0.txt'),
+    # (The launcher's window: each from its repository; AccessKit's with Chromium's notice, which
+    # parts of it derive from.)
+    **{k: ('MIT', 'third_party/licenses/egui.txt') for k in ('ecolor', 'eframe', 'egui', 'egui-wgpu', 'egui-winit', 'emath', 'epaint')},
+    **{k: ('MIT', 'third_party/licenses/accesskit.txt') for k in ('accesskit', 'accesskit_consumer', 'accesskit_windows')},
+    'accesskit_winit': ('Apache-2.0', 'third_party/licenses/Apache-2.0.txt'),
+    **{k: ('MIT', 'third_party/licenses/wgpu.txt') for k in ('naga', 'wgpu-core-deps-windows-linux-android')},
+    'profiling': ('MIT', 'third_party/licenses/profiling.txt'),
+    **{k: ('MIT', 'third_party/licenses/zune-image.txt') for k in ('zune-core', 'zune-jpeg')},
+    'clipboard-win': ('BSL-1.0', 'third_party/licenses/clipboard-win.txt'),
+    'hexf-parse': ('CC0-1.0', 'third_party/minimp3/LICENSE'),
 }
 WIDTH = 78
 
@@ -249,11 +266,11 @@ def rust_std_section():
 
 
 INTRO = """\
-Third-party notices: regaliant.exe and regaliant-launcher.exe
-=============================================================
+Third-party notices: LoneShade.exe and regaliant.exe
+====================================================
 
-Regaliant, an unofficial PC port of Demon's Souls, is free software under the GNU General Public
-License, version 3 or (at your option) any later version (LICENSE). Besides its own code,
+Lone Shade, an unofficial PC port of Demon's Souls based on Regaliant, is free software under
+the GNU General Public License, version 3 or (at your option) any later version (LICENSE). Besides its own code,
 the two programs contain the third-party code below, used under the licenses shown, all of
 which allow it in a program under the GPL version 3. Where a component offers a choice of
 licenses, the one used is named.
@@ -288,6 +305,8 @@ def main():
         ('SPIR-V headers (built by spirv-tools-sys with SPIRV-Tools): the renderer\'s shader checks', spirv_headers_notice(meta)),
         ('LibAtrac9 (third_party/libatrac9): ATRAC9 decoding', read(ROOT / 'third_party/libatrac9/LICENSE')),
         ('minimp3 (third_party/minimp3): MP3 decoding (CC0, no notice required)', read(ROOT / 'third_party/minimp3/LICENSE')),
+        ('Cinzel (crates/launcher-ui/fonts): the launcher\'s titles (SIL Open Font License 1.1)', read(ROOT / 'crates/launcher-ui/fonts/Cinzel-OFL.txt')),
+        ('Inter (crates/launcher-ui/fonts): the launcher\'s text (SIL Open Font License 1.1)', read(ROOT / 'crates/launcher-ui/fonts/Inter-OFL.txt')),
         ('Mesa addrlib: the gfx10 surface layout tables and logic (crates/runtime/src/gpu/swizzle_tables.rs, tiling.rs)',
          'Copyright (C) 2007-2024 Advanced Micro Devices, Inc. All rights reserved.\n\n' + MIT_TEXT),
         ('The earlier native port much of crates/runtime, crates/sce-elf and crates/rdna derives from',

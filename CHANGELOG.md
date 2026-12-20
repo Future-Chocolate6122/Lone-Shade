@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
+## 0.4.0
+
+- The project is now called Lone Shade, a modified version of Regaliant 0.2.3. Settings and saves stay where they were.
+- A new launcher, LoneShade.exe, in Spanish: the game folder, Frame Generation, the textures and Play. The earlier
+  launcher is no longer in the package.
 - NVIDIA cards: the game's shaders run faster (fog, lighting, ambient light and every draw): about
   3 fps more in 1-1 on an RTX 5060 Ti. The shaders are prepared again once after the update.
 - Frame Generation works on 8 GB cards: the game no longer closes while a level loads with DLSS Frame

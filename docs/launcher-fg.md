@@ -3,6 +3,9 @@
 Para el chat que haga la interfaz. El diseño lo decide el usuario: preguntarle antes de programar.
 Nada de esto está hecho en el launcher todavía.
 
+> Hecho en la 0.4.0 (`crates/launcher-ui`, `crates/launcher-core`). El punto 3 está confirmado: la clave cambia con FG y el
+> launcher nuevo la vuelve a pedir. Se conserva como antecedente.
+
 ## Qué hay
 
 - Launcher: `crates/launcher` (Win32 nativo, textos en inglés). Página **Display** en `src/display.rs`:

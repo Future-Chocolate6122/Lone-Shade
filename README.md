@@ -1,79 +1,71 @@
-<p align="center"><img src="assets/regaliant-logo.png" alt="Regaliant" width="560"></p>
+# Lone Shade
 
-<p align="center">
-  <a href="https://discord.gg/rSr5JhxxtZ"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord" height="48"></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/SulphurS16/Regaliant/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20release-2EA043?style=for-the-badge&logo=github&logoColor=white" alt="Download the latest release" height="48"></a>
-</p>
+**Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
 
-<p align="center"><b><a href="https://discord.gg/rSr5JhxxtZ">Join the Discord</a></b> for news, help and more ports. <b><a href="https://github.com/SulphurS16/Regaliant/releases/latest">Download the latest release</a></b> to play.</p>
+![Launcher de Lone Shade](docs/images/launcher-jugar.png)
 
-Regaliant is an unofficial PC port of Demon's Souls (PS5) for Windows. It runs the game's own PS5 program from your copy of the game, with no CPU emulation. The PS5's system libraries are reimplemented for Windows, and the native renderer, made for PC graphics cards, draws the game with Vulkan.
+Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
 
-**You need your own copy of the game.** Regaliant contains no game data, no game code and no keys, and it decrypts nothing. It needs Demon's Souls for PS5 (PPSA01341, or the US release PPSA01342) at version 01.007.000, with its executable and two libraries decrypted. See the [install guide](docs/install.md).
+> **Necesitas tu propia copia del juego.** Aquí no hay archivos del juego, ni claves, ni nada que descifre. No pidas ni compartas enlaces para descargarlo.
 
-Not affiliated with, endorsed or sponsored by Sony Interactive Entertainment, Bluepoint Games, FromSoftware or any other rights holder. Demon's Souls is a trademark of Sony Interactive Entertainment.
+## Descargar
 
-This is an early version. Since 0.2.0 the native renderer draws the game. It works from what the game already knows about each frame instead of translating the PS5's graphics commands one by one.
+Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versión>.zip`.
 
-## Features
+## Qué necesitas
 
-- No CPU emulation: the game's own x86-64 code runs directly on your processor.
-- A PC tab in the game's own SETTINGS screen. Most settings take effect at once.
-- Windowed, borderless or exclusive fullscreen with a choice of monitor, resolution and refresh rate.
-- 16:9, 16:10, 21:9 and 32:9 without stretching. A wider screen shows more to the sides, and the HUD can stay in a 16:9 or 21:9 area.
-- HDR output through the game's own HDR mode.
-- NVIDIA DLSS, AMD FSR and Intel XeSS, fed the game's own motion vectors and jitter: upscaling to your screen's resolution (Quality, Balanced, Performance, Ultra Performance) or anti-aliasing at it (Native AA). DLSS needs NVIDIA's DLSS file, which the launcher can download for you.
-- Frame generation: DLSS Frame Generation on RTX 40 and RTX 50 cards (3x and 4x on RTX 50), and FSR Frame Generation on other cards.
-- Every language of the game's releases, Thai, Korean and Chinese included.
-- Render scale, sharpening, quality presets, geometry detail, texture detail, shadow distance, texture filtering, bloom and vignette.
-- A frame rate limit of 30, 60 or uncapped. The game keeps its normal speed at any frame rate.
-- A performance overlay with the frame rate, its 1% and 0.1% lows, the frames frame generation adds, and the CPU, GPU and memory use.
-- Even frame pacing at any refresh rate, with G-SYNC and FreeSync.
-- Keyboard and mouse with raw mouse look, a mouse pointer in menus and prompts for the keys you bound. Every key can be changed in the game.
-- Xbox and PlayStation controllers with their own button prompts. A DualSense works directly over USB or Bluetooth, without Steam Input.
-- 5.1 and 7.1 sound, and headphone output of the game's 3D sound, also through Windows Sonic or Dolby Atmos for Headphones.
-- Trophies as achievements with a pop-up and a list.
-- A launcher that checks your game files, sets the display before the game starts, prepares the shaders ahead from the game's files (once, about 20 minutes on a fast PC, longer on others), backs up, restores and imports saves, offers a safe mode, and updates Regaliant when you choose.
-- The game can also be one .zar archive, about two thirds of the folder's size and read in place. The launcher makes one from your game folder ([what you trade](docs/install.md#save-disk-space-with-a-zar-archive)).
+- Windows 10 u 11 de 64 bits, actualizado.
+- Una tarjeta gráfica con Vulkan 1.3 y 6 GB de memoria o más.
+- Un procesador con AVX2: AMD Ryzen, o Intel desde 2013.
+- 32 GB de RAM recomendados.
+- Unos 5 GB libres para los shaders, además del juego.
+- Demon's Souls de PS5 (PPSA01341 o PPSA01342), versión 01.007.000, en una carpeta y con su ejecutable y sus bibliotecas descifrados. Los detalles están en la [guía de instalación](docs/install.md).
 
-## Performance
+## Cómo se usa
 
-On the main test PC (Ryzen 9 5900X, RTX 4090) at 1440p with the default settings, the game runs at 45 to 60 fps in most places and 35 to 45 in the busiest ones. Frame generation nearly doubles the frames shown. The processor's single-core speed matters most.
+1. Descomprime el zip en una carpeta, por ejemplo `C:\Juegos\LoneShade`.
+2. Abre `LoneShade.exe`. Si Windows muestra un aviso, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
+3. Pulsa **Elegir...** y selecciona la carpeta del juego.
+4. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 20 minutos o más según el PC. Después el juego se abre directamente.
 
-Shader preparation happens once. The first time you press Play, the launcher compiles the game's shaders from its files: about 20 minutes on a fast PC, longer on others. After that the game starts right away. After a graphics driver update the launcher compiles them again.
+## Opciones del launcher
 
-## Known issues
+![Ajustes gráficos](docs/images/launcher-graficos.png)
 
-- In a window on a 144 or 165 Hz screen the game shows an even 48 or 55 fps. Borderless or fullscreen with G-SYNC or FreeSync, or a 120 Hz screen, gives 60 ([more](docs/settings.md#frame-rate-and-refresh-rate)).
-- A level's first arrival and some first effects can still pause briefly.
-- Sometimes fog turns the distance or the whole screen black, white, green or blue. Restarting the game clears it.
-- A full playthrough has not been tested.
-- AMD and Intel graphics cards and HDR screens have not been tested with the native renderer. PCs with 16 GB of memory and 6 or 8 GB cards were simulated on the test PC.
-- Online features are not available. The game plays offline.
+- **Frame Generation:** muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes. En las RTX 40 y 50 usa los archivos de NVIDIA, que el launcher descarga si aceptas su licencia. En las demás usa FSR.
+- **Texturas** (en Ajustes avanzados): *Reducidas* para tarjetas de 6 a 10 GB y *Completas* para las de 12 GB o más. El launcher marca la recomendada para la tuya.
 
-See [all known issues](docs/known-issues.md). Found a bug? Here is [how to report a bug](docs/report-a-bug.md).
+El resto de opciones está dentro del juego, en **SETTINGS > PC**: resolución, DLSS, FSR, XeSS, límite de fps, controles y más.
 
-## Roadmap
+## Qué cambia respecto a Regaliant 0.2.3
 
-Goals, roughly in order. They are aims, not promises or dates.
+- Launcher nuevo, en español y con lo justo.
+- Más fps. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti de 8 GB), de unos 40 a unos 52 fps caminando por el nivel 1-1.
+- En tarjetas de 8 GB, menos tirones y sin caídas fuertes de fps por falta de memoria de vídeo.
+- Frame Generation de DLSS funciona en tarjetas de 8 GB.
 
-- A steady 60 fps everywhere, the busiest places included, then higher frame rates for high-refresh screens.
-- Shorter shader preparation, then none. Shaders get compiled in the background while you play, without stutter.
-- A native Linux build, once the Windows version runs stable. Until then, Linux, Proton and the Steam Deck are not supported.
-- Mod support: a mods folder whose files the game loads in place of its own, so mods never change your game files.
-- Online play: messages, bloodstains, co-op and invasions through a community server. This is the biggest goal and the furthest off.
+La lista completa está en el [registro de cambios](CHANGELOG.md).
 
-## More
+## Problemas conocidos
 
-- [Install, update and uninstall](docs/install.md)
-- [Controls](docs/controls.md)
-- [Settings and saves](docs/settings.md)
-- [System requirements](docs/requirements.md)
-- [How it works](docs/how-it-works.md)
-- [Building from source](docs/building.md)
-- [License](docs/license.md)
+- Los 60 fps no son estables en las zonas más cargadas.
+- A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
+- No se ha probado una partida completa.
+- No se ha probado en tarjetas AMD ni Intel.
+- No hay juego en línea.
 
-Regaliant is free software under the GNU General Public License version 3 or later, with an additional permission for DLSS and XeSS. See [License](docs/license.md).
+Hay más en la [lista completa](docs/known-issues.md) (en inglés). Si encuentras un fallo nuevo, mira [cómo informar](docs/report-a-bug.md). Los fallos de Lone Shade van en este repositorio, no en el de Regaliant.
 
-Please don't share game files, keys, decrypted files or download links in this project's issues or on the Discord.
+## Documentación
+
+- [Instalar, actualizar y desinstalar](docs/install.md)
+- [Compilar el proyecto](docs/building.md)
+- En inglés, de Regaliant: [controles](docs/controls.md), [ajustes](docs/settings.md), [requisitos](docs/requirements.md) y [cómo funciona](docs/how-it-works.md)
+
+## Créditos y licencia
+
+El mérito del port es de **SulphurS16** y de quienes han contribuido a Regaliant. Todas las personas y proyectos, con sus licencias, están en [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+Lone Shade es software libre bajo la [GNU GPL versión 3](LICENSE) o posterior, con un permiso adicional para DLSS y XeSS ([detalles](docs/license.md)).
+
+Este proyecto no está afiliado a Sony Interactive Entertainment, Bluepoint Games ni FromSoftware, ni cuenta con su aprobación. Tampoco tiene relación con Lone Hunter. Demon's Souls es una marca de Sony Interactive Entertainment.

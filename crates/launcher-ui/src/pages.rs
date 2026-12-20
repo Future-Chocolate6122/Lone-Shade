@@ -22,7 +22,7 @@ pub struct Place {
 
 pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, banner: &egui::TextureHandle) -> Vec<Action> {
     let mut acts = Vec::new();
-    side_bar(ctx, at);
+    side_bar(ctx, at, &mut acts);
     bottom_bar(ctx, v, &mut acts);
     egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
         header(ui, v, at.page, banner);
@@ -42,7 +42,7 @@ pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, banner: &egui::Textur
     acts
 }
 
-fn side_bar(ctx: &egui::Context, at: &mut Place) {
+fn side_bar(ctx: &egui::Context, at: &mut Place, acts: &mut Vec<Action>) {
     let frame = egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(14, 20));
     let panel = egui::SidePanel::left("side").exact_width(236.0).resizable(false).show_separator_line(false).frame(frame).show(ctx, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -59,6 +59,11 @@ fn side_bar(ctx: &egui::Context, at: &mut Place) {
                 at.page = page;
             }
         }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            if widgets::nav(ui, Icon::Lines, texts::OPEN_LOGS, false).clicked() {
+                acts.push(Action::OpenLogs);
+            }
+        });
     });
     let r = panel.response.rect;
     edge_line(ctx, [r.right_top(), r.right_bottom()]);

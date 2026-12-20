@@ -3,6 +3,9 @@
 [Back to the main page](../README.md)
 
 Copyright (C) 2026 SulphurS16 and the Regaliant contributors.
+Copyright (C) 2026 Future-Chocolate6122 (the changes that make Lone Shade).
+
+Lone Shade is a modified version of [Regaliant](https://github.com/SulphurS16/Regaliant) 0.2.3, changed since December 2026: see the [changelog](../CHANGELOG.md) and the repository's history. It is not the original, and its faults are not the original authors'. [CONTRIBUTORS.md](../CONTRIBUTORS.md) lists who made each part and under which license.
 
 The port is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (SPDX: GPL-3.0-or-later, with the additional permission below). It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](../LICENSE) for the full text.
 

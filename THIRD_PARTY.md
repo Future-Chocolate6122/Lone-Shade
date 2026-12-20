@@ -3,7 +3,7 @@
 The port's own code is licensed under the GNU General Public License, version 3 or (at your
 option) any later version ([LICENSE](LICENSE)). The components below keep their own licenses,
 all of which allow their use in a program under the GPL version 3 (MIT, Apache-2.0, ISC, BSD,
-Zlib, 0BSD, CC0).
+Zlib, 0BSD, BSL-1.0, Unicode-3.0, CC0, OFL-1.1). Who made the port itself: [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## Rust crates (fetched by Cargo, not included; versions pinned in `Cargo.lock`)
 
@@ -14,15 +14,16 @@ Zlib, 0BSD, CC0).
 | parking_lot | synchronization primitives | MIT OR Apache-2.0 |
 | ash | Vulkan bindings (loads `vulkan-1.dll` at run time) | MIT OR Apache-2.0 |
 | rspirv / spirv | SPIR-V module construction in the shader translator (`crates/rdna`) | Apache-2.0 |
-| miniz_oxide / adler2 | zlib for screenshots and the launcher's pictures | MIT OR Zlib OR Apache-2.0 / 0BSD OR MIT OR Apache-2.0 |
+| miniz_oxide / adler2 | zlib for screenshots and the earlier launcher's pictures | MIT OR Zlib OR Apache-2.0 / 0BSD OR MIT OR Apache-2.0 |
 | serde_json | reading the game's `param.json` | MIT OR Apache-2.0 |
 | mimalloc / libmimalloc-sys | the memory allocator (libmimalloc-sys builds Microsoft's mimalloc C sources bundled in it) | MIT |
 | zstd / zstd-safe / zstd-sys | the game read from a `.zar` archive and the launcher's Compress (zstd-sys builds Meta's zstd C sources bundled in it) | BSD-3-Clause (zstd-sys: BSD-3-Clause AND BSD-2-Clause; the zstd library: BSD-3-Clause) |
-| eframe / egui | the new launcher's window (`crates/launcher-ui`; not in the player package yet) | MIT OR Apache-2.0 |
+| eframe / egui / wgpu | the launcher's window (`crates/launcher-ui`), drawn with DirectX 12 | MIT OR Apache-2.0 |
+| image | the launcher's banner and icon | MIT OR Apache-2.0 |
 | cc (build dependency) | compiles the vendored C sources below and mimalloc | MIT OR Apache-2.0 |
 
-Their dependencies are MIT and/or Apache-2.0, except libloading (ISC, used by ash to load
-`vulkan-1.dll`).
+Their dependencies are MIT, Apache-2.0, Zlib, ISC, BSD, BSL-1.0, CC0-1.0 or Unicode-3.0, each named with its
+text in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ## In this repository
 
@@ -32,16 +33,15 @@ Their dependencies are MIT and/or Apache-2.0, except libloading (ISC, used by as
 | minimp3 (lieff) | `third_party/minimp3/minimp3.h` | MP3 audio decoding | CC0-1.0 (`third_party/minimp3/LICENSE`) |
 | Mesa addrlib's gfx10 swizzle patterns and layout logic (Advanced Micro Devices, Inc.) | `crates/runtime/src/gpu/swizzle_tables.rs` (tables generated from `gfx10SwizzlePattern.h`), `crates/runtime/src/gpu/tiling.rs` (a re-implementation) | the GPU's texture and surface layouts | MIT |
 | The earlier native port by the same author | much of `crates/runtime`, `crates/sce-elf` and `crates/rdna` derives from it | the loader, system library layers and shader translator | MIT ("Copyright (c) 2026 SulphurS16 and the Bloodborne native port contributors") |
-| Cinzel Bold and Inter (The Cinzel Project Authors, The Inter Project Authors) | `crates/launcher-ui/fonts` | the new launcher's fonts | SIL Open Font License 1.1 (`Cinzel-OFL.txt`, `Inter-OFL.txt`) |
+| Cinzel Bold and Inter (The Cinzel Project Authors, The Inter Project Authors) | `crates/launcher-ui/fonts` | the launcher's fonts | SIL Open Font License 1.1 (`Cinzel-OFL.txt`, `Inter-OFL.txt`) |
 | License texts of crates that ship none | `third_party/licenses` | read by `scripts/notices.py` | iced-x86: MIT (its repository's text), rspirv and spirv: Apache-2.0 (the license text) |
 
 ## In the programs built from this repository
 
-`regaliant.exe` and `regaliant-launcher.exe` contain the Rust standard library (MIT OR
+`regaliant.exe` and `LoneShade.exe` contain the Rust standard library (MIT OR
 Apache-2.0), the crates and components above and the Microsoft C runtime (linked statically).
-Their notices are in `THIRD_PARTY_NOTICES.txt` (made by `scripts/notices.py`), and the player
-package's `README.txt` carries them after the player instructions, followed by the text of the
-GPL.
+Their notices are in `THIRD_PARTY_NOTICES.txt` (made by `scripts/notices.py`), which the player
+package carries beside the text of the GPL (`LICENSE.txt`).
 
 ## Shipped beside the programs (the player package's `upscalers` folder)
 

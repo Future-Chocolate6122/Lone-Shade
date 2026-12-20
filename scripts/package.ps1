@@ -1,10 +1,12 @@
 # Builds the player package:
-#   dist\Regaliant-<version>\     regaliant.exe, regaliant-launcher.exe, README.txt, upscalers\
-#   dist\Regaliant-<version>.zip  (the same files, no top folder)
+#   dist\LoneShade-<version>\     LoneShade.exe, regaliant.exe, README.txt, LICENSE.txt,
+#                                 CONTRIBUTORS.txt, THIRD_PARTY_NOTICES.txt, upscalers\
+#   dist\LoneShade-<version>.zip  (the same files, no top folder)
 # (regaliant.exe is the runtime the build names dsport.exe.)
-# README.txt is the player README (with the port's copyright and license notice), then the
-# third-party notices of the two programs (THIRD_PARTY_NOTICES.txt, made by scripts\notices.py
-# from what was just built), then the text of the port's license, the GNU GPL version 3.
+# README.txt is the player README (with the port's copyright and license notice), LICENSE.txt the
+# text of the port's license, the GNU GPL version 3, CONTRIBUTORS.txt who made each part, and
+# THIRD_PARTY_NOTICES.txt the two programs' third-party notices (made by scripts\notices.py from
+# what was just built).
 # The programs are built with the dist profile (LTO, line tables in a PDB), a static C runtime,
 # and the paths of the machine that builds them remapped; the package is refused if one of those
 # paths, the user profile or the user name is still found in them. The PDBs stay here with the
@@ -53,12 +55,12 @@ if (-not $NoBuild) {
       }
       Write-Host "PGO: the profile names this build's functions ($got)"
       $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
-      & $cargo build --profile dist --locked --target $target -p launcher 2>&1 | ForEach-Object { "$_" }
+      & $cargo build --profile dist --locked --target $target -p launcher-ui 2>&1 | ForEach-Object { "$_" }
       $code = $LASTEXITCODE
     }
   } else {
     $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
-    & $cargo build --profile dist --locked --target $target -p dsport -p launcher 2>&1 | ForEach-Object { "$_" }
+    & $cargo build --profile dist --locked --target $target -p dsport -p launcher-ui 2>&1 | ForEach-Object { "$_" }
     $code = $LASTEXITCODE
   }
   Pop-Location
@@ -69,7 +71,7 @@ if (-not $NoBuild) {
   if ($LASTEXITCODE -ne 0) { Write-Host "notices failed"; exit 1 }
 }
 $bin = Join-Path $root "target\$target\dist"
-$name = "Regaliant-$ver"
+$name = "LoneShade-$ver"
 $dist = Join-Path $root 'dist'
 $final = Join-Path $dist $name
 # (Built in a fresh staging folder, then swapped in: a launcher still running from the previous
@@ -78,7 +80,7 @@ $out = Join-Path $dist ".stage-$name"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out -ErrorAction Stop }
 New-Item -ItemType Directory -Force $out | Out-Null
 # Shipped name = built name.
-$programs = [ordered]@{ 'regaliant.exe' = 'dsport.exe'; 'regaliant-launcher.exe' = 'regaliant-launcher.exe' }
+$programs = [ordered]@{ 'regaliant.exe' = 'dsport.exe'; 'LoneShade.exe' = 'LoneShade.exe' }
 foreach ($f in $programs.Keys) {
   $src = Join-Path $bin $programs[$f]
   if (-not (Test-Path $src)) { Write-Host "missing $src"; exit 1 }
@@ -153,18 +155,24 @@ foreach ($f in $programs.Keys) {
     if ($skipped) { Write-Host "${f}: $skipped matches of the machine's name are addresses into its code (tables), not text" }
   }
 }
-# README.txt: the player README, the notices, the license (CRLF, UTF-8).
+# README.txt, LICENSE.txt, CONTRIBUTORS.txt and THIRD_PARTY_NOTICES.txt (CRLF, UTF-8).
 $read = { param($p) ([IO.File]::ReadAllText($p)).Replace("`r`n", "`n").TrimEnd() }
-$rule = '=' * 78
 $license = Join-Path $root 'release\LICENSE'
 if (-not (Test-Path $license)) { $license = Join-Path $root 'LICENSE' }
 # (The README's title line carries this version, its underline as long: until 0.1.9 it said 0.1.2.)
 $player = (& $read (Join-Path $root 'docs\PLAYER_README.txt')).Replace('{VERSION}', $ver) -split "`n"
 $player[1] = '=' * $player[0].Length
-$readme = ($player -join "`n") + "`n`n`n$rule`nThird-party notices`n$rule`n`n" + (& $read (Join-Path $root 'THIRD_PARTY_NOTICES.txt')) + "`n`n`n$rule`nLicense: GNU General Public License, version 3`n$rule`n`n" + (& $read $license) + "`n"
-[IO.File]::WriteAllText((Join-Path $out 'README.txt'), $readme.Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
+$texts = [ordered]@{
+  'README.txt' = $player -join "`n"
+  'LICENSE.txt' = & $read $license
+  'CONTRIBUTORS.txt' = & $read (Join-Path $root 'CONTRIBUTORS.md')
+  'THIRD_PARTY_NOTICES.txt' = & $read (Join-Path $root 'THIRD_PARTY_NOTICES.txt')
+}
+foreach ($f in $texts.Keys) {
+  [IO.File]::WriteAllText((Join-Path $out $f), ($texts[$f] + "`n").Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
+}
 # Allowlist: nothing else may be in the package.
-$allowed = @($programs.Keys) + @('README.txt') + @($upNames | ForEach-Object { "upscalers\$_" })
+$allowed = @($programs.Keys) + @($texts.Keys) + @($upNames | ForEach-Object { "upscalers\$_" })
 $extra = @(Get-ChildItem -Recurse -File $out | Where-Object { $allowed -notcontains $_.FullName.Substring($out.Length + 1) })
 if ($extra.Count -gt 0) { Write-Host "unexpected files in the package: $($extra.FullName -join ', ')"; exit 1 }
 # The symbols: the programs as built and their PDBs, beside the package (tools\symbolize.ps1 reads
@@ -198,7 +206,7 @@ function Get-BuildId([string]$path) {
 $buildId = Get-BuildId (Join-Path $bin 'dsport.exe')
 $symDir = Join-Path $dist "symbols\$name-$buildId"
 New-Item -ItemType Directory -Force $symDir | Out-Null
-foreach ($f in 'dsport.exe', 'dsport.pdb', 'regaliant-launcher.exe', 'regaliant_launcher.pdb') {
+foreach ($f in 'dsport.exe', 'dsport.pdb', 'LoneShade.exe', 'LoneShade.pdb') {
   $src = Join-Path $bin $f
   if (Test-Path $src) { Copy-Item $src $symDir -Force } else { Write-Host "no $f to keep in $symDir (a player's stacks then cannot be read)" }
 }
@@ -222,7 +230,7 @@ if (-not (Test-Path $final)) {
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 Write-Host ("package {0}: {1} files, {2:N1} MB; zip {3:N1} MB, SHA-256 {4}; build {5}, symbols in {6}" -f $out, $count, ($size / 1MB), ((Get-Item $zip).Length / 1MB), $hash, $buildId, $symDir)
 # The update signature (docs/UPDATES.md): the zip signed with the update key (Ed25519; its private
-# half is the publisher's and never in Git: -SigningKey <file>, or REGALIANT_SIGNING_KEY), then
+# half is Regaliant's publisher's and never in Git; Lone Shade's launcher looks for no updates: -SigningKey <file>, or REGALIANT_SIGNING_KEY), then
 # checked against the public key the launcher holds. Launchers from 0.1.9 on offer a release as
 # an update only with its <zip>.sig.
 $key = $SigningKey
