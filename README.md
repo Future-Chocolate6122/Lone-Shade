@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="180"></p>
 
-# Lone Shade
+<h1 align="center">Lone Shade</h1>
 <p align="center">
   <b>Demon's Souls en tu PC</b><br>
 </p>
