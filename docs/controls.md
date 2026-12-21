@@ -25,6 +25,7 @@ Defaults, Dark Souls III-style:
 | Switch spells, items and weapons | Arrow keys, mouse wheel |
 | Free the mouse | F1 |
 | Fullscreen | Alt+Enter |
+| Performance overlay on and off | F10 |
 
 In menus the mouse pointer selects what it points at, the left button confirms and the right button goes back. Every key can be changed in the game: SETTINGS > PC > Key Bindings.
 

@@ -713,14 +713,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return 0;
             }
             if wp as u16 == VK_F10_CODE {
-                // F10: the next 60 frames saved (a glitch as it happens); Ctrl+F10: every
-                // thread's wait and stack written to the log (a hang the game still draws
-                // through). (As a system key it would open the window's menu.)
+                // F10: the performance overlay on and off; Shift+F10: the next 60 frames saved
+                // (a glitch as it happens); Ctrl+F10: every thread's wait and stack written to
+                // the log (a hang the game still draws through). (As a system key it would open
+                // the window's menu.)
                 if (lp >> 30) & 1 == 0 {
-                    if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0 {
+                    let held = |vk: i32| unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) } < 0;
+                    if held(0x11) {
                         crate::stacks_hotkey();
-                    } else {
+                    } else if held(0x10) {
                         crate::hle::libs::videoout::burst_hotkey();
+                    } else {
+                        crate::perfhud::toggle();
                     }
                 }
                 return 0;

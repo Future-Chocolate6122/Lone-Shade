@@ -7818,6 +7818,12 @@ static HELD_ACTS: AtomicU64 = AtomicU64::new(0);
 /// The lister's GPU busy time and its waits for its GPU at its last batch (`Lister::after_batch`).
 static LX_GPU_NS: AtomicU64 = AtomicU64::new(0);
 static LX_WAIT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The GPU's busy time in the executor's command buffers so far, ns (0 where the lister has no
+/// thread of its own to count it: the performance overlay, `crate::perfhud`).
+pub fn gpu_busy_ns() -> u64 {
+    LX_GPU_NS.load(Ordering::Relaxed)
+}
 static MIRROR_UNBOUND: AtomicU64 = AtomicU64::new(0);
 static LANE_GATH_WAITS: AtomicU64 = AtomicU64::new(0);
 

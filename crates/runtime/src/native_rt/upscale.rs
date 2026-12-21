@@ -293,6 +293,27 @@ pub fn active() -> bool {
     c != Choice::Off && !FAILED[c as usize].load(Relaxed) && (c != Choice::Dlss || SL_DEVICE.load(Relaxed)) && (c != Choice::Xess || XESS_DEVICE.load(Relaxed))
 }
 
+/// What makes the picture's edges now, for the performance overlay (`crate::perfhud`): the
+/// upscaler that runs, its mode and its render and output sizes, or the title's TAA with its
+/// render size, said where an upscaler is chosen that does not run.
+pub fn in_use() -> (String, Option<((u32, u32), (u32, u32))>) {
+    let c = choice();
+    let (render, out) = (crate::dispmode::render_size(), crate::dispmode::upscale_output());
+    if active() {
+        let mode = match chosen_mode() {
+            Mode::NativeAa => "Native",
+            Mode::Quality => "Quality",
+            Mode::Balanced => "Balanced",
+            Mode::Performance => "Performance",
+            Mode::UltraPerformance => "Ultra Performance",
+        };
+        return (format!("{} {mode}", c.name()), out.map(|o| (render, o)));
+    }
+    let own = if crate::pcsettings::aa_off() { "No anti-aliasing" } else { "TAA" };
+    let why = if c == Choice::Off { String::new() } else { format!(" ({} not running)", c.name()) };
+    (format!("{own}{why}"), Some((render, crate::dispmode::output_size())))
+}
+
 /// Whether the executor stops after the title's TAA (`after_taa`): an upscaler runs in its
 /// place, or frame generation (DLSS-G or FSR's) takes the frame's inputs there (the title's TAA
 /// keeps its own picture then).

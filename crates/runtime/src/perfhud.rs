@@ -7,28 +7,44 @@
 //!   swapchain, generated ones included: the native presenter's hook, `note_shown`) give the
 //!   rate and the lows, and the game's own rate follows them ("game") where it differs by more
 //!   than a tenth (the user, 2026-12-11: the overlay showed only the game's rate);
+//! - the game's own frame time over the last second, the share of its frames that hold 60 fps and
+//!   its slow ones (over two of 60 Hz's times) over the last 20 seconds (the user, 2026-12-20);
 //! - the CPU use of the game's busiest thread: the share of the time it ran, 100% a whole core
 //!   (the frame rate's limit when one thread holds it, which the total over all cores hides).
 //!   Players asked for the main thread's, but the title's thread of that name only starts the
 //!   game and waits (0.0 ms a flip in every profile): its frame runs in its job workers, and the
 //!   port's GPU front end translates it on threads of its own, so the busiest of all of them;
 //! - the GPU's use and clock from NVIDIA's NVML (the driver's nvml.dll, from System32); on other
-//!   cards the Windows counters' 3D engine use of the card in use, without a clock;
-//! - video memory: the game's (Vulkan's memory budget) and the card's whole use (NVML, else the
+//!   cards the Windows counters' 3D engine use of the card in use, without a clock; and the time a frame of
+//!   the game's keeps the GPU busy (the native executor's command buffers);
+//! - video memory: the game's and what Windows lets it have (Vulkan's memory budget), and the card's whole use (NVML, else the
 //!   Windows counters: `hostload`) of its size;
-//! - memory: the game's working set and the PC's memory in use.
+//! - memory: the game's working set and the PC's memory in use;
+//! - the upscaler that runs, its render and output sizes, and frame generation.
 //!
-//! "Frame Rate" shows the first line alone. A sampler thread gathers the figures twice a second
+//! F10 turns it on and off (`toggle`). "Frame Rate" shows the first line alone. A sampler thread gathers the figures twice a second
 //! and draws the lines with GDI, and the presenter puts the picture over the frame
 //! (`gpu::vk::present`). Off, a flip costs one atomic load.
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// 0 Off, 1 Frame Rate (the first line), 2 Full.
 pub static MODE: AtomicU8 = AtomicU8::new(0);
+
+/// What F10 turns on: the mode it was last on with, Full before any.
+static LAST_ON: AtomicU8 = AtomicU8::new(2);
+
+/// The flips counted while the overlay is on (`Sampler::gpu_ms`).
+static FLIP_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// The longest a frame may take and still hold 60 fps: 16.67 ms and an eighth, for the flips'
+/// uneven times (`docs/perf/resultados.md`'s measure of the goal).
+const HOLDS_60_US: u64 = 18_750;
+/// A slow frame: longer than two of 60 Hz's.
+const SLOW_US: u64 = 33_400;
 
 /// The flips' times (process time, us) over the last `LOWS_US`.
 static FLIPS: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
@@ -64,11 +80,15 @@ pub fn set_device(vendor: u32, uuid: [u8; 16]) {
 /// The setting (`pcsettings::apply`): 0 Off, 1 Frame Rate, 2 Full. The sampler starts at the
 /// first time it is on.
 pub fn set_mode(mode: u8) {
-    let was = MODE.swap(mode.min(2), Relaxed);
+    let mode = mode.min(2);
+    if mode != 0 {
+        LAST_ON.store(mode, Relaxed);
+    }
+    let was = MODE.swap(mode, Relaxed);
     if was == mode {
         return;
     }
-    crate::info!("performance overlay: {}", ["off", "the frame rate", "full"][mode.min(2) as usize]);
+    crate::info!("performance overlay: {}", ["off", "the frame rate", "full"][mode as usize]);
     if mode == 0 {
         FLIPS.lock().clear();
         SHOWN.lock().clear();
@@ -83,11 +103,21 @@ pub fn set_mode(mode: u8) {
     });
 }
 
+/// F10 (the window): the overlay off, or on as it last was. Through the setting, so the PC
+/// tab's menu shows it and the next start keeps it.
+pub fn toggle() {
+    let mode = if MODE.load(Relaxed) != 0 { 0 } else { LAST_ON.load(Relaxed) };
+    if let Err(e) = crate::pcsettings::store::set_by_name("Setting_PC_PerfOverlay", &mode.to_string()) {
+        crate::warn!("performance overlay: F10: {e}");
+    }
+}
+
 /// A flip shown at `us` (process time: `gpu::pacing::note_flip`).
 pub fn note_flip(us: u64) {
     if MODE.load(Relaxed) == 0 {
         return;
     }
+    FLIP_COUNT.fetch_add(1, Relaxed);
     let mut q = FLIPS.lock();
     q.push_back(us);
     while q.front().is_some_and(|&t| t + LOWS_US < us) || q.len() > 40_000 {
@@ -161,6 +191,15 @@ fn rates(now: u64, times: &Mutex<VecDeque<u64>>) -> Option<(f64, f64, f64)> {
         k as f64 * 1e6 / iv[..k].iter().sum::<u64>() as f64
     };
     Some((fps, low(0.01), low(0.001)))
+}
+
+/// The game's own frames' pace over the times kept: the share that holds 60 fps (0 to 1) and how
+/// many were slow (`SLOW_US`).
+fn pace() -> Option<(f64, usize)> {
+    let q: Vec<u64> = FLIPS.lock().iter().copied().collect();
+    let n = q.len().checked_sub(1).filter(|&n| n > 0)?;
+    let over = |us: u64| q.windows(2).filter(|w| w[1].saturating_sub(w[0]) > us).count();
+    Some(((n - over(HOLDS_60_US)) as f64 / n as f64, over(SLOW_US)))
 }
 
 /// The frames shown below frame generation's present (`SHOWN`): their rate and lows (`rates`)
@@ -298,9 +337,25 @@ fn gb(bytes: u64) -> String {
 struct Sampler {
     nvml: Option<Option<Nvml>>,
     threads: Option<(std::collections::HashMap<u32, u64>, std::time::Instant)>,
+    /// The GPU's busy time (ns) and the flips at the last samples (`gpu_ms`).
+    gpu: VecDeque<(u64, u64)>,
 }
 
 impl Sampler {
+    /// The milliseconds a frame of the game's keeps the GPU busy, over the last two seconds (the
+    /// executor counts a command buffer once it is done, a frame or two late). None before two
+    /// samples with frames between them, or where nothing counts it.
+    fn gpu_ms(&mut self) -> Option<f64> {
+        const SAMPLES: usize = 5;
+        self.gpu.push_back((crate::native_rt::exec::gpu_busy_ns(), FLIP_COUNT.load(Relaxed)));
+        if self.gpu.len() > SAMPLES {
+            self.gpu.pop_front();
+        }
+        let (a, b) = (self.gpu.front()?, self.gpu.back()?);
+        let (ns, flips) = (b.0.saturating_sub(a.0), b.1.saturating_sub(a.1));
+        (ns > 0 && flips > 0).then(|| ns as f64 / 1e6 / flips as f64)
+    }
+
     fn lines(&mut self, mode: u8) -> Vec<Line> {
         let now = crate::hle::kernel::time::process_time_us();
         let v = |s: String| (s, true);
@@ -317,7 +372,11 @@ impl Sampler {
         });
         if mode < 2 {
             self.threads = None;
+            self.gpu.clear();
             return out;
+        }
+        if let (Some((g, _, _)), Some((held, slow))) = (game, pace()) {
+            out.push(vec![l("Frame "), v(format!("{:.1} ms", 1000.0 / g)), l("   at 60 fps "), v(format!("{:.0}%", held * 100.0)), l("   slow "), v(slow.to_string())]);
         }
         // The busiest thread: the most cycles any thread ran since the last sample.
         let at = std::time::Instant::now();
@@ -338,12 +397,21 @@ impl Sampler {
             gpu.push(l("   "));
             gpu.push(v(format!("{mhz} MHz")));
         }
+        if let Some(ms) = self.gpu_ms() {
+            gpu.push(l("   "));
+            gpu.push(v(format!("{ms:.1} ms")));
+            gpu.push(l(" a frame"));
+        }
         out.push(gpu);
         // (The native renderer's device where it runs, else the translated renderer's.)
         let local = crate::native_rt::local_heap_use().or_else(|| crate::gpu::vk::try_ctx().and_then(|c| c.local_heap_use()));
         let ours = local.map(|x| x.0).or(host.map(|h| h.vram_ours as u64));
         let all = nv.and_then(|n| n.2).or_else(|| Some(((host?.vram_ours + host?.vram_other) as u64, local?.1)));
         let mut vram = vec![l("VRAM "), v(ours.map_or("-".into(), gb))];
+        if let Some((_, budget)) = crate::native_rt::local_heap_budget() {
+            vram.push(l(" of "));
+            vram.push(v(gb(budget)));
+        }
         if let Some((used, total)) = all {
             vram.push(l("   all "));
             vram.push(v(format!("{} / {}", gb(used).trim_end_matches(" GB"), gb(total))));
@@ -356,6 +424,24 @@ impl Sampler {
             ram.push(v(format!("{} / {}", gb(used).trim_end_matches(" GB"), gb(total))));
         }
         out.push(ram);
+        let (name, sizes) = crate::native_rt::upscale::in_use();
+        let mut up = vec![v(name)];
+        if let Some(((rw, rh), (ow, oh))) = sizes {
+            up.push(l("   "));
+            up.push(v(format!("{rw}x{rh}")));
+            up.push(l(" to "));
+            up.push(v(format!("{ow}x{oh}")));
+        }
+        out.push(up);
+        let made = 1 + crate::native_rt::framegen::AB_FG.load(Relaxed);
+        let fg = if crate::native_rt::fsrfg::on() {
+            format!("FSR {made}x")
+        } else if crate::native_rt::framegen::loaded() && made > 1 {
+            format!("DLSS {made}x")
+        } else {
+            "Off".into()
+        };
+        out.push(vec![l("Frame Generation "), v(fg)]);
         out
     }
 }
@@ -366,7 +452,7 @@ fn sampler() {
         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
-    let mut s = Sampler { nvml: None, threads: None };
+    let mut s = Sampler { nvml: None, threads: None, gpu: VecDeque::new() };
     let mut generation = 0u64;
     let mut last: Option<(Vec<Line>, u32)> = None;
     let mut logged: Option<std::time::Instant> = None;
@@ -376,6 +462,7 @@ fn sampler() {
         let frame = FRAME.load(Relaxed);
         if mode == 0 || frame == 0 {
             s.threads = None;
+            s.gpu.clear();
             last = None;
             continue;
         }
@@ -529,6 +616,10 @@ mod tests {
         assert!((low01 - 10.0).abs() < 0.01, "{low01}");
         let want = 10.0 * 1e6 / (100_000.0 + 9.0 * 16_667.0);
         assert!((low1 - want).abs() < 0.01, "{low1} {want}");
+        // One frame of the 999 neither holds 60 fps nor is under two of 60 Hz's times.
+        let (held, slow) = pace().unwrap();
+        assert!((held - 998.0 / 999.0).abs() < 1e-9, "{held}");
+        assert_eq!(slow, 1);
         FLIPS.lock().clear();
     }
 

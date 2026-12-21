@@ -53,6 +53,11 @@ pub fn local_heap_use() -> Option<(u64, u64)> {
     BUDGET.get()?.device_and_size()
 }
 
+/// This process's use of that heap and what Windows lets it have now (the budget), bytes.
+pub fn local_heap_budget() -> Option<(u64, u64)> {
+    BUDGET.get()?.device()
+}
+
 pub fn own() -> bool {
     tex::on()
 }

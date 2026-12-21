@@ -1023,12 +1023,12 @@ pub struct Burst {
     pub half: bool,
 }
 
-/// F10 (the window): the next 60 presented frames saved at half size as `f10_<time>_NNN.png` in
+/// Shift+F10 (the window): the next 60 presented frames saved at half size as `f10_<time>_NNN.png` in
 /// the run directory, to show a glitch as it happens.
 pub fn burst_hotkey() {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let name = format!("f10_{secs}");
-    crate::info!("F10: the next 60 frames saved at half size as {name}_NNN.png in the run directory");
+    crate::info!("Shift+F10: the next 60 frames saved at half size as {name}_NNN.png in the run directory");
     *BURST.lock() = Some(Burst { name, left: 60, index: 0, crop: None, half: true });
 }
 

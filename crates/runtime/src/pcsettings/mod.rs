@@ -293,7 +293,7 @@ pub fn graphics_items() -> Vec<Item> {
             id: s("PerfOverlay"),
             label: s("Performance Overlay"),
             // (Players' suggestion of 2026-11-26 evening: `crate::perfhud`.)
-            tooltip: s("Shows the frame rate and the PC's load in the bottom-right corner."),
+            tooltip: s("Shows the frame rate and the PC's load in the bottom-right corner. F10 turns it on and off."),
             kind: ItemKind::Choice(vec![s("Off"), s("Frame Rate"), s("Full")], 0),
         },
     ];
@@ -570,6 +570,11 @@ pub const AA_OFF: u32 = 1;
 pub const AA_DLSS: u32 = 2;
 pub const AA_FSR: u32 = 3;
 pub const AA_XESS: u32 = 4;
+
+/// Whether Anti-Aliasing is Off (neither the title's TAA nor an upscaler).
+pub fn aa_off() -> bool {
+    store::raw_value("Setting_PC_AntiAliasing") == Some(AA_OFF)
+}
 
 /// The Anti-Aliasing list of this session: TAA, Off, then each upscaler ready when the menu is
 /// first made (codes and labels).
