@@ -56,6 +56,7 @@ mod vrr;
 mod tls;
 mod prepplay;
 mod quit;
+mod skipintro;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

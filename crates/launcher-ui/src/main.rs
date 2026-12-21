@@ -1,5 +1,5 @@
-//! LoneShade: the launcher (docs/launcher-prompt.md). Two pages: Play, with the game folder and
-//! what it needs, and Graphics, with Frame Generation and the textures. `engine` does the work,
+//! LoneShade: the launcher (docs/launcher-prompt.md). Three pages: Play, with the game folder and
+//! what it needs, Settings, with the start's movies, and Graphics, with Frame Generation and the textures. `engine` does the work,
 //! `pages` draws it, `view` is what passes between them.
 //!
 //! `--shots <folder>` writes a picture of each state on made-up data and ends.

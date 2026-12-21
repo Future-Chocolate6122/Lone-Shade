@@ -6,7 +6,7 @@
 
 - In the game: SETTINGS > PC. The tab has window mode, resolution, render scale, Anti-Aliasing / Upscaler, Upscaling, the frame rate limit and mouse sensitivity. Its lists hold the rest: Graphics & Display, Controls, Sound & Saves, and the key and controller bindings. Most settings take effect at once.
 - The game starts in fullscreen. SETTINGS > PC > Window Mode changes it, and Alt+Enter switches to a window and back.
-- In the launcher: the anti-aliasing (DLSS, FSR, XeSS, TAA or none), Frame Generation and the textures (Texture Detail), before the game starts.
+- In the launcher: skipping the logos and the opening movie (Ajustes), the anti-aliasing (DLSS, FSR, XeSS, TAA or none), Frame Generation and the textures (Texture Detail), before the game starts.
 - Motion Blur Fix is No Blur by default: the game's motion blur is off, so plants and detail stay sharp while the camera moves. Game's Blur uses the game's own Motion Blur setting, which smears every camera move. Reduced Blur keeps a tenth of it.
 - Shadow Distance (Graphics & Display) shortens how far the sun's shadows reach. A shorter distance raises the frame rate in busy places.
 - Texture Detail (Graphics & Display): Full keeps every texture at full size. Reduced draws large textures at half size, which saves video memory on 6 GB cards. Automatic picks Reduced on cards with up to 10 GB (8 GB included) and Full on cards with 12 GB or more.

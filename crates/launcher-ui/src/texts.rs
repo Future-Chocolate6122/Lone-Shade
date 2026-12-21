@@ -9,6 +9,7 @@ pub const GAME: &str = "Demon's Souls";
 pub const BASED_ON: &str = "basado en Regaliant";
 
 pub const NAV_PLAY: &str = "Jugar";
+pub const NAV_SETTINGS: &str = "Ajustes";
 pub const NAV_GRAPHICS: &str = "Gráficos";
 
 pub const READY: &str = "Listo para jugar";
@@ -49,6 +50,10 @@ pub const NOTE_STOPPED: &str = "Preparación detenida. La próxima vez seguirá 
 pub const NOTE_BATTERY: &str = "Con batería no se preparan los shaders. Enchufa el PC y vuelve a pulsar Jugar.";
 pub const NOTE_LAST_CRASHED: &str = "La última partida no terminó bien.";
 pub const OPEN_LOGS: &str = "Ver registros";
+
+pub const START: &str = "Inicio";
+pub const SKIP_INTRO: &str = "Saltar las cinemáticas de inicio";
+pub const SKIP_INTRO_HINT: &str = "Quita los logos y corta el vídeo de introducción a los dos segundos, más o menos.";
 
 pub const AA: &str = "Antialiasing y reescalado";
 pub const AA_DLSS_MISSING: &str = "Falta el archivo de NVIDIA. Se ofrecerá descargarlo al pulsar Jugar.";

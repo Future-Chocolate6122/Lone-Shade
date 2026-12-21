@@ -30,6 +30,7 @@ fn ready() -> View {
         dlss_missing: false,
         frame_generation: true,
         full_textures: false,
+        skip_intro: true,
         full_recommended: false,
         running: false,
         download: None,
@@ -41,6 +42,7 @@ fn ready() -> View {
 impl Shots {
     pub fn new(dir: PathBuf) -> Shots {
         let play = Place { page: Page::Play, advanced: false };
+        let settings = Place { page: Page::Settings, advanced: false };
         let graphics = Place { page: Page::Graphics, advanced: false };
         let advanced = Place { page: Page::Graphics, advanced: true };
         let pending = || Shaders::Pending("Se prepararán al pulsar Jugar");
@@ -62,6 +64,8 @@ impl Shots {
             ("10-error", 1.0, View { dialog: ask(texts::GAME_ERROR, texts::game_error(5, &[]), Vec::new(), texts::OPEN_LOGS), ..ready() }, play.clone()),
             ("11-jugar-150", 1.5, ready(), play),
             ("12-graficos-150", 1.5, ready(), advanced),
+            ("16-ajustes", 1.0, ready(), settings.clone()),
+            ("17-ajustes-en-juego", 1.0, View { skip_intro: false, running: true, ..ready() }, settings),
         ];
         Shots { dir, list, at: 0, frames: 0, since: std::time::Instant::now() }
     }

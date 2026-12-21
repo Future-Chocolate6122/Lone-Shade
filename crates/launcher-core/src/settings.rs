@@ -1,5 +1,6 @@
-//! The game's PC settings file (pcsettings.txt) as the launchers read and write it, and the two
-//! settings the new launcher shows: the anti-aliasing, the textures and Frame Generation.
+//! The game's PC settings file (pcsettings.txt) as the launchers read and write it, and the
+//! settings the new launcher shows: the intro, the anti-aliasing, the textures and Frame
+//! Generation.
 
 use std::path::Path;
 
@@ -124,6 +125,17 @@ pub fn set_frame_generation(file: &Path, on: bool) -> std::io::Result<()> {
     set(file, &[(FRAME_GENERATION, on as u32)])
 }
 
+const SKIP_INTRO: &str = "SkipIntro";
+
+/// Whether the logos and the opening movie are skipped when the game starts.
+pub fn skip_intro(file: &Path) -> bool {
+    get(file, SKIP_INTRO) == Some(1)
+}
+
+pub fn set_skip_intro(file: &Path, on: bool) -> std::io::Result<()> {
+    set(file, &[(SKIP_INTRO, on as u32)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +177,18 @@ mod tests {
         set_frame_generation(&f, false).unwrap();
         set_frame_generation(&f, true).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 1\nother = x\n");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn the_intro_plays_until_it_is_skipped() {
+        let f = file("intro");
+        assert!(!skip_intro(&f));
+        set_skip_intro(&f, true).unwrap();
+        assert!(skip_intro(&f));
+        assert_eq!(get(&f, "SkipIntro"), Some(1));
+        set_skip_intro(&f, false).unwrap();
+        assert!(!skip_intro(&f));
         let _ = std::fs::remove_file(&f);
     }
 

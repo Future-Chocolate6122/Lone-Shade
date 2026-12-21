@@ -358,7 +358,7 @@ pub fn game_items() -> Vec<Item> {
             kind: ItemKind::AudioDevice,
         },
         toggle("PadSpeaker", "Pad Speaker", "Plays the controller speaker's sounds with the game's.", false),
-        toggle("SkipIntro", "Skip Intro Logos", "Skips the logos when the game starts.", false),
+        toggle("SkipIntro", "Skip Intro", "Skips the logos and the opening movie when the game starts.", false),
         // (Issue #29: every release holds the text of 25 languages and offers its region's list:
         // `region_param`.)
         Item {

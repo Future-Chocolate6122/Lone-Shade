@@ -7,6 +7,8 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 - F10 turns the Performance Overlay on and off during play. It now also shows the game's frame time, the
   share of its frames that hold 60 fps, the slow ones, the GPU's time a frame, the video memory Windows
   lets the game have, the upscaler that runs with its sizes, and Frame Generation.
+- The launcher has a new page, Ajustes, before Gráficos, with a switch to skip what plays when the game
+  starts. The game's own setting for it, Skip Intro, now skips the opening movie too and not only the logos.
 - Saving the next 60 frames, which was on F10, is now on Shift+F10.
 
 ## 0.4.0

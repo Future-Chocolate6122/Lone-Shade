@@ -50,6 +50,8 @@ pub struct View {
     pub dlss_missing: bool,
     pub frame_generation: bool,
     pub full_textures: bool,
+    /// The logos and the opening movie are skipped when the game starts.
+    pub skip_intro: bool,
     pub full_recommended: bool,
     /// The game runs: it owns its settings file, and Play waits.
     pub running: bool,
@@ -94,6 +96,7 @@ pub enum Action {
     AntiAliasing(AntiAliasing),
     FrameGeneration(bool),
     FullTextures(bool),
+    SkipIntro(bool),
     OpenLogs,
     /// The open dialog's answer.
     Answer(bool),

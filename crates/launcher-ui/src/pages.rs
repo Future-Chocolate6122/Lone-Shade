@@ -1,4 +1,4 @@
-//! The window's drawing: the side bar, the two pages, the bottom bar and the dialogs, from a
+//! The window's drawing: the side bar, the pages, the bottom bar and the dialogs, from a
 //! `View`; what the player does comes back as `Action`s.
 
 use crate::texts;
@@ -10,6 +10,7 @@ use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, RichText, Sense, S
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Play,
+    Settings,
     Graphics,
 }
 
@@ -40,6 +41,7 @@ pub fn draw(ctx: &egui::Context, v: &View, at: &mut Place, art: &Art) -> Vec<Act
                 ui.spacing_mut().item_spacing.y = 8.0;
                 match at.page {
                     Page::Play => play_page(ui, v, &mut acts),
+                    Page::Settings => settings_page(ui, v, &mut acts),
                     Page::Graphics => graphics_page(ui, v, at, &mut acts),
                 }
             });
@@ -65,7 +67,7 @@ fn side_bar(ctx: &egui::Context, at: &mut Place, logo: &egui::TextureHandle, act
             });
         });
         ui.add_space(22.0);
-        for (page, icon, label) in [(Page::Play, Icon::Play, texts::NAV_PLAY), (Page::Graphics, Icon::Sliders, texts::NAV_GRAPHICS)] {
+        for (page, icon, label) in [(Page::Play, Icon::Play, texts::NAV_PLAY), (Page::Settings, Icon::Gear, texts::NAV_SETTINGS), (Page::Graphics, Icon::Sliders, texts::NAV_GRAPHICS)] {
             if widgets::nav(ui, icon, label, at.page == page).clicked() {
                 at.page = page;
             }
@@ -98,8 +100,13 @@ fn fade(p: &egui::Painter, r: Rect, colours: [egui::Color32; 4]) {
 }
 
 fn header(ui: &mut Ui, v: &View, page: Page, banner: &egui::TextureHandle) {
-    let compact = page == Page::Graphics;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if compact { 150.0 } else { 250.0 }), Sense::hover());
+    // The page's name over a lower picture; Play has the game's.
+    let name = match page {
+        Page::Play => None,
+        Page::Settings => Some(texts::NAV_SETTINGS),
+        Page::Graphics => Some(texts::NAV_GRAPHICS),
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if name.is_some() { 150.0 } else { 250.0 }), Sense::hover());
     // The picture covers the header, cut to its shape round its lamps.
     let [w, h] = banner.size().map(|v| v as f32);
     let shape = rect.width() / rect.height();
@@ -118,8 +125,8 @@ fn header(ui: &mut Ui, v: &View, page: Page, banner: &egui::TextureHandle) {
     fade(&p, Rect::from_min_max(rect.min, pos2(x, rect.bottom())), [BG.gamma_multiply(0.94), clear, BG.gamma_multiply(0.94), clear]);
     fade(&p, Rect::from_min_max(pos2(rect.left(), rect.bottom() - 0.45 * rect.height()), rect.max), [clear, clear, BG, BG]);
     let left = rect.left() + 40.0;
-    if compact {
-        p.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, texts::NAV_GRAPHICS, title(36.0), TEXT);
+    if let Some(name) = name {
+        p.text(pos2(left, rect.center().y), Align2::LEFT_CENTER, name, title(36.0), TEXT);
         return;
     }
     p.text(pos2(left, rect.center().y - 22.0), Align2::LEFT_CENTER, texts::GAME, title(50.0), TEXT);
@@ -186,11 +193,29 @@ fn play_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
     });
 }
 
-fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) {
+/// Why a page's settings cannot change now.
+fn locked(ui: &mut Ui, v: &View) {
     if !v.idle() {
         ui.label(RichText::new(texts::LOCKED).font(text(14.0)).color(TEXT_2));
         ui.add_space(4.0);
     }
+}
+
+fn settings_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
+    locked(ui, v);
+    widgets::card(ui, texts::START, |ui| {
+        ui.add_enabled_ui(v.idle(), |ui| {
+            if widgets::switch(ui, v.skip_intro, texts::SKIP_INTRO).clicked() {
+                acts.push(Action::SkipIntro(!v.skip_intro));
+            }
+        });
+        ui.add_space(2.0);
+        ui.label(RichText::new(texts::SKIP_INTRO_HINT).font(text(14.0)).color(TEXT_2));
+    });
+}
+
+fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) {
+    locked(ui, v);
     widgets::card(ui, texts::AA, |ui| {
         let names: Vec<&str> = v.anti_aliasing_offered.iter().map(|&a| texts::anti_aliasing(a).0).collect();
         let chosen = v.anti_aliasing_offered.iter().position(|&a| a == v.anti_aliasing).unwrap_or(0);

@@ -324,7 +324,8 @@ fn title_args() -> Option<String> {
     if v == "none" {
         v.clear();
     }
-    // The PC settings the title takes at boot (the SETTINGS screen's PC tab): the logos.
+    // The PC settings the title takes at boot (the SETTINGS screen's PC tab): the logos
+    // (and the opening movie, `skipintro`).
     if crate::pcsettings::store::value("Setting_PC_SkipIntro") == Some(1) {
         v.push_str(" +cp11_debug_skipSplashScreens=1");
     }
@@ -395,6 +396,7 @@ pub fn vfs_open(path: &str, flags: i32, _mode: u32) -> i32 {
     // review of 2026-11-26 night.)
     if !wants_write {
         crate::quit::note_open(path);
+        crate::skipintro::note_open(path);
     }
     if path == DEVLOG_ARGS && !wants_write {
         if let Some(fd) = title_args().and_then(|extra| open_merged_args(&r, path, &extra)) {

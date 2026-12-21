@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, FontId, Marg
 pub enum Icon {
     Play,
     Sliders,
+    Gear,
     /// A page of text.
     Lines,
     Check,
@@ -33,6 +34,14 @@ pub fn icon(p: &Painter, c: Pos2, what: Icon, colour: Color32) {
                 line(&[(-8.0, y), (knob - 2.4, y)]);
                 line(&[(knob + 2.4, y), (8.0, y)]);
                 p.circle_stroke(at(knob, y), 2.2, s);
+            }
+        }
+        Icon::Gear => {
+            p.circle_stroke(c, 5.0, s);
+            p.circle_stroke(c, 1.8, s);
+            for i in 0..8 {
+                let d = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+                p.line_segment([c + 5.0 * d, c + 8.2 * d], stroke(2.4, colour));
             }
         }
         Icon::Lines => {

@@ -166,6 +166,7 @@ pub struct Engine {
     anti_aliasing: AntiAliasing,
     frame_generation: bool,
     full_textures: bool,
+    skip_intro: bool,
     picking: Option<Task<Option<PathBuf>>>,
     checking_folder: Option<Task<Checked>>,
     reading_gpu: Option<Task<Result<sys::Gpu, String>>>,
@@ -197,6 +198,7 @@ impl Engine {
             anti_aliasing: AntiAliasing::Taa,
             frame_generation: false,
             full_textures: false,
+            skip_intro: false,
             picking: None,
             checking_folder: None,
             reading_gpu: Some(Task::start(&wake, sys::gpu)),
@@ -243,6 +245,7 @@ impl Engine {
         self.anti_aliasing = settings::anti_aliasing(&f).filter(|a| self.anti_aliasing_offered().contains(a)).unwrap_or(AntiAliasing::Taa);
         self.frame_generation = settings::frame_generation(&f);
         self.full_textures = settings::full_textures(&f, self.vram());
+        self.skip_intro = settings::skip_intro(&f);
     }
 
     fn card(&self) -> Option<&sys::Gpu> {
@@ -358,6 +361,7 @@ impl Engine {
             dlss_missing: self.dlss_missing(),
             frame_generation: self.frame_generation,
             full_textures: self.full_textures,
+            skip_intro: self.skip_intro,
             full_recommended: settings::full_textures_recommended(self.vram()),
             running: self.running.is_some(),
             download: self.downloading.as_ref().map(|d| d.done.load(Relaxed) as f32 / d.total.max(1) as f32),
@@ -461,6 +465,10 @@ impl Engine {
             Action::FrameGeneration(on) => self.ask_frame_generation(on),
             Action::FullTextures(full) => {
                 let r = settings::set_full_textures(&self.paths.settings_file(), self.vram(), full);
+                self.saved(r);
+            }
+            Action::SkipIntro(on) => {
+                let r = settings::set_skip_intro(&self.paths.settings_file(), on);
                 self.saved(r);
             }
             Action::OpenLogs => self.open_logs(),
