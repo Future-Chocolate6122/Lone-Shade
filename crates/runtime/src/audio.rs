@@ -86,6 +86,27 @@ struct Stream {
     dry: u64,
     dry_frames: u64,
     dry_request: usize,
+    /// The grains its producer may queue, and when it last did (`RUNNING_LOW`).
+    depth: usize,
+    last_push: Option<std::time::Instant>,
+}
+
+/// A playing stream's queue is under two thirds of its depth: its producer comes late. The
+/// title mixes in jobs, a chain of them for each grain of 5.3 ms; with its idle job workers
+/// napping 10 ms (`jobidle`) that chain fell behind the output and the sound broke up (the
+/// user, 2026-12-22: 26 of 99 s silent; in the walks 88-777 gaps a minute with the naps, 0-6
+/// without). While this is set nobody naps. Healthy sessions keep it clear: over 99.9 % of
+/// their pushes found 8 or more of the 12 grains queued.
+static RUNNING_LOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn running_low() -> bool {
+    RUNNING_LOW.load(Ordering::Relaxed)
+}
+
+/// Whether a stream with `queued` of its `depth` grains, last pushed to `idle` ago, runs low. One
+/// not pushed to for a while has stopped.
+fn low(queued: usize, depth: usize, idle: std::time::Duration) -> bool {
+    3 * queued < 2 * depth && idle < std::time::Duration::from_millis(500)
 }
 
 struct Mixer {
@@ -255,6 +276,8 @@ pub fn push_stream_ch(id: usize, grain: Vec<f32>, channels: usize, depth: usize)
         s[id].peak = peak;
     }
     s[id].grains.push_back((channels.max(1), grain));
+    s[id].depth = depth.max(1);
+    s[id].last_push = Some(std::time::Instant::now());
 }
 
 /// One line per stream for status reports.
@@ -406,6 +429,7 @@ fn mix_into(out: &mut [f32], frames: usize, och: usize) {
         }
         st.fed = done > 0;
     }
+    RUNNING_LOW.store(s.iter().any(|st| st.last_push.is_some_and(|t| low(st.grains.len(), st.depth, t.elapsed()))), Ordering::Relaxed);
     drop(s);
     m.cv.notify_all();
     if starved {
@@ -835,5 +859,24 @@ mod wasapi {
             let _ = CloseHandle(event);
             Err("event wait failed".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_late_producers_stream_runs_low() {
+        let now = Duration::from_millis(5);
+        // The title's 8 grains and the PC's 4 more.
+        assert!(!low(12, 12, now));
+        assert!(!low(8, 12, now));
+        assert!(low(7, 12, now));
+        assert!(low(0, 12, now));
+        // A stream that stopped, and one never pushed to.
+        assert!(!low(0, 12, Duration::from_secs(1)));
+        assert!(!low(0, 0, now));
     }
 }

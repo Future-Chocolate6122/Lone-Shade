@@ -4,6 +4,7 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 
 ## Unreleased
 
+- The sound no longer breaks up. In 0.4.0 the game's threads that mix it could wake too late.
 - F10 turns the Performance Overlay on and off during play. It now also shows the game's frame time, the
   share of its frames that hold 60 fps, the slow ones, the GPU's time a frame, the video memory Windows
   lets the game have, the upscaler that runs with its sizes, and Frame Generation.

@@ -36,7 +36,8 @@
 //!
 //! Naps (`tune job_nap`, 2026-12-19): all but `tune job_sentinels` of the sleeping workers sleep
 //! 10 ms, not 200 us, as their looks slow the workers with jobs; with them the wakes at a push
-//! pay (`tune job_push_wake`, `push_hook`).
+//! pay (`tune job_push_wake`, `push_hook`). None naps while the sound runs low
+//! (`audio::running_low`): the title mixes it in jobs that wait for a worker's look.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -51,8 +52,9 @@ static WATCHED: AtomicBool = AtomicBool::new(false);
 /// (`DS_IDLE_CENSUS=1`: polling, watching and the sleeps' overhead), wakes
 /// sent at a job's run, at a label, sleeps ended by a wake, and wakes left
 /// out while a worker was looking (`wake_idle`)].
-/// [11]: wakes sent at a job's push or release (`push_hook`).
-static STATS: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+/// [11]: wakes sent at a job's push or release (`push_hook`); [12]: naps kept short for the
+/// sound.
+static STATS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
 
 /// The workers asleep for `job_sleep` at a time, while the others nap (`tune job_nap`).
 static SENTINELS: AtomicU64 = AtomicU64::new(0);
@@ -285,7 +287,12 @@ fn nothing_found() {
         LOOKING.fetch_sub(1, Ordering::Relaxed);
     }
     let t = std::time::Instant::now();
-    let (us, sentinel) = sleep_length(crate::gpu::tune::job_sleep().max(1), crate::gpu::tune::job_nap(), crate::gpu::tune::job_sentinels());
+    let mut nap = crate::gpu::tune::job_nap();
+    if nap != 0 && crate::audio::running_low() {
+        nap = 0;
+        STATS[12].fetch_add(1, Ordering::Relaxed);
+    }
+    let (us, sentinel) = sleep_length(crate::gpu::tune::job_sleep().max(1), nap, crate::gpu::tune::job_sentinels());
     let d = std::time::Duration::from_micros(us);
     match my_slot().filter(|_| wake_mode() > 0) {
         Some(s) => {
@@ -369,7 +376,7 @@ pub fn status() -> String {
     let v: Vec<u64> = STATS.iter().map(|c| c.load(Ordering::Relaxed)).collect();
     let census = if crate::gpu::threadcpu::idle_census() { format!(", {:.1} s of their CPU in streaks without work", crate::gpu::threadcpu::ms(v[6]) / 1000.0) } else { String::new() };
     format!(
-        "    idle job workers (`tune job_idle` {} us, `job_sleep` {} us, `job_watch` {} us, `DS_JOB_WAKE` {}): {} failed takes, {} sleeps ({:.1} s asleep, {} ended by a wake), {} jobs run ({} after a sleep), {} watches, wakes sent {} at a job's run and {} at a label, {} at a push, {} left out while a worker looked{census}\n",
+        "    idle job workers (`tune job_idle` {} us, `job_sleep` {} us, `job_watch` {} us, `DS_JOB_WAKE` {}): {} failed takes, {} sleeps ({:.1} s asleep, {} ended by a wake), {} jobs run ({} after a sleep), {} watches, wakes sent {} at a job's run and {} at a label, {} at a push, {} left out while a worker looked, {} sleeps kept short for the sound{census}\n",
         crate::gpu::tune::job_idle(),
         crate::gpu::tune::job_sleep(),
         crate::gpu::tune::job_watch(),
@@ -384,7 +391,8 @@ pub fn status() -> String {
         v[7],
         v[8],
         v[11],
-        v[10]
+        v[10],
+        v[12]
     )
 }
 

@@ -2572,6 +2572,22 @@ Caminando, tres parejas alternadas (`local-data/siesta-runs.txt`):
 Mejoran las tres parejas (+3,4, +3,2 y +0,5 fps). Los tirones no cambian. Sin probar: procesadores
 con otro número de núcleos y otras zonas del juego.
 
+**Corregido el 2026-12-22: la siesta cortaba el sonido.** El juego mezcla el audio en estos mismos hilos,
+en bloques de 5,3 ms, y con los demás en siesta de 10 ms llegaba tarde. En las pruebas de arriba, sin siesta hubo
+0, 6 y 0 cortes por minuto; con ella, 537, 777 y 88 (no se miró entonces). Una partida del usuario
+tuvo 26 s de silencio en 99. Ahora nadie duerme la siesta si la cola de audio baja de dos tercios
+(`audio::running_low`). Cortes por sesión, con `local-data/audio-table.py`:
+
+| Caminando por 1-1, 2026-12-22 | fps | Fotogramas a 60 fps | Cortes/min |
+| --- | --- | --- | --- |
+| Siesta con la regla, sin FG | 53,2 | 70,2 % | 0 |
+| Sin siesta, sin FG | 52,9 | 65,6 % | 2 |
+| Siesta con la regla, con FG (2) | 43,4 / 42,1 | 8,7 / 1,0 % | 0 / 0 |
+| Sin siesta, con FG | 42,3 | 0,6 % | 0 |
+
+Con FG el día 20 daba 45,7-46,5 fps. Hoy la GPU trabaja ~1 ms más por fotograma, también sin siesta: no es por la
+regla; causa sin buscar. Una sola pareja sin FG: la ganancia de la siesta no se puede volver a medir con ella.
+
 ### Luz indirecta: las sondas, en uno de cada dos fotogramas
 
 La actualización de las sondas cae entera en la cola del fotograma (`7761ec896045ec47` y los
