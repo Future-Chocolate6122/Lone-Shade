@@ -218,12 +218,15 @@ def route_script(levels, minutes, shots, gpuprofile=False, controls=()):
     ]
     seg_s = sum(s for s, _ in SEGMENT)
     per_level = max(1, round(minutes * 60 / seg_s / len(levels)))
-    for w, l in levels:
+    for n_visit, (w, l) in enumerate(levels, 1):
         tag = f"{w}-{l}"
         out += [
             f'print "dsport-route: level {tag}"',
             'print "dsport-frames: reset"',
             f"+cp11_loadLevel {w} {l}",
+            # (`--ctl 0:<command>`: as each level's load begins, e.g. `burst load{n} 3600 320` for its
+            # loading screen; {n}: the visit and level, 2_3_1.)
+            *[ctl(c.replace("{n}", f"{n_visit}_{w}_{l}")) for k, c in controls if k == 0],
             "wait 5.0",
             "waitForLevelLoading",
             "waitForResourceLoading",
@@ -424,7 +427,7 @@ def main():
     pp.add_argument("--options", default="", help="<name>=<value>[+<name>=<value>],...: with --views, each of the game's options compared with the game's own value at each view (scripts/options-ab.py)")
     pp.add_argument("--dwell", type=float, default=VIEW_DWELL_S, help="with --views: each view's window in seconds")
     pp.add_argument("--ab-shots", default="", help="<form>,<form>,...: with --views, the glitch check's shots of each view in those forms and the control's (scripts/glitch-check.py)")
-    pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (with --views: <view number>:<command>, as that view's window begins, <view number>e:<command> as it ends)")
+    pp.add_argument("--ctl", action="append", default=[], help="<segment>:<control command>, after that segment of each level (0: as its load begins; with --views: <view number>:<command>, as that view's window begins, <view number>e:<command> as it ends)")
     pd = sub.add_parser("drive")
     pd.add_argument("--root", required=True)
     pd.add_argument("--log", required=True)

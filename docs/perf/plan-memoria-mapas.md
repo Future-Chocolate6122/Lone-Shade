@@ -1,7 +1,7 @@
-# Plan: memoria tras cambiar de mapa
+# Plan: cambio de mapa (memoria, tiempo de carga y pantalla de carga)
 
-Escrito el 2026-12-23. Responde a dos preguntas: qué memoria queda ocupada al cambiar de mapa, y cómo evitar que
-los fps se hundan después. Aún no se ha cambiado nada en el código.
+Escrito el 2026-12-23. Trata tres problemas al cambiar de mapa: la memoria que queda ocupada y hunde los fps después, lo
+que tarda en cargar (sobre todo 1-1) y la niebla de la pantalla de carga, que parpadea, se oscurece de más y da saltos.
 
 ## Qué se sabe
 
@@ -33,7 +33,14 @@ diferencia entre los bloques del espejo y sus páginas en uso.
    estabiliza.
 5. **La RAM libre baja hasta 0,3-2 GB** en las cuatro partidas, que se jugaron con otros programas abiertos.
 
+6. **Cargar 1-1 desde el Nexo tardó unos 47 s** (-155301: el vídeo del viaje empieza a los 143,5 s y se juega hacia los
+   190). El ejecutor del port trabajaba unos 5 ms por fotograma, a 50-58 fps: el tiempo se va esperando, no dibujando.
+
 ## Qué no se sabe
+
+- A qué espera la carga: lectura del disco, descompresión, hilos del juego o un ritmo atado a los fotogramas.
+- Si la niebla falla por su simulación (partículas dibujadas en la textura `loading_fog`), por DLSS, por Frame Generation
+  o por imágenes que el port suelta y rehace en negro. Solo está la descripción del usuario; falta capturarla.
 
 - Por qué cae el rendimiento el día 22 sin pasar del límite. El port solo trabajaba 4-12 ms por fotograma, así que el
   tiempo se iba en la GPU, en el juego o en otro programa. En esas líneas faltan los tiempos de GPU.
@@ -64,6 +71,20 @@ Con la caída reproducida, distinguir entre tres causas:
 | Windows mueve memoria de vídeo a la RAM | Tiempo de GPU por fotograma y VRAM residente. Repetir con otro programa ocupando 1 GB de VRAM: debe caer antes |
 | El port suelta y rehace texturas sin parar | Texturas devueltas y rehechas por minuto (ya están en el log), antes y después |
 | Falta RAM u otro programa ocupa el PC | RAM libre y líneas `host load`. Repetir con todo cerrado |
+
+## Paso A. Tiempo de carga
+
+1. Marcar cada carga: inicio del viaje, primer y último archivo leído, pantalla de carga quitada. Medir por tramo los MB
+   leídos, la cola de lecturas, el trabajo de los hilos del juego y los fotogramas dibujados.
+2. Probar qué la acorta, cambiando una sola cosa: límite de 60 fps quitado, Frame Generation apagado, segunda carga (con
+   los archivos ya en la RAM de Windows) y la siesta de los hilos ociosos apagada.
+3. Atacar solo el tramo que mande. Objetivo provisional: la mitad del tiempo actual, sin tirones nuevos al empezar.
+
+## Paso B. Niebla de la pantalla de carga
+
+1. Capturar la pantalla de carga fotograma a fotograma con los ajustes del usuario.
+2. Repetir con TAA, sin Frame Generation y sin que el port suelte imágenes, para ver qué quita el fallo.
+3. Corregir la causa y comparar fotogramas seguidos: el brillo no debe saltar entre uno y el siguiente.
 
 ## Paso 3. Mejoras, por orden
 

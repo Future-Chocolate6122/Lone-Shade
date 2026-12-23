@@ -2800,3 +2800,28 @@ probar: con la VRAM en ~6,5 de 7,0 GB el port suelta texturas sin uso reciente y
 tirones e imágenes creadas van juntos (correlación 0,60-0,82), pero entrar en una zona nueva también mueve
 las dos. Además la GPU tarda más por fotograma (8,6 frente a 6,4 ms en la cadena, un paseo de cada).
 Prueba pendiente: con FG, empezar a soltar texturas más tarde. Aparcada salvo que el usuario los note.
+
+## Carga de los mapas: abrir los archivos por adelantado (2026-12-23)
+
+La primera vez que se abre un archivo desde que arrancó Windows cuesta ~3,5 ms (el antivirus lo mira, probablemente);
+leerlo, 0,2 ms. El juego pide ~15.000 por mapa y el port los abría de uno en uno en el hilo de lectura. Ahora 16 hilos
+abren cada archivo en cuanto el juego escribe su lectura (`open_ahead`, `DS_APR_AHEAD=0` lo quita).
+
+| Mapa sin leer | Sesión | Lecturas por segundo | Carga |
+|---|---|---|---|
+| 4-2, sin el cambio | -173900 | 200-300 | sin acabar tras más de 40 s (la ruta se cortó) |
+| 2-2, con el cambio | -174307 | ~1.000 | 33,3 s, 20,9 de ellos esperando shaders |
+
+- Son mapas distintos (cada uno solo se lee por primera vez una vez): lo comparable son las lecturas por segundo.
+- Con los archivos ya abiertos antes, 1-1 carga en 11-13 s con el cambio y sin él.
+- La carga de 47 s del usuario (-155301) no espera shaders; sin medir aún con el cambio.
+- Descartado: abrirlos al resolver sus rutas. El juego resuelve los 223.333 archivos de todos los mapas al arrancar (-174901).
+- Las cargas de una primera visita en sesiones de desarrollo llevan esperas de shaders que el usuario no tiene
+  (`scripts/load-times.py` las da): hasta 64 de 73 s en 4-3.
+
+**Niebla de la pantalla de carga**: sin reproducir. En 1-1 y 4-3 con FG de NVIDIA (-174901, `scripts/burst-flicker.py`) la
+diferencia media entre imágenes seguidas no pasa de 0,6 niveles de 255 ni la de ningún punto de 8.
+
+**Hundimiento tras cambiar de mapa**: en la partida -20261222-194357 el trabajo de la GPU pasa de 21 a 80 ms por fotograma en
+la carga de los 412-425 s, vuelve a 22 ms a los 536 s y sube otra vez con la carga siguiente. No es la paginación (casi sin
+lecturas de disco). Sin reproducir en la ruta 1-1, Nexo, 1-1, Nexo, 1-1 (-175726: 15-19 ms), con ~500 MB más de presupuesto de VRAM.
