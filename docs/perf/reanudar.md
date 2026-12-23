@@ -24,6 +24,11 @@ N+1 antes del DLSS y la interfaz del N, separando los búferes que comparten (co
 funciona en 8 GB con texturas reducidas (`resultados.md`, "Frame Generation x2 en 8 GB"). La interfaz
 del launcher se hace en otro chat: lo que condiciona su diseño está en `docs/launcher-fg.md`.
 
+**Actualización (2026-12-23):** lo siguiente es la niebla de la pantalla de carga, `plan-niebla-carga.md` (sin empezar; su
+última sección dice cómo retomarlo). La rama al día es `launcher/nuevo`, que contiene `perf/herramientas`. Reparto de
+chats: el rendimiento y los fallos del juego, en el del entorno de desarrollo; el launcher, en el suyo. Los dos comparten
+esta carpeta: no cambiar de rama ni compilar en uno mientras el otro trabaja, y mirar `git status` antes de empezar.
+
 ## Antes de empezar
 
 1. `scripts\cargo.ps1 build --release` desde `src` si el código cambió; el binario coincide con el

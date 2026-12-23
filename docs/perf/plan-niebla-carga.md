@@ -1,6 +1,7 @@
 # Plan: la niebla de la pantalla de carga
 
-Preparado el 2026-12-23. **Sin empezar:** espera el visto bueno del usuario. Sustituye al paso B de `plan-memoria-mapas.md`.
+Preparado el 2026-12-23 en el chat del launcher. **Sin empezar.** Lo continúa el chat del entorno de desarrollo, cuando el
+usuario lo pida allí. Sustituye al paso B de `plan-memoria-mapas.md`. Cómo retomarlo, al final.
 
 Fallo descrito por el usuario: la niebla parpadea en algunas zonas, se oscurece de más y da saltos raros.
 
@@ -66,3 +67,46 @@ Primero la prueba que más descarta, cambiando una sola cosa cada vez y con dos 
 - La carga no se alarga más de 1 s, y los fps y los tirones de la ruta habitual no empeoran.
 - Pasan las pruebas y no hay cortes de sonido.
 - El usuario lo confirma en su pantalla. Hasta entonces, no se da por cerrado.
+
+## Para retomarlo en otro chat
+
+**Estado.** Rama `launcher/nuevo` (contiene `perf/herramientas` y todo lo de la 0.4.1), sin subir. Binario de medir:
+`scripts\cargo.ps1 build --release -p dsport`. El zip 0.4.1 del 23 de diciembre a las 21:11 ya lleva los arreglos del
+cambio de DLSS y de la apertura de archivos.
+
+**Siguiente acción:** paso 1, punto 2 (comprobar el instrumento).
+
+**Preguntado al usuario, sin respuesta:** si la ve al viajar con una archipiedra, desde el menú o en ambos casos; con qué
+FG; si puede grabar un vídeo con el móvil.
+
+**Capturar una carga.** `{n}` numera cada carga; sin él, la segunda ráfaga pisa a la primera. Máximo 3.600 imágenes:
+
+```powershell
+.\scripts\perf-run.ps1 -Route '1-1,0-1,1-1' -RouteMinutes 3 -Save prueba -Silent -RouteControl '0:burst load{n} 2000 960'
+python scripts\burst-flicker.py local-data\runs\<sesión>
+```
+
+- Ajustes de la sesión con `-PcSettings @{ FrameGeneration = 1; FrameGenerationKind = 1 }` (Kind 0 automático, 1 AMD);
+  `AntiAliasing`: 0 TAA, 1 ninguno, 2 DLSS. Variables con `-Env @{ ... }`.
+- VRAM ocupada: `python scripts\vram-ballast.py 512 <segundos>` en paralelo.
+- `DS_NATIVE_CACHE_DIR=cache-fg` usa la copia de los shaders ya preparados con FG.
+- `local-data/pairs.py` cuenta las copias por fotograma con FG; `local-data/fog.py` busca el tramo de niebla;
+  `python local-data/audio-table.py <sesión>`, los cortes de sonido.
+- Las ráfagas de las sesiones viejas se borran solas (quedan las de las 10 últimas): copiar aparte la que muestre el fallo.
+- El fallo puede pedir sonido y pantalla completa: probar también sin `-Silent`.
+
+**Dónde mirar en el código** (`crates/runtime/src`)
+
+- `native_rt/exec.rs`, `own_ww` y `sub_snaps`: reparto de páginas entre CPU y GPU; el fallo antiguo de las nubes.
+  Interruptores: `DS_NATIVE_EXEC_OWN_WW=0` y `DS_NATIVE_EXEC_SUB_SNAPS=0`.
+- `native_rt/present.rs`: `own_fg_inputs` (en la carga no hay imagen sin interfaz: FG recibe la imagen entera),
+  `own_ffx_frame` (FG de AMD) y `request_burst`.
+- `hle/libs/videoout.rs`, `burst_hotkey`: Mayús+F10. Sin comprobar si guarda algo con el renderer actual.
+- `native_rt/images.rs`: imágenes soltadas y rehechas.
+
+**Otros pendientes del entorno de desarrollo**
+
+- Primera carga de 1-1 tras reiniciar el PC (lo prueba el usuario; antes, unos 47 s).
+- ~15-20 s a ~25 fps al volver a DLSS: sin causa.
+- Con FG, ~43 fps propios frente a ~46 el día 20: sin causa.
+- Caída al cambiar de mapa: el usuario la da por solucionada; reabrir si vuelve (datos en `resultados.md`).
