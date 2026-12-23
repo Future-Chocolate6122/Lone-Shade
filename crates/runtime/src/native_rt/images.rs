@@ -3392,6 +3392,18 @@ impl Reg {
     /// (`max_bytes`: given back the longest unused first until that many bytes, under the budget's
     /// pressure alone; `u64::MAX` gives back every one found, at most `max` of them.)
     pub fn evict_unused(&mut self, ex: &mut Exec, keep: u64, max: usize, max_bytes: u64) -> (u64, u64) {
+        self.evict_unused_of(ex, keep, max, max_bytes, &|_, _| true)
+    }
+
+    /// The GPU's images of the render sizes left (`dispmode::take_left`), their halves, quarters
+    /// and twelfths, not used in the last `keep` flips nor since 6 flips after theirs was left
+    /// (`left`: each size with that flip; one used now and then is not of the size left), given back: under the budget's pressure
+    /// they stayed ~120 flips, 27 s at the 4 frames a second they caused (run -181445).
+    pub fn evict_left(&mut self, ex: &mut Exec, left: &[((u32, u32), u64)], keep: u64) -> (u64, u64) {
+        self.evict_unused_of(ex, keep, usize::MAX, u64::MAX, &|s, k| s.gpu_written(k) && left.iter().any(|&(l, at)| of_render_size(l, (k.width, k.height)) && s.last_use(k) <= at + 6))
+    }
+
+    fn evict_unused_of(&mut self, ex: &mut Exec, keep: u64, max: usize, max_bytes: u64, which: &dyn Fn(&Self, &ImageKey) -> bool) -> (u64, u64) {
         let now = self.now;
         if now <= keep {
             return (0, 0);
@@ -3404,6 +3416,7 @@ impl Reg {
         let mut victims: Vec<(u64, ImageKey)> = self
             .images
             .keys()
+            .filter(|k| which(self, k))
             .filter(|k| !self.unfilled.contains_key(k) && !self.stencil_of.values().any(|d| d == *k))
             // (Not a texture that came back soon after its last give-back, for a while: `came_back`.)
             .filter(|k| self.came_back.get(k).is_none_or(|&f| f + came_back_hold() <= now))
@@ -5875,6 +5888,12 @@ fn past_alloc_check() -> bool {
     *ON.get_or_init(|| std::env::var("DS_NATIVE_PAST_ALLOC").ok().as_deref() != Some("0"))
 }
 
+/// Whether `size` is a target's of render size `full`: itself, its half, quarter or twelfth
+/// (rounded either way).
+fn of_render_size(full: (u32, u32), size: (u32, u32)) -> bool {
+    [1, 2, 4, 12].iter().any(|&d| (size.0 == full.0 / d || size.0 == full.0.div_ceil(d)) && (size.1 == full.1 / d || size.1 == full.1.div_ceil(d)))
+}
+
 /// The order in which a pressure round picks the slab to drain (`Reg::evict_slabs`), smallest
 /// first: the bytes of its textures used in the last `keep` flips, then the bytes it holds. With
 /// `DS_NATIVE_DRAIN_BY_USE=0` no texture counts as in use, `in_use` is 0 for every slab and the
@@ -5897,6 +5916,15 @@ mod tests {
     fn soft_pressure_drains_no_texture_in_use() {
         assert!(drains(0, true) && drains(0, false) && drains(1, false));
         assert!(!drains(1, true));
+    }
+
+    #[test]
+    fn a_render_sizes_targets() {
+        assert!(of_render_size((2560, 1440), (2560, 1440)));
+        assert!(of_render_size((2560, 1440), (1280, 720)));
+        assert!(of_render_size((2560, 1440), (214, 120)));
+        assert!(!of_render_size((2560, 1440), (2048, 2048)));
+        assert!(!of_render_size((853, 480), (1280, 720)));
     }
 
     #[test]

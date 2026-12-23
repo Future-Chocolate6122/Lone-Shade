@@ -99,6 +99,24 @@ static PULSES: AtomicU64 = AtomicU64::new(0);
 /// window settles before the targets are made again).
 static WANT: AtomicU64 = AtomicU64::new(0);
 static WANT_TICKS: AtomicU32 = AtomicU32::new(0);
+/// Ticks a larger render size holds before it is applied: the menu's list goes one mode at a time,
+/// and 0.33 s on Native AA made its 2560x1440 targets beside the ones in use, 7.2 GB of a budget of
+/// 6.7, frames of 134 ms and slow for the session's rest (the player's session 20261223-155301; run
+/// -181445). A smaller size, and the first one, after 20. (`DS_SIZE_WAIT=<ticks>`.)
+const LARGER_TICKS: u32 = 90;
+
+/// Render sizes left since the native renderer last asked (`take_left`).
+static LEFT: parking_lot::Mutex<Vec<(u32, u32)>> = parking_lot::Mutex::new(Vec::new());
+
+/// The render sizes left since the last call, for the native renderer to free their targets.
+pub fn take_left() -> Vec<(u32, u32)> {
+    LEFT.try_lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
+}
+
+/// The ticks a render size `want` holds before it takes `cur`'s place.
+fn settle_ticks(cur: (u32, u32), want: (u32, u32), first: bool) -> u32 {
+    if !first && want.0 as u64 * want.1 as u64 > cur.0 as u64 * cur.1 as u64 { LARGER_TICKS } else { 20 }
+}
 /// A render size asked for in a run without a window by the control command
 /// `rsize` (width << 32 | height; 0: the title's own), for in-run
 /// comparisons: applied by a mode pulse as the Render Scale is.
@@ -497,6 +515,12 @@ pub fn tick() {
         let (ow, oh) = output_size();
         let (w, h) = shaped_lines(2160, ow, oh);
         (w as u64) << 32 | h as u64
+    } else if want == 0 && RENDER.load(Ordering::Relaxed) != 0 && matches!(TITLE_MODE.load(Ordering::Relaxed), 3 | 5) {
+        // (Modes 3 and 5 by their size too: with none held the pulse's own mode, 4, made the
+        // title a whole set of 3840x2160 targets for its two frames, 8.0 GB of a budget of 6.6
+        // at the anti-aliasing turned off, run -181445.)
+        let (w, h) = sizes(TITLE_MODE.load(Ordering::Relaxed)).0;
+        (w as u64) << 32 | h as u64
     } else {
         want
     };
@@ -504,7 +528,13 @@ pub fn tick() {
         WANT_TICKS.store(0, Ordering::Relaxed);
         return;
     }
-    if WANT_TICKS.fetch_add(1, Ordering::Relaxed) < 20 || want == RENDER.load(Ordering::Relaxed) {
+    let wait = {
+        static FROM_ENV: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let title = sizes(TITLE_MODE.load(Ordering::Relaxed)).0;
+        let size = if want == 0 { title } else { ((want >> 32) as u32, want as u32) };
+        FROM_ENV.get_or_init(|| std::env::var("DS_SIZE_WAIT").ok().and_then(|v| v.parse().ok())).unwrap_or(settle_ticks(render_size(), size, PULSES.load(Ordering::Relaxed) == 0))
+    };
+    if WANT_TICKS.fetch_add(1, Ordering::Relaxed) < wait || want == RENDER.load(Ordering::Relaxed) {
         return;
     }
     let title = TITLE_MODE.load(Ordering::Relaxed);
@@ -517,6 +547,9 @@ pub fn tick() {
     if size_of(old) != size_of(want) {
         let (w, h) = size_of(old);
         crate::gpu::images::note_left_size(w, h);
+        if crate::native_rt::own() {
+            LEFT.lock().push((w, h));
+        }
     }
     // (The size in effect is the new one: the check above must not note the old one again.)
     let (nw, nh) = size_of(want);
@@ -729,6 +762,14 @@ pub fn status() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_larger_size_waits() {
+        assert_eq!(settle_ticks((1280, 720), (2560, 1440), false), LARGER_TICKS);
+        assert_eq!(settle_ticks((2560, 1440), (1280, 720), false), 20);
+        assert_eq!(settle_ticks((1280, 720), (1280, 720), false), 20);
+        assert_eq!(settle_ticks((1280, 720), (2560, 1440), true), 20);
+    }
 
     #[test]
     fn wide_shapes_lines() {

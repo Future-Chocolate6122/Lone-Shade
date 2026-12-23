@@ -2825,3 +2825,24 @@ diferencia media entre imágenes seguidas no pasa de 0,6 niveles de 255 ni la de
 **Hundimiento tras cambiar de mapa**: en la partida -20261222-194357 el trabajo de la GPU pasa de 21 a 80 ms por fotograma en
 la carga de los 412-425 s, vuelve a 22 ms a los 536 s y sube otra vez con la carga siguiente. No es la paginación (casi sin
 lecturas de disco). Sin reproducir en la ruta 1-1, Nexo, 1-1, Nexo, 1-1 (-175726: 15-19 ms), con ~500 MB más de presupuesto de VRAM.
+Tampoco sale con 704 MiB de VRAM ocupados (`scripts/vram-ballast.py`, -180150: hasta el 100 % del límite) ni con el FG de AMD y
+512 MiB (-180536): GPU 16-22 ms en las cinco visitas. Con el FG de AMD el 50 % de los fotogramas de la niebla de carga son copias
+del anterior (1 % con el de NVIDIA).
+
+## Hundimiento al cambiar el modo de DLSS o apagar el antialiasing: arreglado (2026-12-23)
+
+1-1 caminando, 512 MiB de VRAM ocupados, FG de NVIDIA; de Rendimiento a Native AA, a Equilibrado, sin antialiasing y vuelta:
+
+| Tramo | Antes (-181445) | Con el arreglo (-182414 / -183201) |
+|---|---|---|
+| Native AA | 17,9 fps | 24,2 / 24,7 |
+| Sin antialiasing | 9,0 fps, VRAM 8.007 de 6.629 MiB | 31,9 / 38,9, VRAM 6.627 / 6.800 |
+| Tras volver a DLSS (primer tramo) | 38,6 fps | 25,0 / 25,5 |
+
+- Para volver al tamaño propio del juego, el port pasaba dos fotogramas por el modo de pantalla 4 sin tamaño puesto: un juego
+  entero de imágenes a 3840x2160. Ahora pide el tamaño (`dispmode::tick`).
+- Las imágenes del tamaño dejado se guardaban ~120 fotogramas, 27 s a 4 fps. Ahora se devuelven a los ~8 (`evict_left`,
+  `DS_LEFT_FREE=0` lo quita).
+- Un tamaño mayor espera 1,5 s sin cambios (`DS_SIZE_WAIT`): el menú pasa por Native AA al recorrer la lista.
+- Queda: ~15-20 s a ~25 fps tras volver a DLSS. En ese tramo la sesión de antes iba mejor (38,6): sin explicar.
+- Imágenes de los cinco tramos revisadas: sin fallos visibles.

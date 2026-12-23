@@ -15097,6 +15097,8 @@ struct XStats {
     fliplog_last: (Duration, Duration, Duration),
     /// Every frame drawn: the flip of the last eviction round (`evict_unused`).
     last_evict: u64,
+    /// The render sizes left and the flip each was seen at (`dispmode::take_left`).
+    left_sizes: Vec<((u32, u32), u64)>,
     evict_rounds: u64,
     /// The memory thread's look the targeted rounds count from (`VRAM_LOOK`), and the bytes given
     /// back since it (`VRAM_EXCESS`).
@@ -21163,6 +21165,28 @@ impl Run {
                         let (n, b) = lx.img.evict_textures_all(&mut lx.ex);
                         tp[1] += te.elapsed();
                         crate::info!("native exec: Texture Detail changed (textures held without their top level: {}): {n} textures given back at flip {} ({} MiB) in {:.1} ms, made again under it at their next use", ::native::exec::tex_less(), self.flips, b >> 20, te.elapsed().as_secs_f64() * 1e3);
+                    }
+                    // (A render size left: its targets given back once nothing used them for 8 flips,
+                    // looked at every 4 for 60 flips, whatever the memory's pressure: `evict_left`.
+                    // `DS_LEFT_FREE=0`: as any image unused.)
+                    for size in crate::dispmode::take_left() {
+                        self.stats.left_sizes.retain(|l| l.0 != size);
+                        self.stats.left_sizes.push((size, self.flips));
+                    }
+                    if !self.stats.left_sizes.is_empty() && self.flips % 4 == 0 {
+                        static ON: OnceLock<bool> = OnceLock::new();
+                        if *ON.get_or_init(|| std::env::var("DS_LEFT_FREE").ok().as_deref() != Some("0")) {
+                            let te = Instant::now();
+                            let left = self.stats.left_sizes.clone();
+                            let lx = self.k.sync();
+                            let (n, b) = lx.img.evict_left(&mut lx.ex, &left, 8);
+                            tp[1] += te.elapsed();
+                            if n > 0 {
+                                crate::info!("native exec: {n} targets of the render sizes left {left:?} given back at flip {} ({} MiB) in {:.1} ms", self.flips, b >> 20, te.elapsed().as_secs_f64() * 1e3);
+                            }
+                        }
+                        let now = self.flips;
+                        self.stats.left_sizes.retain(|l| now < l.1 + 60);
                     }
                     let commit_only = slab_drain_first() && VRAM_COMMIT_ONLY.load(Ordering::Relaxed);
                     let (every, keep) = if pressed { (15, if commit_only { 300 } else { 30 }) } else { (120, 300) };
