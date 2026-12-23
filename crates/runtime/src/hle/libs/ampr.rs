@@ -191,6 +191,8 @@ struct AprFile {
     at: crate::hle::kernel::fs::Found,
     size: u64,
     handle: Mutex<Option<Arc<File>>>,
+    /// Its opening ahead asked for (`open_ahead`).
+    asked: std::sync::atomic::AtomicBool,
     /// Content the port serves from memory (`crate::pcsettings`: title files it extends).
     mem: Option<Arc<Vec<u8>>>,
 }
@@ -231,7 +233,7 @@ fn resolve_path(guest: &str) -> Result<(u32, u64), i32> {
     if let Some(d) = &mem {
         crate::info!("apr: '{guest}' served from the port's extended copy ({} bytes)", d.len());
     }
-    t.files.push(Arc::new(AprFile { path: guest.to_string(), at, size: md.size, handle: Mutex::new(None), mem }));
+    t.files.push(Arc::new(AprFile { path: guest.to_string(), at, size: md.size, handle: Mutex::new(None), asked: Default::default(), mem }));
     let id = t.files.len() as u32;
     t.by_path.insert(guest.to_string(), id);
     Ok((id, md.size))
@@ -253,6 +255,54 @@ fn open_handle(f: &AprFile) -> Result<Arc<File>, i32> {
     })?);
     *h = Some(file.clone());
     Ok(file)
+}
+
+/// The threads that open files ahead (`open_ahead`): with 1, 4, 8 and 16 the test PC's NVMe drive
+/// opened 241, 866, 1,504 and 2,046 files a second.
+const OPENERS: usize = 16;
+
+/// The files to open ahead.
+static TO_OPEN: Mutex<std::collections::VecDeque<Arc<AprFile>>> = Mutex::new(std::collections::VecDeque::new());
+static TO_OPEN_CV: Condvar = Condvar::new();
+
+/// Opens a file the title will read, on threads of their own: a file's first opening since Windows
+/// started costs ~3.5 ms (the antivirus looks at it), its read 0.2, and the title's reads run in
+/// order on one thread, so a level's ~15,000 files were opened one after the other: 200-300 a second,
+/// the reader waiting for them all the while (4-2 in run 20261223-173900; ~1,000 a second opened
+/// ahead, 2-2 in -174307). The reads keep their order; one whose file is still being opened waits for
+/// it at its handle's lock. (Not when their paths are resolved: the title resolves the 223,333 files of
+/// all its levels as it starts, and opening them all took 75 s, run 20261223-174901.)
+/// (`DS_APR_AHEAD=0`: opened at their read, as before.)
+fn open_ahead(f: &Arc<AprFile>) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    static START: std::sync::Once = std::sync::Once::new();
+    if !*ON.get_or_init(|| std::env::var("DS_APR_AHEAD").ok().as_deref() != Some("0")) || f.mem.is_some() || !matches!(f.at, crate::hle::kernel::fs::Found::Host(_)) {
+        return;
+    }
+    if f.asked.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    START.call_once(|| {
+        for n in 0..OPENERS {
+            let _ = std::thread::Builder::new().name(format!("apr-open{n}")).stack_size(256 << 10).spawn(move || {
+                loop {
+                    let f = {
+                        let mut g = TO_OPEN.lock();
+                        loop {
+                            if let Some(f) = g.pop_front() {
+                                break f;
+                            }
+                            TO_OPEN_CV.wait(&mut g);
+                        }
+                    };
+                    // (One that fails is opened again, and said, at its read.)
+                    let _ = open_handle(&f);
+                }
+            });
+        }
+    });
+    TO_OPEN.lock().push_back(f.clone());
+    TO_OPEN_CV.notify_one();
 }
 
 /// Common worker of the sceKernelAprResolveFilepaths* family.
@@ -339,7 +389,41 @@ static DONE: Mutex<Option<HashMap<u32, (i32, u32)>>> = Mutex::new(None);
 static DONE_CV: Condvar = Condvar::new();
 pub static STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3]; // submissions, reads, bytes
 
+/// Each worker's time in its submissions, ns (`DS_IO_LOG`).
+static BUSY: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
+
+/// The reads' time in getting their file open, ns, and how many took over 1 ms (`DS_IO_LOG`).
+static OPENING: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// `DS_IO_LOG=1` (diagnosis): a line for every second with reads or work waiting: the submissions,
+/// reads and MiB of that second, each worker's busy part of it and the submissions waiting at its
+/// end. For what a level's load waits for (docs/perf/plan-memoria-mapas.md).
+fn start_io_log() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var("DS_IO_LOG").ok().as_deref() != Some("1") {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("io-log".into()).spawn(|| {
+            let now = |a: &[std::sync::atomic::AtomicU64]| a.iter().map(|v| v.load(Ordering::Relaxed)).collect::<Vec<u64>>();
+            let (mut st, mut busy, mut op, mut at) = (now(&STATS), now(&BUSY), now(&OPENING), std::time::Instant::now());
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let (st2, busy2, op2, secs) = (now(&STATS), now(&BUSY), now(&OPENING), at.elapsed().as_secs_f64());
+                at = std::time::Instant::now();
+                let waiting: Vec<usize> = QUEUES.lock().iter().map(|q| q.pending.lock().len()).collect();
+                if st2 != st || busy2 != busy || waiting.iter().any(|&n| n > 0) {
+                    let part: Vec<String> = busy2.iter().zip(&busy).take(waiting.len()).map(|(b, a)| format!("{:.0}%", (b - a) as f64 / 1e7 / secs)).collect();
+                    crate::info!("io: {} submissions, {} reads, {:.1} MiB in {secs:.2} s; workers busy {}; waiting {waiting:?}; opening {:.0} ms, {} over 1 ms; {} to open ahead", st2[0] - st[0], st2[1] - st[1], (st2[2] - st[2]) as f64 / (1u64 << 20) as f64, part.join(" "), (op2[0] - op[0]) as f64 / 1e6, op2[1] - op[1], TO_OPEN.lock().len());
+                }
+                (st, busy, op) = (st2, busy2, op2);
+            }
+        });
+    });
+}
+
 fn queue(prio: u32) -> &'static Queue {
+    start_io_log();
     let prio = prio.min(15) as usize;
     let mut qs = QUEUES.lock();
     while qs.len() <= prio {
@@ -385,7 +469,9 @@ fn worker(n: usize, q: &'static Queue) {
                 q.cv.wait(&mut g);
             }
         };
+        let t = std::time::Instant::now();
         let (res, err_off) = execute(&s);
+        BUSY[n.min(15)].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if s.result != 0 {
             // (Not into a page being imported: `importgate`.)
             let _gate = crate::native_rt::importgate::store();
@@ -441,7 +527,11 @@ fn read_into(file_id: u32, dest: u64, size: u64, offset: u64) -> Result<(), i32>
         STATS[2].fetch_add(size, Ordering::Relaxed);
         return Ok(());
     }
+    let t = std::time::Instant::now();
     let h = open_handle(&f)?;
+    let ns = t.elapsed().as_nanos() as u64;
+    OPENING[0].fetch_add(ns, Ordering::Relaxed);
+    OPENING[1].fetch_add((ns > 1_000_000) as u64, Ordering::Relaxed);
     if crate::hle::iostat::note("apr", &f.path, crate::hle::iostat::What::Read, size) {
         crate::info!("apr: read {} [{offset:#x}+{size:#x}] -> {dest:#x}", f.path);
     }
@@ -671,6 +761,9 @@ fn fixed(cb: u64, opc: u8, b1: u8, b2: u8, b3: u8, addr: u64, value: u64, extra:
 }
 
 fn read_rec(file: u32, dest: u64, size: u64, offset: u64) -> Vec<u8> {
+    if let Some(f) = self::file(file) {
+        open_ahead(&f);
+    }
     let ext = offset >> 32 != 0;
     let mut b = Bits::new(if ext { REC_READ_EXT } else { REC_READ }, op::READ);
     b.put(8, ext as u64);
