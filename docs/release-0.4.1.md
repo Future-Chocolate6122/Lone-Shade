@@ -30,7 +30,6 @@ Si no tenías Frame Generation activado y nunca lo habías cambiado, se activar�
 ### Problemas conocidos
 
 - Al volver a DLSS durante la partida, los fps pueden bajar unos 15-20 segundos.
-- Tras viajar a otro mapa, los fps pueden caer mucho y no recuperarse. Si ocurre, reinicia el juego.
 - La niebla de la pantalla de carga puede verse a saltos o parpadear, sobre todo con Frame Generation de AMD.
 - Los 60 fps propios no son estables en las zonas más cargadas.
 - A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
