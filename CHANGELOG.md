@@ -16,6 +16,9 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 - The launcher has a new page, Ajustes, before Gráficos, with a switch to skip what plays when the game
   starts. The game's own setting for it, Skip Intro, now skips the opening movie too and not only the logos.
 - Saving the next 60 frames, which was on F10, is now on Shift+F10.
+- Changing the upscaling mode or turning the anti-aliasing off during play no longer fills the video memory of
+  8 GB cards: the frame rate fell to about 9 fps with it off. Going back to DLSS can still be slow for 15-20 s.
+- A level's files are opened ahead of their reads: a level loaded for the first time reads its files faster.
 
 ## 0.4.0
 

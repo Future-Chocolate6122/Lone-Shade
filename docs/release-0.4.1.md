@@ -4,6 +4,8 @@
 
 - **El sonido ya no se corta.** En la 0.4.0, los hilos del juego que lo mezclan podían despertarse tarde.
 - **Frame Generation de NVIDIA se usa cuando está elegido.** Si faltaban sus archivos, la 0.4.0 usaba el de AMD sin avisar. Ahora el launcher ofrece descargar todo lo que falte al abrirse y antes de jugar.
+- **Cambiar el modo de DLSS o apagar el antialiasing durante la partida** ya no llena la memoria de vídeo ni hunde los fps en tarjetas de 8 GB.
+- **Los archivos de un mapa que se carga por primera vez se leen más rápido.**
 - Los archivos de NVIDIA ya no se descargan otra vez con cada versión: se guarda una copia junto a los ajustes.
 
 ### Launcher
@@ -27,7 +29,9 @@ Si no tenías Frame Generation activado y nunca lo habías cambiado, se activar�
 
 ### Problemas conocidos
 
-- Cambiar el modo de DLSS o apagar el antialiasing durante la partida puede hundir los fps. Si ocurre, reinicia el juego.
+- Al volver a DLSS durante la partida, los fps pueden bajar unos 15-20 segundos.
+- Tras viajar a otro mapa, los fps pueden caer mucho y no recuperarse. Si ocurre, reinicia el juego.
+- La niebla de la pantalla de carga puede verse a saltos o parpadear, sobre todo con Frame Generation de AMD.
 - Los 60 fps propios no son estables en las zonas más cargadas.
 - A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
 - No se ha probado en tarjetas AMD ni Intel, ni una partida completa.
