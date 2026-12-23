@@ -38,6 +38,7 @@ Cierra el juego y el launcher, y descomprime la versión nueva encima de la ante
 
 - Partidas y ajustes: `%APPDATA%\Regaliant`.
 - Shaders y registros: `%LOCALAPPDATA%\Regaliant`.
+- Archivos de NVIDIA: junto al programa, en `upscalers`, con una copia en `%APPDATA%\Regaliant\nvidia` para no descargarlos otra vez con cada versión.
 
 El juego copia cada partida en `%APPDATA%\Regaliant\save-backups` antes de cambiarla por primera vez en cada sesión.
 

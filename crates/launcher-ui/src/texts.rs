@@ -2,7 +2,7 @@
 
 use dsconfig::game::{Problem, VERSION};
 use launcher_core::prepare::{Cause, Stale, code_text};
-use launcher_core::settings::AntiAliasing;
+use launcher_core::settings::{AntiAliasing, FrameGeneration};
 
 pub const APP: &str = "Lone Shade";
 pub const GAME: &str = "Demon's Souls";
@@ -56,9 +56,10 @@ pub const SKIP_INTRO: &str = "Saltar las cinemáticas de inicio";
 pub const SKIP_INTRO_HINT: &str = "Quita los logos y corta el vídeo de introducción a los dos segundos, más o menos.";
 
 pub const AA: &str = "Antialiasing y reescalado";
-pub const AA_DLSS_MISSING: &str = "Falta el archivo de NVIDIA. Se ofrecerá descargarlo al pulsar Jugar.";
-pub const DLSS_TITLE: &str = "Descargar DLSS";
-pub const USE_TAA: &str = "Usar TAA";
+pub const NVIDIA_MISSING: &str = "Faltan archivos de NVIDIA. Se ofrecerá descargarlos al pulsar Jugar.";
+pub const DOWNLOAD_TITLE: &str = "Descargar de NVIDIA";
+pub const NO_DOWNLOAD: &str = "No descargar";
+pub const DOWNLOAD_THEN_SHADERS: &str = "Después hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más.";
 
 pub const FG: &str = "Frame Generation";
 pub const FG_HINT: &str = "Muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes.";
@@ -124,10 +125,29 @@ pub fn anti_aliasing(a: AntiAliasing) -> (&'static str, &'static str) {
     }
 }
 
-pub fn download_text(mb: u64, licences: usize, frame_generation: bool) -> String {
+pub fn frame_generation(f: FrameGeneration) -> &'static str {
+    match f {
+        FrameGeneration::Off => "Desactivado",
+        FrameGeneration::Nvidia => "NVIDIA (DLSS)",
+        FrameGeneration::Amd => "AMD (FSR)",
+    }
+}
+
+/// What is used when NVIDIA's files are not downloaded.
+pub fn without_nvidia(dlss: bool, frame_generation: bool) -> &'static str {
+    match (dlss, frame_generation) {
+        (true, true) => "Sin los archivos de NVIDIA se usan el TAA del juego y el Frame Generation de AMD.",
+        (true, false) => "Sin el archivo de NVIDIA se usa el TAA del juego.",
+        _ => "Sin los archivos de NVIDIA se usa el Frame Generation de AMD.",
+    }
+}
+
+/// The offer of NVIDIA's files; `after`: what comes with the answer.
+pub fn download_text(frame_generation: bool, mb: u64, licences: usize, after: &str) -> String {
+    let what = if frame_generation { "DLSS y Frame Generation" } else { "DLSS" };
     let licences = if licences > 1 { "sus licencias" } else { "su licencia" };
-    let after = if frame_generation { "\n\nDespués hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más." } else { "" };
-    format!("Hacen falta los archivos de DLSS de NVIDIA ({mb} MB). Se descargan de los repositorios de NVIDIA en GitHub. Al descargarlos aceptas {licences}.{after}")
+    let after = if after.is_empty() { String::new() } else { format!("\n\n{after}") };
+    format!("Para usar {what} hacen falta archivos de NVIDIA ({mb} MB). Se descargan de sus repositorios en GitHub. Al descargarlos aceptas {licences}.{after}")
 }
 
 pub fn low_disk(free: &str) -> String {

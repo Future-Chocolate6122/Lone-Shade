@@ -29,7 +29,7 @@ NVIDIA's 'nvngx_dlss.dll' is under NVIDIA's own license and not included. On RTX
 
 ## Frame generation
 
-Frame Generation (SETTINGS > PC) shows a generated frame between each two of the game's, so the picture moves more smoothly. The game itself keeps its own frame rate and speed. On RTX 40 and RTX 50 cards it uses DLSS Frame Generation, which needs NVIDIA's files: turning it on in the launcher fetches them. 3x and 4x need an RTX 50 card and give 2x on others. Other cards use FSR Frame Generation, which ships with Regaliant. Frame generation works best from about 60 fps of the game's own. On NVIDIA cards, turn it on before you play: turned on during play, it starts the next time you start the game. Turning it on or off means the shaders are prepared again once.
+Frame Generation (SETTINGS > PC) shows a generated frame between each two of the game's, so the picture moves more smoothly. The game itself keeps its own frame rate and speed. On RTX 40 and RTX 50 cards it uses DLSS Frame Generation, which needs NVIDIA's files: the launcher offers to fetch them. The launcher turns it on unless you chose otherwise, and its list has NVIDIA's (DLSS) and AMD's (FSR), which also runs on RTX 40 and RTX 50 cards. 3x and 4x need an RTX 50 card and give 2x on others. Other cards use FSR Frame Generation, which ships with Regaliant. Frame generation works best from about 60 fps of the game's own. On NVIDIA cards, turn it on before you play: turned on during play, it starts the next time you start the game. Turning it on or off means the shaders are prepared again once.
 
 NVIDIA and DLSS are trademarks of NVIDIA Corporation. Intel and XeSS are trademarks of Intel Corporation. AMD and FSR are trademarks of Advanced Micro Devices, Inc.
 

@@ -1,7 +1,7 @@
 //! What the window shows (`View`, made by the engine) and what the player asks of it (`Action`):
 //! the drawing knows nothing else of the game.
 
-use launcher_core::settings::AntiAliasing;
+use launcher_core::settings::{AntiAliasing, FrameGeneration};
 
 /// The game folder, as the page shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +48,11 @@ pub struct View {
     pub anti_aliasing_offered: Vec<AntiAliasing>,
     /// DLSS is chosen and NVIDIA's file for it is still to be fetched.
     pub dlss_missing: bool,
-    pub frame_generation: bool,
+    pub frame_generation: FrameGeneration,
+    /// What can be chosen on this PC, in their order.
+    pub frame_generation_offered: Vec<FrameGeneration>,
+    /// NVIDIA's is chosen and its files are still to be fetched.
+    pub frame_generation_missing: bool,
     pub full_textures: bool,
     /// The logos and the opening movie are skipped when the game starts.
     pub skip_intro: bool,
@@ -94,7 +98,7 @@ pub enum Action {
     /// Prepare the shaders again after it could not be done.
     PrepareAgain,
     AntiAliasing(AntiAliasing),
-    FrameGeneration(bool),
+    FrameGeneration(FrameGeneration),
     FullTextures(bool),
     SkipIntro(bool),
     OpenLogs,

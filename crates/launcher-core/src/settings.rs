@@ -111,18 +111,51 @@ pub fn anti_aliasing_offered(upscalers: &Path, dlss_card: bool) -> Vec<AntiAlias
 }
 
 const FRAME_GENERATION: &str = "FrameGeneration";
+/// 0: DLSS's where the card and NVIDIA's files have it, else FSR's; 1: FSR's.
+const FRAME_GENERATION_KIND: &str = "FrameGenerationKind";
 
-/// Whether Frame Generation is on (2x, 3x or 4x).
-pub fn frame_generation(file: &Path) -> bool {
-    get(file, FRAME_GENERATION).unwrap_or(0) != 0
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameGeneration {
+    Off,
+    /// DLSS Frame Generation.
+    Nvidia,
+    /// FSR Frame Generation.
+    Amd,
 }
 
-/// Turns Frame Generation on (2x; 3x or 4x chosen in the game stay) or off.
-pub fn set_frame_generation(file: &Path, on: bool) -> std::io::Result<()> {
-    if on == frame_generation(file) {
-        return Ok(());
+/// Frame Generation as the file has it (2x, 3x and 4x alike) on a card that has DLSS's or not
+/// (None: never chosen).
+pub fn frame_generation(file: &Path, dlss_card: bool) -> Option<FrameGeneration> {
+    Some(match get(file, FRAME_GENERATION)? {
+        0 => FrameGeneration::Off,
+        _ if dlss_card && get(file, FRAME_GENERATION_KIND) != Some(1) => FrameGeneration::Nvidia,
+        _ => FrameGeneration::Amd,
+    })
+}
+
+/// Turns Frame Generation on (2x; 3x or 4x chosen in the game stay) or off. FSR's on a card
+/// without DLSS's is the game's own choice there: a later card with it starts with DLSS's.
+pub fn set_frame_generation(file: &Path, dlss_card: bool, to: FrameGeneration) -> std::io::Result<()> {
+    let on = get(file, FRAME_GENERATION).filter(|&v| v != 0).unwrap_or(1);
+    match to {
+        FrameGeneration::Off => set(file, &[(FRAME_GENERATION, 0)]),
+        FrameGeneration::Nvidia => set(file, &[(FRAME_GENERATION, on), (FRAME_GENERATION_KIND, 0)]),
+        FrameGeneration::Amd => set(file, &[(FRAME_GENERATION, on), (FRAME_GENERATION_KIND, dlss_card as u32)]),
     }
-    set(file, &[(FRAME_GENERATION, on as u32)])
+}
+
+/// What can be chosen: DLSS's on a card that has it (its files may still be fetched), FSR's where
+/// its library is in the upscalers folder, and none.
+pub fn frame_generation_offered(upscalers: &Path, dlss_card: bool) -> Vec<FrameGeneration> {
+    let here = |names: &[&str]| names.iter().all(|n| upscalers.join(n).is_file());
+    let mut v = vec![FrameGeneration::Off];
+    if dlss_card && here(&["sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"]) {
+        v.push(FrameGeneration::Nvidia);
+    }
+    if here(&["amd_fidelityfx_framegeneration_vk.dll"]) {
+        v.push(FrameGeneration::Amd);
+    }
+    v
 }
 
 const SKIP_INTRO: &str = "SkipIntro";
@@ -172,11 +205,30 @@ mod tests {
         let f = file("lines");
         std::fs::write(&f, "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 3\nother = x\n").unwrap();
         // 4x chosen in the game stays when it is on already.
-        set_frame_generation(&f, true).unwrap();
+        set_frame_generation(&f, true, FrameGeneration::Nvidia).unwrap();
         assert_eq!(get(&f, FRAME_GENERATION), Some(3));
-        set_frame_generation(&f, false).unwrap();
-        set_frame_generation(&f, true).unwrap();
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 1\nother = x\n");
+        set_frame_generation(&f, true, FrameGeneration::Off).unwrap();
+        set_frame_generation(&f, true, FrameGeneration::Nvidia).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "# note\nSetting_PC_AntiAliasing = 2\nSetting_PC_FrameGeneration = 1\nother = x\nSetting_PC_FrameGenerationKind = 0\n");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn frame_generation_follows_the_card() {
+        use FrameGeneration::*;
+        let f = file("fg");
+        assert_eq!(frame_generation(&f, true), None);
+        // On from before the choice of kind: DLSS's on a card that has it.
+        set(&f, &[(FRAME_GENERATION, 1)]).unwrap();
+        assert_eq!(frame_generation(&f, true), Some(Nvidia));
+        assert_eq!(frame_generation(&f, false), Some(Amd));
+        for to in [Amd, Nvidia, Off] {
+            set_frame_generation(&f, true, to).unwrap();
+            assert_eq!(frame_generation(&f, true), Some(to));
+        }
+        // FSR's on a card without DLSS's, then a new card.
+        set_frame_generation(&f, false, Amd).unwrap();
+        assert_eq!(frame_generation(&f, true), Some(Nvidia));
         let _ = std::fs::remove_file(&f);
     }
 

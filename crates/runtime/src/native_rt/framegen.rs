@@ -37,6 +37,17 @@ pub static AB_FG_KIND: AtomicU8 = AtomicU8::new(0);
 /// loaded; 0 not known yet).
 static MAX_GEN: AtomicU32 = AtomicU32::new(0);
 
+/// Which frame generation the launcher chose (Setting_PC_FrameGenerationKind): 0 DLSS-G where it is
+/// offered and FSR's elsewhere, 1 FSR's. Taken when it changes, as `set_choice`'s.
+pub fn set_kind(v: u32) {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let v = v.min(1);
+    if LAST.swap(v, Relaxed) != v {
+        AB_FG_KIND.store(v as u8, Relaxed);
+        crate::info!("native framegen: {} chosen in the settings", ["DLSS's where it is offered", "FSR's"][v as usize]);
+    }
+}
+
 /// The Frame Generation setting (Graphics & Display: Off, 2x, 3x, 4x as 0 to 3), given by the
 /// settings each time they are applied: taken when it changes, so a test's `native set fg`
 /// holds until the setting itself changes.
@@ -106,7 +117,7 @@ pub fn start(sl: &Sl) {
             return;
         }
     };
-    let want = AB_FG.load(Relaxed) != 0 && why.is_empty();
+    let want = AB_FG.load(Relaxed) != 0 && AB_FG_KIND.load(Relaxed) != 1 && why.is_empty();
     if want {
         test_focus(sl);
     }

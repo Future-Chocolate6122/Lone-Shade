@@ -227,18 +227,28 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         ui.add_space(2.0);
         ui.label(RichText::new(texts::anti_aliasing(v.anti_aliasing).1).font(text(14.0)).color(TEXT_2));
         if v.dlss_missing {
-            ui.label(RichText::new(texts::AA_DLSS_MISSING).font(text(14.0)).color(TEXT));
+            ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
         }
     });
     ui.add_space(8.0);
     widgets::card(ui, "", |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
-            if widgets::switch(ui, v.frame_generation, texts::FG).clicked() {
-                acts.push(Action::FrameGeneration(!v.frame_generation));
-            }
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::right_to_left(Align::Center), |ui| {
+                let names: Vec<&str> = v.frame_generation_offered.iter().map(|&f| texts::frame_generation(f)).collect();
+                let chosen = v.frame_generation_offered.iter().position(|&f| f == v.frame_generation).unwrap_or(0);
+                if let Some(i) = widgets::dropdown(ui, texts::FG, &names, chosen).filter(|&i| i != chosen) {
+                    acts.push(Action::FrameGeneration(v.frame_generation_offered[i]));
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new(texts::FG).font(title(17.0)).color(TITLE));
+                });
+            });
         });
         ui.add_space(2.0);
         ui.label(RichText::new(texts::FG_HINT).font(text(14.0)).color(TEXT_2));
+        if v.frame_generation_missing {
+            ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
+        }
     });
     ui.add_space(8.0);
     widgets::card(ui, "", |ui| {

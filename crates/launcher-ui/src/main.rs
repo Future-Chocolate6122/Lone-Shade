@@ -111,8 +111,8 @@ fn main() {
         _ => None,
     };
     // One launcher at a time (two could prepare the shaders twice): a second start brings the
-    // first one to the front.
-    if shots.is_none() && !shell::first_instance("LoneShade") {
+    // first one to the front. (`DS_SECOND_LAUNCHER=1`: a test beside the player's.)
+    if shots.is_none() && std::env::var_os("DS_SECOND_LAUNCHER").is_none() && !shell::first_instance("LoneShade") {
         if let Some(w) = shell::find_window(texts::APP) {
             shell::bring_back(w);
         }

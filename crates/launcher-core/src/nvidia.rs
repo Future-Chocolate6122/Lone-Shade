@@ -69,6 +69,40 @@ pub fn missing(dir: &Path, want: Want) -> Vec<&'static NvFile> {
     FILES.iter().filter(|f| (want == Want::FrameGeneration || f.name == FILE) && !dir.join(f.name).is_file()).collect()
 }
 
+/// Whether `p` is `f` as NVIDIA released it.
+fn whole(p: &Path, f: &NvFile) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() == f.size) && dsconfig::sha::file_sha256(p).is_ok_and(|s| s.eq_ignore_ascii_case(f.sha256))
+}
+
+/// Copies `from` beside `to` first, then names it: never a part of a file under its name.
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let part = to.with_extension("copy");
+    std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
+}
+
+/// NVIDIA's files kept in `shared` too, beside the player's settings, so that another version's
+/// folder has them without another download: those `dir` (its upscalers folder) lacks are copied
+/// from there, those only `dir` has are copied there. Only NVIDIA's own, whole; a file the player
+/// put in `dir` is never replaced. How many were copied into `dir`.
+pub fn share(dir: &Path, shared: &Path) -> usize {
+    share_files(&FILES, dir, shared)
+}
+
+fn share_files(files: &[NvFile], dir: &Path, shared: &Path) -> usize {
+    let mut n = 0;
+    for f in files {
+        let (here, there) = (dir.join(f.name), shared.join(f.name));
+        if !here.exists() {
+            n += (dir.is_dir() && whole(&there, f) && copy(&there, &here).is_ok()) as usize;
+        } else if !there.exists() && whole(&here, f) {
+            let _ = std::fs::create_dir_all(shared).and_then(|_| copy(&here, &there));
+        }
+    }
+    n
+}
+
 /// The missing files' downloads into `dir` (each resumed where an earlier try stopped), checked,
 /// then named; `done` counts the bytes of all of them.
 pub fn fetch(dir: &Path, want: Want, done: &AtomicU64) -> Result<(), String> {
@@ -111,4 +145,37 @@ pub fn fetch(dir: &Path, want: Want, done: &AtomicU64) -> Result<(), String> {
         done.store(before, Relaxed);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in for NVIDIA's file: "abc", with its SHA-256.
+    const ABC: [NvFile; 1] = [NvFile { name: "a.dll", url: "", size: 3, sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", license: "" }];
+
+    #[test]
+    fn a_new_versions_folder_takes_the_files_an_earlier_one_had() {
+        let d = std::env::temp_dir().join(format!("launcher-core-{}-share", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (old, new, shared) = (d.join("old"), d.join("new"), d.join("shared"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("a.dll"), "abc").unwrap();
+        assert_eq!(share_files(&ABC, &old, &shared), 0);
+        assert_eq!(share_files(&ABC, &new, &shared), 1);
+        assert_eq!(std::fs::read(new.join("a.dll")).unwrap(), b"abc");
+        // The player's own copy stays, and is not shared: it is not NVIDIA's as released.
+        std::fs::write(new.join("a.dll"), "own").unwrap();
+        std::fs::remove_file(shared.join("a.dll")).unwrap();
+        assert_eq!(share_files(&ABC, &new, &shared), 0);
+        assert_eq!(std::fs::read(new.join("a.dll")).unwrap(), b"own");
+        assert!(!shared.join("a.dll").exists());
+        // A damaged shared one is not taken.
+        std::fs::write(shared.join("a.dll"), "abd").unwrap();
+        std::fs::remove_file(new.join("a.dll")).unwrap();
+        assert_eq!(share_files(&ABC, &new, &shared), 0);
+        assert!(!new.join("a.dll").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -5,6 +5,11 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 ## Unreleased
 
 - The sound no longer breaks up. In 0.4.0 the game's threads that mix it could wake too late.
+- NVIDIA's Frame Generation is used where it is chosen. The launcher checked only DLSS's file: in a new folder,
+  without the files of NVIDIA's Frame Generation, the game took AMD's without a word. The launcher now offers what
+  is missing as it opens and before it plays, and keeps a copy for the next version's folder.
+- Frame Generation is a list in the launcher: off, NVIDIA (DLSS) or AMD (FSR). It is on unless you turned it
+  off: NVIDIA's on RTX 40 and 50 cards, AMD's on the others.
 - F10 turns the Performance Overlay on and off during play. It now also shows the game's frame time, the
   share of its frames that hold 60 fps, the slow ones, the GPU's time a frame, the video memory Windows
   lets the game have, the upscaler that runs with its sizes, and Frame Generation.

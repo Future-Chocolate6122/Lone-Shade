@@ -489,6 +489,7 @@ pub fn apply() {
     // renderer's own (`native_rt::framegen`) where it runs, else main's renderer's.
     if crate::native_rt::own() {
         crate::native_rt::upscale::set_dlss_model(get("DlssModel").unwrap_or(0));
+        crate::native_rt::framegen::set_kind(get("FrameGenerationKind").unwrap_or(0));
         crate::native_rt::framegen::set_choice(get("FrameGeneration").unwrap_or(0));
     } else if crate::gpu::upscale::framegen::enabled() {
         crate::gpu::upscale::framegen::set_player_choice(get("FrameGeneration").unwrap_or(0) + 1);
@@ -773,6 +774,8 @@ pub fn init(path: std::path::PathBuf, safe: bool) {
     }
     let mut defs: Vec<store::Def> = tabs().iter().flat_map(|t| t.items.iter().map(Item::def)).collect();
     defs.extend(graphics_items().iter().chain(game_items().iter()).map(Item::def));
+    // (The launcher's: `native_rt::framegen::set_kind`; no row in the menu.)
+    defs.push(store::Def { name: "Setting_PC_FrameGenerationKind".into(), kind: store::Kind::Int, default: 0, live: None });
     defs.extend(binding_items().iter().map(Item::def));
     defs.extend(pad_binding_items().iter().map(Item::def));
     // The achievement pop-up's (`popup`, `hud`).

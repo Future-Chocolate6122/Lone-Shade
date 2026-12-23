@@ -7,6 +7,7 @@ use crate::texts;
 use crate::view::{Dialog, Game, Gpu, Shaders, View};
 use eframe::egui::{self, ViewportCommand};
 use launcher_core::settings::AntiAliasing::{Dlss, Fsr, Off, Taa, Xess};
+use launcher_core::settings::FrameGeneration;
 use std::path::PathBuf;
 
 pub struct Shots {
@@ -28,7 +29,9 @@ fn ready() -> View {
         anti_aliasing: Dlss,
         anti_aliasing_offered: vec![Dlss, Fsr, Xess, Taa, Off],
         dlss_missing: false,
-        frame_generation: true,
+        frame_generation: FrameGeneration::Nvidia,
+        frame_generation_offered: vec![FrameGeneration::Off, FrameGeneration::Nvidia, FrameGeneration::Amd],
+        frame_generation_missing: false,
         full_textures: false,
         skip_intro: true,
         full_recommended: false,
@@ -55,11 +58,11 @@ impl Shots {
             ("4-sin-preparar", 1.0, View { shaders: Shaders::GivenUp, ..ready() }, play.clone()),
             ("5-graficos", 1.0, ready(), advanced.clone()),
             ("6-completas", 1.0, View { full_textures: true, ..ready() }, advanced.clone()),
-            ("7-activar", 1.0, View { frame_generation: false, dialog: ask(texts::FG_TITLE_ON, texts::FG_CONFIRM.into(), Vec::new(), texts::TURN_ON), ..ready() }, graphics.clone()),
-            ("8-descargar", 1.0, View { frame_generation: false, dialog: ask(texts::FG_TITLE_ON, texts::download_text(67, 2, true), licences(), texts::DOWNLOAD), ..ready() }, graphics),
-            ("13-taa", 1.0, View { anti_aliasing: Taa, anti_aliasing_offered: vec![Fsr, Xess, Taa, Off], frame_generation: false, ..ready() }, advanced.clone()),
-            ("14-falta-dlss", 1.0, View { dlss_missing: true, ..ready() }, advanced.clone()),
-            ("15-descargar-dlss", 1.0, View { dialog: Some(Dialog { title: texts::DLSS_TITLE.into(), text: texts::download_text(59, 1, false), links: vec![(texts::LICENSE_DLSS.to_string(), "")], accept: texts::DOWNLOAD, cancel: Some(texts::USE_TAA) }), ..ready() }, play.clone()),
+            ("7-activar", 1.0, View { frame_generation: FrameGeneration::Off, dialog: ask(texts::FG_TITLE_ON, texts::FG_CONFIRM.into(), Vec::new(), texts::TURN_ON), ..ready() }, graphics.clone()),
+            ("8-descargar", 1.0, View { frame_generation: FrameGeneration::Off, dialog: ask(texts::DOWNLOAD_TITLE, texts::download_text(true, 67, 2, texts::DOWNLOAD_THEN_SHADERS), licences(), texts::DOWNLOAD), ..ready() }, graphics),
+            ("13-taa", 1.0, View { anti_aliasing: Taa, anti_aliasing_offered: vec![Fsr, Xess, Taa, Off], frame_generation: FrameGeneration::Amd, frame_generation_offered: vec![FrameGeneration::Off, FrameGeneration::Amd], ..ready() }, advanced.clone()),
+            ("14-falta-dlss", 1.0, View { dlss_missing: true, frame_generation_missing: true, ..ready() }, advanced.clone()),
+            ("15-descargar-dlss", 1.0, View { dialog: Some(Dialog { title: texts::DOWNLOAD_TITLE.into(), text: texts::download_text(true, 67, 2, texts::without_nvidia(true, true)), links: licences(), accept: texts::DOWNLOAD, cancel: Some(texts::NO_DOWNLOAD) }), ..ready() }, play.clone()),
             ("9-descargando", 1.0, View { download: Some(0.6), shaders: pending(), ..ready() }, advanced.clone()),
             ("10-error", 1.0, View { dialog: ask(texts::GAME_ERROR, texts::game_error(5, &[]), Vec::new(), texts::OPEN_LOGS), ..ready() }, play.clone()),
             ("11-jugar-150", 1.5, ready(), play),

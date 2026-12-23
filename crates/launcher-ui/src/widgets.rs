@@ -159,6 +159,40 @@ pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
     hand(r)
 }
 
+/// A list that opens under its button, one of its items chosen; the one clicked. `name`: what it
+/// chooses, for screen readers.
+pub fn dropdown(ui: &mut Ui, name: &str, items: &[&str], chosen: usize) -> Option<usize> {
+    let (rect, r) = ui.allocate_exact_size(vec2(220.0, 38.0), Sense::click());
+    let shown = items.get(chosen).copied().unwrap_or_default();
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), format!("{name}: {shown}")));
+    let popup = egui::Popup::menu(&r).width(rect.width()).gap(4.0).frame(egui::Frame::new().fill(CARD).stroke(stroke(1.0, CONTROL_EDGE)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(4)));
+    let open = popup.is_open();
+    let p = ui.painter();
+    p.rect(rect, CornerRadius::same(8), if r.hovered() || open { CARD_HOVER } else { BG }, stroke(1.0, if open { SOUL } else { CONTROL_EDGE }), StrokeKind::Inside);
+    p.text(pos2(rect.left() + 14.0, rect.center().y), Align2::LEFT_CENTER, shown, text(15.0), TEXT);
+    icon(p, pos2(rect.right() - 18.0, rect.center().y), Icon::Chevron { open: true }, TEXT_2);
+    focus_ring(ui, &r, 8);
+    hand(r);
+    let mut clicked = None;
+    popup.show(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, item) in items.iter().enumerate() {
+            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+            let on = i == chosen;
+            r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, *item));
+            let p = ui.painter();
+            if on || r.hovered() || r.has_focus() {
+                p.rect_filled(rect, CornerRadius::same(6), if on { ACTIVE.gamma_multiply(0.6) } else { CARD_HOVER });
+            }
+            p.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, item, text(15.0), if on { TEXT } else { TEXT_2 });
+            if hand(r).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
 /// The heading that opens and closes a section.
 pub fn fold(ui: &mut Ui, label: &str, open: bool) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());

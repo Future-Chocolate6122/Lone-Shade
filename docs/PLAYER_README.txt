@@ -28,7 +28,8 @@ Opciones
 --------
 - Antialiasing y reescalado: DLSS (por defecto en las NVIDIA RTX), FSR, XeSS, el
   TAA del juego o ninguno.
-- Frame Generation: se ve más fluido, pero el mando no responde antes.
+- Frame Generation: se ve más fluido, pero el mando no responde antes. Viene
+  activado: el de NVIDIA en las RTX 40 y 50, y el de AMD en las demás.
 - Texturas (Ajustes avanzados): Reducidas para tarjetas de 6 a 10 GB, Completas
   para las de 12 GB o más.
 - El juego se abre en pantalla completa. Con Alt+Intro pasa a una ventana.
