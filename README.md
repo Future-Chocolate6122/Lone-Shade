@@ -1,14 +1,22 @@
 <p align="center"><img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="180"></p>
 
-# Lone Shade
+<h1 align="center">Lone Shade</h1>
+<p align="center">
+  <b>Demon's Souls en tu PC</b><br>
+</p>
+
+<p align="center">
+  Windows 10/11 · Vulkan · NVIDIA DLSS · AMD FSR 4 · Frame Generation
+</p>
+
+---
 
 **Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
 
-![Launcher de Lone Shade](docs/images/launcher-jugar.png)
-
 Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
 
-> **Necesitas tu propia copia del juego.** Aquí no hay archivos del juego, ni claves, ni nada que descifre. No pidas ni compartas enlaces para descargarlo.
+> [!IMPORTANT]
+> **No incluye el juego.** Necesitas tu propio volcado (PPSA01341).
 
 ## Descargar
 
