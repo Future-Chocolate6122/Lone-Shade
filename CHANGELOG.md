@@ -2,7 +2,7 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
-## Unreleased
+## 0.4.1
 
 - The sound no longer breaks up. In 0.4.0 the game's threads that mix it could wake too late.
 - NVIDIA's Frame Generation is used where it is chosen. The launcher checked only DLSS's file: in a new folder,
