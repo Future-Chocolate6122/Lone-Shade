@@ -1010,6 +1010,9 @@ impl ImageArena {
                 } else {
                     self.sys_slab_bytes += SLAB;
                 }
+                if crate::gpu::is_local_type(mt) {
+                    crate::gpu::set_image_priority(d, mem, !gpu);
+                }
                 let s = Slab { mt, gpu, mem, free: std::collections::BTreeMap::from([(0, SLAB)]), used: 0 };
                 let i = match self.slabs.iter().position(|s| s.is_none()) {
                     Some(i) => {
@@ -1356,12 +1359,15 @@ impl Exec {
                     let mut ded = vk::MemoryDedicatedAllocateInfo::default().image(image);
                     crate::gpu::alloc(&self.gpu.device, &vk::MemoryAllocateInfo::default().allocation_size(need).memory_type_index(t).push_next(&mut ded))
                 };
-                let (m, _) = vkr(crate::gpu::or_system(crate::gpu::Refused::Own, need, mt, sys, mk), "image memory")?;
+                let (m, in_system) = vkr(crate::gpu::or_system(crate::gpu::Refused::Own, need, mt, sys, mk), "image memory")?;
                 if let Err(e) = vkr(unsafe { self.gpu.device.bind_image_memory(image, m, 0) }, "bind image") {
                     unsafe { self.gpu.device.free_memory(m, None) };
                     return Err(e);
                 }
                 self.images.dedicated += 1;
+                if !in_system {
+                    crate::gpu::set_image_priority(&self.gpu.device, m, self.images.texture_next);
+                }
                 return Ok(m);
             }
             let at = self.images.blocks.iter_mut().rev().find(|b| b.0 == mt && b.2.next_multiple_of(req.alignment) + need <= IMAGE_BLOCK.max(need));

@@ -57,6 +57,19 @@ static OTHERS_VRAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 /// beside Vulkan's heap usage).
 static OURS_VRAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
+/// This process's memory the card reads from the PC's own (`Shared Usage`, `Non Local Usage`),
+/// bytes at the last sample: video memory Windows moved there shows as the second one's growth.
+static OURS_SHARED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// The card's memory as Windows counts it at the last sample, for the log: this process's in the
+/// card, shared and not local, and the other programs'; None before the first.
+pub fn memory_clause() -> Option<String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let ours = ours_vram()?;
+    let others = OTHERS_VRAM.load(Relaxed);
+    Some(format!("Windows counts {} MiB of ours in the card, {} shared, {} not local, and {} of other programs'", ours >> 20, OURS_SHARED[0].load(Relaxed) >> 20, OURS_SHARED[1].load(Relaxed) >> 20, others >> 20))
+}
+
 /// `OURS_VRAM`, None before the first sample.
 pub fn ours_vram() -> Option<u64> {
     let v = OURS_VRAM.load(std::sync::atomic::Ordering::Relaxed);
@@ -248,6 +261,7 @@ fn sampler() {
     };
     let gpu = add("\\GPU Engine(*engtype_3D)\\Utilization Percentage");
     let vram = add("\\GPU Process Memory(*)\\Dedicated Usage");
+    let shared = [add("\\GPU Process Memory(*)\\Shared Usage"), add("\\GPU Process Memory(*)\\Non Local Usage")];
     let cpu = add("\\Process(*)\\% Processor Time");
     // Rates need two collections.
     unsafe { PdhCollectQueryData(q) };
@@ -304,6 +318,11 @@ fn sampler() {
                     }
                     None => {}
                 }
+            }
+            for (c, to) in shared.iter().zip(&OURS_SHARED) {
+                let Some(c) = *c else { continue };
+                let sum: f64 = unsafe { values(c, PDH_FMT_DOUBLE) }.into_iter().filter(|(i, _)| pid_of(i) == Some(me) && i.to_ascii_uppercase().contains(want)).map(|(_, v)| v).sum();
+                to.store(sum as u64, std::sync::atomic::Ordering::Relaxed);
             }
             OTHERS_VRAM.store(vram_other as u64, std::sync::atomic::Ordering::Relaxed);
             OURS_VRAM.store(vram_ours as u64, std::sync::atomic::Ordering::Relaxed);

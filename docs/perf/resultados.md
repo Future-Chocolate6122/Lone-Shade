@@ -2846,3 +2846,24 @@ del anterior (1 % con el de NVIDIA).
 - Un tamaño mayor espera 1,5 s sin cambios (`DS_SIZE_WAIT`): el menú pasa por Native AA al recorrer la lista.
 - Queda: ~15-20 s a ~25 fps tras volver a DLSS. En ese tramo la sesión de antes iba mejor (38,6): sin explicar.
 - Imágenes de los cinco tramos revisadas: sin fallos visibles.
+
+## Caída de fps con la memoria de vídeo llena: causa y primer arreglo (2026-12-24)
+
+Reproducida siempre con `scripts/vram-ballast.py 1300`, 1-1 caminando, DLSS Equilibrado y FG de NVIDIA. La GPU pasa de ~21 a ~55 ms con la
+frecuencia (2.700 / 14.001 MHz) y el PCIe (gen3 x8) al máximo y el consumo de ~100 a ~57 W: espera memoria. Windows cuenta ~5.700 MiB
+nuestros en la tarjeta cuando pedimos 6.200-6.400: 500-600 MiB están en la RAM. Con 1.050 MiB ocupados cae unas veces y otras no.
+
+| 1.300 MiB ocupados, 2 sesiones cada una | fps medios | Tirones |
+| --- | --- | --- |
+| Sin cambios | 25,6 / 26,5 | 136 / 143 |
+| Prioridad alta a las imágenes de la GPU | 22,8 / 28,2 | 133 / 193 |
+| Y liberar deprisa desde el 97 % del límite | 29,4 / 39,3 | 330 / 364 |
+| Y liberar deprisa desde el 92 % | 33,6 / 29,0 | 349 / 276 |
+
+- Liberar deprisa (`DS_NATIVE_VRAM_CRITICAL_PCT`, 97 por defecto) mejora: las cuatro sesiones superan a las cuatro sin ello. No basta: el
+  juego sigue pidiendo 100-300 MiB más de lo que cabe y la caída aún aparece a ratos. Más tirones, por lo que se suelta y se rehace.
+- La prioridad (`DS_NATIVE_IMAGE_PRIORITY`) sola no hace nada medible. Se deja: las sesiones de arriba la llevan.
+- DLSS y FG de NVIDIA reservan ~800 MiB que el port no controla.
+- Sin memoria ocupada no cuesta nada: 48,2 fps en dos sesiones con FG.
+- El arreglo del sonido no cuesta fps con FG: 48,2 / 48,2 con él y 47,9 / 48,4 sin él (`DS_JOB_NAP_SOUND=0`), y sin él 659-1.612 cortes por minuto.
+- El registro lleva cada 10 s la línea `the card:`: frecuencias, PCIe, vatios y nuestra memoria en la tarjeta y en la RAM.

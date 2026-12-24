@@ -2750,7 +2750,8 @@ impl Exec {
     }
 
     /// Under video memory's pressure (NATIVE-DESIGN.md 11): the mirror's emptiest blocks emptied
-    /// by moving their pages on the GPU into the other blocks' free slots (at most `max` blocks,
+    /// by moving their pages on the GPU into the other blocks' free slots (at most `max` blocks
+    /// of `most` pages or fewer,
     /// `Mirror::compact_blocks`): the work so far submitted, then the pages copied block to block
     /// in a submission of their own, then bound at their new slots by a bind that waits for all of
     /// that (`bind_after_work`), the blocks left empty freed once the GPU has passed it. Pages
@@ -2758,11 +2759,11 @@ impl Exec {
     /// of its pages is left: at an 8 GB card's budget the blocks held 0.13-0.67 GB more than the
     /// pages (run -234955). The pages keep their contents (the GPU's results among them) and
     /// their addresses. Returns the pages moved and the blocks freed.
-    pub fn mirror_compact(&mut self, max: usize) -> Result<(u64, u64), String> {
+    pub fn mirror_compact(&mut self, max: usize, most: u32) -> Result<(u64, u64), String> {
         if !submit_thread_on() {
             return Ok((0, 0));
         }
-        let from: Vec<u32> = self.mirror.compact_blocks(max).into_iter().map(|(b, _)| b).collect();
+        let from: Vec<u32> = self.mirror.compact_blocks(max, most).into_iter().map(|(b, _)| b).collect();
         if from.is_empty() {
             return Ok((0, 0));
         }

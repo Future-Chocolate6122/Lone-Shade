@@ -1333,6 +1333,26 @@ static VRAM_PRESSURE_HARD: AtomicBool = AtomicBool::new(false);
 /// The pressure is video memory's alone and at most `drain_soft_pct` of its budget (the memory
 /// thread's): the rounds drain only slabs with no texture in use (`Reg::evict_slabs`).
 static VRAM_PRESSURE_SOFT: AtomicBool = AtomicBool::new(false);
+/// Video memory within a few hundredths of its budget (`vram_critical_pct`): the give-backs at
+/// their fastest until it is back under the pressure's middle. At the budget Windows moves the
+/// process's video memory to system memory and the GPU reads it over the bus: a player's 1-1 at
+/// 5,984 of 6,049 MiB took 50-73 ms of the GPU a frame against 19 at 6,031 of 6,732 (sessions
+/// 20261223-234041 and -234401), and stayed there: the rounds go by flips, 13 a second then,
+/// while 283 MiB of the image slabs and 458 of the mirror's blocks held nothing.
+static VRAM_CRITICAL: AtomicBool = AtomicBool::new(false);
+/// `DS_NATIVE_VRAM_CRITICAL_PCT=<n>` (97 by default, 0 off): on above n% of the budget, off below
+/// `VRAM_CRITICAL_OFF_PCT`.
+fn vram_critical_pct() -> u64 {
+    static N: OnceLock<u64> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_NATIVE_VRAM_CRITICAL_PCT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(97))
+}
+const VRAM_CRITICAL_OFF_PCT: u64 = 94;
+
+/// Whether video memory is critical now, as it `was`, with `used` of `budget`.
+fn vram_critical(was: bool, used: u64, budget: u64, on_pct: u64) -> bool {
+    on_pct != 0 && budget != 0 && used * 100 > budget * if was { VRAM_CRITICAL_OFF_PCT.min(on_pct) } else { on_pct }
+}
+
 /// The pressure is the PC's commit alone: short of `LOW_COMMIT_MIB` but not under
 /// `COMMIT_CRITICAL_MIB`, nothing refused lately and video memory under its line. The eviction
 /// rounds then give back textures unused for 300 flips, not 30 (`slab_drain_first`): another
@@ -1384,7 +1404,9 @@ const PRESSURE_MEMORY_MIB: u64 = 4096;
 /// and came back, 60% of them within 4 s, 89% within 30 s, each unbind and bind 0.25-1 ms of a
 /// stalled GPU there: NATIVE-FINDINGS.md 2026-12-16.)
 fn mirror_rounds() -> (u64, u64) {
-    if !VRAM_PRESSURE.load(Ordering::Relaxed) {
+    if VRAM_CRITICAL.load(Ordering::Relaxed) {
+        (5, 30)
+    } else if !VRAM_PRESSURE.load(Ordering::Relaxed) {
         (300, 1800)
     } else if VRAM_COMMIT_ONLY.load(Ordering::Relaxed) {
         (120, 600)
@@ -21189,7 +21211,8 @@ impl Run {
                         self.stats.left_sizes.retain(|l| now < l.1 + 60);
                     }
                     let commit_only = slab_drain_first() && VRAM_COMMIT_ONLY.load(Ordering::Relaxed);
-                    let (every, keep) = if pressed { (15, if commit_only { 300 } else { 30 }) } else { (120, 300) };
+                    let critical = pressed && VRAM_CRITICAL.load(Ordering::Relaxed);
+                    let (every, keep) = if critical { (4, 12) } else if pressed { (15, if commit_only { 300 } else { 30 }) } else { (120, 300) };
                     // (`DS_NATIVE_EXEC_EVICT_KEEP=<flips>`, diagnosis: the flips an unused image is
                     // kept, under memory pressure and with room too.)
                     let keep = evict_keep().unwrap_or(keep);
@@ -21220,7 +21243,7 @@ impl Run {
                         // (Not while the last drain round got nowhere (every slab held by images in
                         // use, or put off): then the round gives back as before, the review of
                         // 2026-12-14.)
-                        let drain_first = pressed && super::tex::on() && evict_keep().is_none() && slab_drain_first() && holes >= ::native::exec::SLAB_BYTES && !self.stats.drain_stuck;
+                        let drain_first = pressed && !critical && super::tex::on() && evict_keep().is_none() && slab_drain_first() && holes >= ::native::exec::SLAB_BYTES && !self.stats.drain_stuck;
                         let cap = if drain_first {
                             0
                         } else if pressed && super::tex::on() && !VRAM_PRESSURE_HARD.load(Ordering::Relaxed) && evict_keep().is_none() {
@@ -21305,7 +21328,8 @@ impl Run {
                     // proposed for giving back, `mirror_rounds`, and those proposed before unbound
                     // a few runs a flip, `Exec::mirror_drain`.)
                     if mirror_trim_on() {
-                        let runs = if VRAM_PRESSURE_HARD.load(Ordering::Relaxed) && !VRAM_COMMIT_ONLY.load(Ordering::Relaxed) {
+                        let critical = VRAM_CRITICAL.load(Ordering::Relaxed);
+                        let runs = if critical || VRAM_PRESSURE_HARD.load(Ordering::Relaxed) && !VRAM_COMMIT_ONLY.load(Ordering::Relaxed) {
                             64
                         } else if VRAM_PRESSURE.load(Ordering::Relaxed) {
                             16
@@ -21331,10 +21355,12 @@ impl Run {
                             // than two blocks' worth of slots is free. Only one of 64 pages or
                             // fewer (`Exec::mirror_compact`) and every 120 flips at most, each page
                             // moved a bind the GPU waits for: rounds of ~760 pages until
-                            // 2026-12-16.)
-                            if mirror_compact_on() && self.flips >= self.stats.last_mirror_compact + 120 && VRAM_PRESSURE.load(Ordering::Relaxed) && !VRAM_COMMIT_ONLY.load(Ordering::Relaxed) && self.k.sync().ex.mirror.holes() >= 2 * ::native::gpu::MIRROR_BLOCK {
+                            // 2026-12-16. While video memory is critical two blocks a round,
+                            // however full: the stall is shorter than the frames at the budget.)
+                            let (gap, blocks, most) = if critical { (5, 2, u32::MAX) } else { (120, 1, ::native::gpu::COMPACT_PAGES) };
+                            if mirror_compact_on() && self.flips >= self.stats.last_mirror_compact + gap && VRAM_PRESSURE.load(Ordering::Relaxed) && !VRAM_COMMIT_ONLY.load(Ordering::Relaxed) && self.k.sync().ex.mirror.holes() >= 2 * ::native::gpu::MIRROR_BLOCK {
                                 self.stats.last_mirror_compact = self.flips;
-                                match self.k.sync().ex.mirror_compact(1) {
+                                match self.k.sync().ex.mirror_compact(blocks, most) {
                                     Ok((n, _)) if n > 0 => self.stats.mirror_compact_rounds += 1,
                                     Ok(_) => {}
                                     Err(e) => crate::warn!("native exec: the mirror's compaction: {e}"),
@@ -26869,6 +26895,14 @@ fn run(rx: Receiver<Msg>) {
         // (The performance overlay's card, `perfhud`: NVML's device matched by it, and its video
         // memory from this device's budget.)
         crate::perfhud::set_device(unsafe { g.instance.get_physical_device_properties(g.pdev) }.vendor_id, g.device_uuid);
+        // (Windows' counters of the card's memory name it by its LUID: without it they counted nothing
+        // in the native renderer's sessions, `hostload`.)
+        let mut idp = ash::vk::PhysicalDeviceIDProperties::default();
+        let mut p2 = ash::vk::PhysicalDeviceProperties2::default().push_next(&mut idp);
+        unsafe { g.instance.get_physical_device_properties2(g.pdev, &mut p2) };
+        if idp.device_luid_valid == ash::vk::TRUE {
+            crate::hostload::set_adapter_luid(idp.device_luid);
+        }
         let _ = super::BUDGET.set(g.budget());
         crate::info!("native exec: the Vulkan devices: {}; the executor's: {}; the wave as one subgroup (NATIVE-DESIGN.md 10): {}", g.devices, g.name, if ::native::gpu::WAVE_SG.load(Ordering::Relaxed) { "on" } else { "off" });
         // (Its pipelines, translations and kept variants in `native_cache()`: a checkout's
@@ -27124,6 +27158,12 @@ fn run(rx: Receiver<Msg>) {
                 VRAM_EXCESS.store(budget.map_or(0, |(u, b)| u.saturating_sub(holes).saturating_sub(b / 100 * vram_target_pct())), Ordering::Relaxed);
                 VRAM_LOOK.fetch_add(1, Ordering::Relaxed);
                 VRAM_PRESSURE.store(vram_hot, Ordering::Relaxed);
+                let was = VRAM_CRITICAL.load(Ordering::Relaxed);
+                let critical = budget.is_some_and(|(u, b)| vram_critical(was, u, b, vram_critical_pct()));
+                if critical != was {
+                    VRAM_CRITICAL.store(critical, Ordering::Relaxed);
+                    crate::info!("native exec: video memory critical {}: {} of budget {} MiB, {} MiB free in the image slabs, the mirror {} MiB of pages in {} MiB", if critical { "on" } else { "off" }, budget.map_or(0, |b| b.0 >> 20), budget.map_or(0, |b| b.1 >> 20), holes >> 20, EXEC_MIRROR_BYTES.load(Ordering::Relaxed) >> 20, EXEC_MIRROR_HELD.load(Ordering::Relaxed) >> 20);
+                }
                 // (The PC's memory short for us: little of it available, or our working set at
                 // the cap it is held to.)
                 let cap = WS_CAP[0].load(Ordering::Relaxed);
@@ -27143,6 +27183,10 @@ fn run(rx: Receiver<Msg>) {
                 }
                 if ticks % 20 == 0 {
                     crate::info!("native exec: memory: {}", memory_line(phys, commit));
+                    crate::info!("native exec: the card: {}; {}", crate::perfhud::card_line().unwrap_or_else(|| "no NVML".into()), crate::hostload::memory_clause().unwrap_or_else(|| "no counters of its memory".into()));
+                    if let Some(l) = ::native::gpu::mem_report_sizes() {
+                        crate::info!("native exec: video memory's allocations by size (MiB x how many): {l}");
+                    }
                     if let Some(c) = tc.take() {
                         crate::info!("native exec: CPU by thread {c}");
                     }
@@ -27418,6 +27462,20 @@ fn run(rx: Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::Pages;
+
+    #[test]
+    fn video_memory_is_critical_until_it_has_room_again() {
+        let mib = 1u64 << 20;
+        // The player's session at the budget and the one with room (MiB used of the budget).
+        assert!(super::vram_critical(false, 5_984 * mib, 6_049 * mib, 97));
+        assert!(!super::vram_critical(false, 6_031 * mib, 6_732 * mib, 97));
+        // Once on, off only below 94 %.
+        assert!(super::vram_critical(true, 5_750 * mib, 6_049 * mib, 97));
+        assert!(!super::vram_critical(true, 5_680 * mib, 6_049 * mib, 97));
+        // Switched off, or no budget known.
+        assert!(!super::vram_critical(false, 7_000 * mib, 6_049 * mib, 0));
+        assert!(!super::vram_critical(false, 7_000 * mib, 0, 97));
+    }
 
     #[test]
     fn a_forms_change_names_its_program() {

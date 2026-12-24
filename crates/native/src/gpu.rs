@@ -150,7 +150,7 @@ pub struct Gpu {
     /// VK_EXT_memory_priority, where the device offers both; `DS_NATIVE_PAGEABLE=0` off): a full
     /// card's driver may then move the lowest-priority memory to system memory instead of
     /// refusing an allocation. The mirror's blocks and the written-bit map's at the top priority
-    /// (`top_priority`), the rest at the default.
+    /// (`top_priority`), the images' as `set_image_priority`, the rest at the default.
     pub pageable: bool,
     /// Robust buffer access on the device: 0 off, 1 robustBufferAccess, 2 with robustness2's
     /// robustBufferAccess2 (`DS_NATIVE_ROBUST`).
@@ -355,6 +355,32 @@ pub fn alloc(d: &ash::Device, ai: &vk::MemoryAllocateInfo<'_>) -> Result<vk::Dev
         }
     }
     driver_call(2, || unsafe { d.allocate_memory(ai, None) })
+}
+
+/// What Windows is told of the images' memory (`set_image_priority`): the GPU's own images (render
+/// targets, the frame's buffers) at the top, the textures under the default that Streamline's
+/// memory has. Past the budget Windows moves some of the process's video memory to the PC's, the
+/// lowest first; all the images at the default, it could be a target every pass writes: a frame's
+/// GPU time went from 17 to 35 ms for 40 s with the clocks and the link at their most and the
+/// power down from 100 to 66 W, the GPU waiting on memory (run 20261224-001617, 6,047 of 6,017
+/// MiB). `DS_NATIVE_IMAGE_PRIORITY=0` (A/B): all at the default.
+const TARGET_PRIORITY: f32 = 1.0;
+const TEXTURE_PRIORITY: f32 = 0.25;
+static PRIORITIES: std::sync::OnceLock<ash::ext::pageable_device_local_memory::Device> = std::sync::OnceLock::new();
+
+/// `memory` of images, just allocated: its priority, `texture` or the GPU's own; nothing on a
+/// device without priorities (`Gpu::pageable`).
+pub fn set_image_priority(d: &ash::Device, memory: vk::DeviceMemory, texture: bool) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("DS_NATIVE_IMAGE_PRIORITY").ok().as_deref() != Some("0")) {
+        return;
+    }
+    // (The executor's device alone: another one's memory is not its.)
+    if let Some(p) = PRIORITIES.get().filter(|p| p.device() == d.handle()) {
+        let to = if texture { TEXTURE_PRIORITY } else { TARGET_PRIORITY };
+        // SAFETY: the device has the extension (`PRIORITIES`) and `memory` is its own.
+        unsafe { (p.fp().set_device_memory_priority_ext)(d.handle(), memory, to) };
+    }
 }
 
 /// Whether memory type `mt` is device-local (`LOCAL_TYPES`).
@@ -629,7 +655,7 @@ pub const MIRROR_BLOCK: u64 = 64 << 20;
 
 /// The most pages bound in a block emptied by moving them (`Mirror::compact_blocks`): each is a
 /// bind the GPU stands still for, 0.25-1 ms on players' PCs.
-const COMPACT_PAGES: u32 = 64;
+pub const COMPACT_PAGES: u32 = 64;
 
 /// A mirror page's move from block to block (`Mirror::plan_moves`): its index from the mirror's
 /// base, its slot (block, offset) now and the one it moves to.
@@ -1210,10 +1236,11 @@ impl Mirror {
 
     /// Blocks to empty so their memory can go (NATIVE-DESIGN.md 11): the emptiest first, not the
     /// block new pages are taken from nor the last one, while the other blocks' free slots hold
-    /// their pages with a quarter block to spare; at most `max` blocks, each with its pages bound
+    /// their pages with a quarter block to spare; at most `max` blocks of `most` pages or fewer
+    /// (`COMPACT_PAGES`, or more while video memory is about to run out), each with its pages bound
     /// now (indices from the mirror's base). Their pages given back are copied in again at their
     /// next take into the fuller blocks' slots (`take_slot`).
-    pub fn compact_blocks(&self, max: usize) -> Vec<(u32, Vec<u64>)> {
+    pub fn compact_blocks(&self, max: usize, most: u32) -> Vec<(u32, Vec<u64>)> {
         let per = MIRROR_BLOCK / self.page;
         let last = self.blocks.len().saturating_sub(1);
         let mut cand: Vec<(u32, u32)> = (0..self.blocks.len()).filter(|&b| b != last && Some(b as u32) != self.fill && self.blocks[b] != vk::DeviceMemory::null() && self.live[b] > 0).map(|b| (self.live[b], b as u32)).collect();
@@ -1225,7 +1252,7 @@ impl Mirror {
                 break;
             }
             let others = free.saturating_sub(self.free_by[b as usize].len() as u64);
-            if others < live as u64 + per / 4 || live > COMPACT_PAGES {
+            if others < live as u64 + per / 4 || live > most {
                 break;
             }
             free = others - live as u64;
@@ -1675,6 +1702,34 @@ pub fn mem_report_line() -> Option<String> {
     let peak: u64 = r.peak.iter().filter(|(h, _)| local >> (**h & 31) & 1 != 0).map(|(_, p)| *p).max().unwrap_or(0);
     let v: Vec<String> = vram.iter().take(8).map(|&(b, n, t)| format!("{:?} {:.0} MiB ({n})", vk::ObjectType::from_raw(t), mib(b))).collect();
     Some(format!("video memory {:.0} MiB (at most {:.0} so far): {}; system memory {:.0} MiB; host memory imported {:.0} MiB ({nimp}); refused {}", mib(vsum), mib(peak), v.join(", "), mib(host), mib(imports), r.failed))
+}
+
+/// `DS_NATIVE_MEM_REPORT=2` (diagnosis): the device's own allocations in video memory of 1 MiB or
+/// more by size, the sizes that hold most first (MiB x how many; "ours" those of `buffer_in`), so
+/// that what no census names (Streamline's, NVIDIA's, the presenter's) is found by its sizes.
+pub fn mem_report_sizes() -> Option<String> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("DS_NATIVE_MEM_REPORT").ok().as_deref() == Some("2")) {
+        return None;
+    }
+    let g = MEM_REPORT.lock().unwrap_or_else(|e| e.into_inner());
+    let r = g.as_ref()?;
+    let local = LOCAL_HEAPS.load(std::sync::atomic::Ordering::Relaxed);
+    let mut by: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    let mut small = (0u64, 0u64);
+    for &(t, heap, size) in r.live.values() {
+        if t == vk::ObjectType::DEVICE_MEMORY.as_raw() && heap >> 31 == 0 && local >> (heap & 31) & 1 != 0 {
+            if size >= 1 << 20 {
+                *by.entry(size).or_default() += 1;
+            } else {
+                small = (small.0 + size, small.1 + 1);
+            }
+        }
+    }
+    let mut v: Vec<(u64, u64)> = by.into_iter().collect();
+    v.sort_unstable_by_key(|x| std::cmp::Reverse(x.0 * x.1));
+    let line: Vec<String> = v.iter().take(60).map(|(s, n)| format!("{:.1}x{n}", *s as f64 / (1u64 << 20) as f64)).collect();
+    Some(format!("{}; under 1 MiB: {:.1} MiB in {}", line.join(", "), small.0 as f64 / (1u64 << 20) as f64, small.1))
 }
 
 /// The stages `stage_info` requires 32-lane subgroups of (`Gpu::new`; raw flags).
@@ -3096,6 +3151,9 @@ impl Gpu {
         } else {
             (None, gpl_said)
         };
+        if want_pageable {
+            let _ = PRIORITIES.set(ash::ext::pageable_device_local_memory::Device::new(&instance, &device));
+        }
         let m5_fns = (want_m5 && want_r2).then(|| ash::khr::maintenance5::Device::new(&instance, &device));
         Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props, calibrated })
     }

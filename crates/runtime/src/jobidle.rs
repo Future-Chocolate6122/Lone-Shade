@@ -59,6 +59,12 @@ static STATS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
 /// The workers asleep for `job_sleep` at a time, while the others nap (`tune job_nap`).
 static SENTINELS: AtomicU64 = AtomicU64::new(0);
 
+/// `DS_JOB_NAP_SOUND=0` (A/B): the workers nap even while the sound runs low, as in 0.4.0.
+fn sound_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_JOB_NAP_SOUND").ok().as_deref() != Some("0"))
+}
+
 /// How long this worker sleeps, in us, and whether as a sentinel (given back as it wakes).
 fn sleep_length(short: u64, nap: u64, sentinels: u64) -> (u64, bool) {
     if nap <= short {
@@ -288,7 +294,7 @@ fn nothing_found() {
     }
     let t = std::time::Instant::now();
     let mut nap = crate::gpu::tune::job_nap();
-    if nap != 0 && crate::audio::running_low() {
+    if nap != 0 && sound_first() && crate::audio::running_low() {
         nap = 0;
         STATS[12].fetch_add(1, Ordering::Relaxed);
     }

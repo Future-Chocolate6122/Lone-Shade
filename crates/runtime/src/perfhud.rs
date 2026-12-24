@@ -295,6 +295,61 @@ impl Nvml {
     }
 }
 
+/// The card's state for the log (`card_line`), from NVML's functions beside `Nvml`'s: clocks,
+/// performance state, the PCIe link, power, temperature and what holds the clocks down. None on
+/// other cards. For the frames whose GPU time triples after a level's load on a player's card
+/// (docs/perf/plan-memoria-mapas.md): no log said whether its clocks or its link had dropped.
+pub fn card_line() -> Option<String> {
+    type Dev = *mut core::ffi::c_void;
+    type One = unsafe extern "C" fn(Dev, *mut u32) -> i32;
+    struct Card {
+        nvml: Nvml,
+        state: Option<One>,
+        link: Option<One>,
+        width: Option<One>,
+        power: Option<One>,
+        heat: Option<unsafe extern "C" fn(Dev, u32, *mut u32) -> i32>,
+        held: Option<unsafe extern "C" fn(Dev, *mut u64) -> i32>,
+    }
+    static CARD: Mutex<Option<Option<Card>>> = Mutex::new(None);
+    let mut g = CARD.lock();
+    let card = g
+        .get_or_insert_with(|| {
+            use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+            let nvml = Nvml::open()?;
+            let name: Vec<u16> = "nvml.dll".encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: `Nvml::open` loaded the library, which stays; each name's signature is as
+            // NVIDIA's NVML documentation gives it.
+            unsafe {
+                let lib = GetModuleHandleW(name.as_ptr());
+                let sym = |n: &std::ffi::CStr| GetProcAddress(lib, n.as_ptr() as *const u8);
+                Some(Card {
+                    nvml,
+                    state: std::mem::transmute(sym(c"nvmlDeviceGetPerformanceState")),
+                    link: std::mem::transmute(sym(c"nvmlDeviceGetCurrPcieLinkGeneration")),
+                    width: std::mem::transmute(sym(c"nvmlDeviceGetCurrPcieLinkWidth")),
+                    power: std::mem::transmute(sym(c"nvmlDeviceGetPowerUsage")),
+                    heat: std::mem::transmute(sym(c"nvmlDeviceGetTemperature")),
+                    held: std::mem::transmute(sym(c"nvmlDeviceGetCurrentClocksThrottleReasons")),
+                })
+            }
+        })
+        .as_ref()?;
+    let dev = card.nvml.dev;
+    let one = |f: Option<One>| f.and_then(|f| { let mut v = 0u32; (unsafe { f(dev, &mut v) } == 0).then_some(v) });
+    let clock = |kind: u32| { let mut v = 0u32; (unsafe { (card.nvml.clock)(dev, kind, &mut v) } == 0).then_some(v) };
+    let text = |v: Option<u32>| v.map_or("?".into(), |v| v.to_string());
+    let heat = card.heat.and_then(|f| { let mut v = 0u32; (unsafe { f(dev, 0, &mut v) } == 0).then_some(v) });
+    let held = card.held.and_then(|f| { let mut v = 0u64; (unsafe { f(dev, &mut v) } == 0).then_some(v) });
+    // (NVML_CLOCK_GRAPHICS 0, NVML_CLOCK_MEM 2; the reasons' bits: 0x4 power, 0x8, 0x40 and 0x80
+    // hardware, 0x20 heat.)
+    Some(format!(
+        "core {} MHz, memory {} MHz, P{}, PCIe gen{} x{}, {} W, {} C, clocks held by {:#x}, in use {}%",
+        text(clock(0)), text(clock(2)), text(one(card.state)), text(one(card.link)), text(one(card.width)),
+        one(card.power).map_or("?".into(), |v| (v / 1000).to_string()), text(heat), held.unwrap_or(0), text(card.nvml.read().0)
+    ))
+}
+
 /// NVML's device id text ("GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") as its 16 bytes.
 fn parse_uuid(buf: &[u8]) -> Option<[u8; 16]> {
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
