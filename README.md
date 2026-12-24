@@ -13,7 +13,7 @@
 
 **Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
 
-Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher nuevo en español y mejoras para tarjetas de 8 GB.
+Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher en español, más fps y mejoras para tarjetas de 8 GB.
 
 > [!IMPORTANT]
 > **No incluye el juego.** Necesitas tu propio volcado (PPSA01341).
@@ -21,6 +21,14 @@ Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emul
 ## Descargar
 
 Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versión>.zip`.
+
+**Novedades de la 0.4.2:**
+
+- El sonido ya no se corta, como pasaba en la 0.4.0.
+- Usa unos 400 MB menos de memoria de vídeo a 1440p, con las mismas texturas. En las pruebas con una tarjeta de 8 GB ya no hay caídas fuertes de fps al cambiar de mapa.
+- **Dar prioridad al juego:** minimiza las demás ventanas mientras juegas, para que no ocupen memoria de vídeo.
+- Todas las opciones de PC están en el launcher.
+- F10 muestra y oculta el rendimiento durante la partida.
 
 ## Qué necesitas
 
@@ -44,6 +52,8 @@ Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versió
 
 - **Antialiasing y reescalado:** DLSS, FSR, XeSS, el TAA del juego o ninguno. En las NVIDIA RTX viene elegido DLSS. Su archivo no se incluye: el launcher ofrece descargarlo de NVIDIA al abrirse, si aceptas su licencia.
 - **Frame Generation:** muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes. Viene activado: el de NVIDIA (DLSS) en las RTX 40 y 50, y el de AMD (FSR) en las demás. Se puede cambiar o desactivar en la lista. Los archivos de NVIDIA se descargan junto con los de DLSS.
+- **Dar prioridad al juego** (en Ajustes): minimiza las demás ventanas al jugar y las recupera al salir. Ayuda en tarjetas de 8 GB si dejas abierto un navegador o un vídeo. Viene apagado.
+- **Saltar las cinemáticas de inicio** (en Ajustes).
 - **Texturas** (en Ajustes avanzados): *Reducidas* para tarjetas de 6 a 10 GB y *Completas* para las de 12 GB o más. El launcher marca la recomendada para la tuya.
 
 Las opciones de PC están en el launcher: resolución, calidad del reescalado, límite de fps, sonido y más. Dentro del juego, en **SETTINGS > PC**, quedan el ratón y las teclas. El juego se abre en pantalla completa; con Alt+Intro pasa a una ventana.
@@ -51,8 +61,8 @@ Las opciones de PC están en el launcher: resolución, calidad del reescalado, l
 ## Qué cambia respecto a Regaliant 0.2.3
 
 - Launcher nuevo, en español y con lo justo.
-- Más fps. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti de 8 GB), de unos 40 a unos 52 fps caminando por el nivel 1-1.
-- En tarjetas de 8 GB, menos tirones y sin caídas fuertes de fps por falta de memoria de vídeo.
+- Más fps. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti de 8 GB), de 48 a 55 fps de media caminando por el nivel 1-1, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation.
+- En las pruebas con una tarjeta de 8 GB, sin caídas fuertes de fps por falta de memoria de vídeo.
 - Frame Generation de DLSS funciona en tarjetas de 8 GB.
 
 La lista completa está en el [registro de cambios](CHANGELOG.md).
@@ -60,6 +70,8 @@ La lista completa está en el [registro de cambios](CHANGELOG.md).
 ## Problemas conocidos
 
 - Los 60 fps no son estables en las zonas más cargadas.
+- La niebla de la pantalla de carga puede verse a saltos o parpadear.
+- La primera vez que llegas a una zona puede haber tirones breves.
 - A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
 - No se ha probado una partida completa.
 - No se ha probado en tarjetas AMD ni Intel.

@@ -2,7 +2,7 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
-## Unreleased
+## 0.4.2
 
 - Every PC setting is in the launcher, in Gráficos and Ajustes, and no longer in the game's menu: changing the
   picture's size during play could halve the frame rate for 15-20 s. SETTINGS > PC keeps the mouse and the key
