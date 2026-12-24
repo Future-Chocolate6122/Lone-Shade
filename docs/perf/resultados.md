@@ -2924,3 +2924,8 @@ Comprobado: seis cambios de ventana en partida (-095128) y FG de AMD con dos (-0
 - **Imágenes de la GPU con memoria propia desde 4 MiB** (`gpu_own_min`, `DS_NATIVE_GPU_OWN_MIB=16` como antes). Las que el juego crea al arrancar y
   luego sustituye dejaban bloques de 64 MiB retenidos por 1 MiB en uso. Dos parejas, 1-1 con FG: huecos 83 / 107 frente a 254 / 260 MiB; pico
   6.163 / 6.224 frente a 6.343 / 6.403 MiB; 47,7 / 47,4 frente a 47,3 / 46,9 fps.
+
+Cuatro mapas seguidos (1-1, 2-1, 4-1, 3-1) con 1.300 MiB ocupados, una sesión de cada (-102004 con los tres ahorros, -102656 sin ellos): GPU máxima
+22,3 frente a 54,6 ms (sin ellos cae en 4-1 y en 3-1, a 15-20 fps); VRAM 93-100 frente a 95-103 % del límite. La primera sesión tardó 51 s en
+cargar 2-1 (19 la segunda) porque el driver compilaba sus shaders por primera vez: 40,6 s de etapas de píxeles frente a 4,7. No están en la
+preparación («not in the preparation»): es la tarea de los pipelines hechos en partida.
