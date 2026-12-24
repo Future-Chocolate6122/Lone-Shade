@@ -2993,3 +2993,39 @@ Regla: en un A/B, si cambia un programa que la forma no toca, la imagen ha cambi
 
 **La cola tiene dos copias de memoria del port tan caras como un shader:** 0,75 ms de media por fotograma sin FG y 1,09 con ella, de 3-5 MiB cada
 una (`Default TaggedArena (GPU)`), antes de la niebla y tras DLSS (`local-data/cola.py`). Es la tarea 2 del plan 3.
+
+## Shaders de dibujo: la imagen final al tamaño de la ventana (2026-12-24)
+
+**Reparto real.** El perfil normal pone una marca tras cada dibujo e infla los ~7.000 del fotograma. Por tramos (`DS_NATIVE_GPROF_SEGMENTS=1`, media de 6
+fotogramas de las vistas, DLSS Equilibrado): geometría 1,97 ms, interfaz 0,14, composición del juego 0,075, pasada final 0,19 a 4K.
+
+**Los materiales no son el problema.** Con DLSS Ultra Rendimiento (tres veces menos píxeles) la geometría solo baja de 1,97 a 1,75 ms (-182440 /
+-182806). Los shaders de píxel de los 455 programas suman como mucho ~0,3 ms. El resto es coste fijo por orden y vértices. No se tocan.
+
+**La pasada final (`3b31ceed6871c6c3`) dibujaba a 3840x2160 y el port la reducía a la ventana.** Con FG, tres veces: imagen, imagen sin interfaz y
+máscara de la interfaz. Ahora se dibujan al tamaño de la ventana (`Lister::output_fit`, `DS_NATIVE_OUTPUT_FIT=0` lo quita) y la copia no reduce nada.
+
+| 7 vistas, 2 sesiones de cada, alternadas (-175026 a -181507) | A 4K | Al tamaño de la ventana |
+| --- | --- | --- |
+| Con FG: fotograma medio | 21,27 ms | 21,07 ms |
+| Con FG: fotogramas a 60 fps | 42,1 % | 44,5 % |
+| Sin FG: fotograma medio | 20,47 ms | 20,24 ms |
+| Sin FG: fotogramas a 60 fps | 47,2 % | 48,4 % |
+
+**Imagen**, el mismo fotograma dibujado de las dos formas (-183500): 0,3-0,75 % de píxeles cambian más de 8 niveles de 255; menos del 0,01 %, más de 32.
+La primera versión dejaba dentados los bordes de la interfaz: la pasada lee esa capa, de 3840x2160, con una muestra sin filtrar. Ahora usa un filtro
+bilineal propio (`HEAP_SAMPLER_OWN`). Las cifras de toda la imagen no lo delataban (0,03 % de píxeles): hay que mirar la interfaz ampliada.
+
+La versión definitiva, con ese filtro (-185821 a -190535, con FG): 20,85 y 21,09 ms, y 46,0 y 45,2 % a 60 fps, frente a 21,31 ms y 40,9 % a 4K.
+
+En 400 fotogramas de juego seguidos nadie lee los búferes de pantalla (`DS_NATIVE_EXEC_IMAGE_USERS`, -190905). Si algo dibuja encima, la imagen vuelve
+antes al búfer del juego; si algo lo escribe después, se muestra ese.
+
+Se queda a 4K con el FG de AMD, en ventanas de menos de la mitad de 4K y si la escena tiene más resolución que la ventana. Probado cambiando el
+tamaño de la ventana en marcha con FG (1280x720, 1904x1041, 2084x1261, 1584x861).
+
+**Sin tocar:** la composición propia del juego (`5441a06dcb5a70df`, 0,07 ms). Solo la lee la pasada final, que usa la del port, pero si DLSS fallara un
+fotograma se vería una imagen antigua. Las estadísticas de texturas tampoco cuestan: 18 de ~46.000 órdenes las llevan.
+
+**Paseos con FG del trabajo de cómputo (`DS_NATIVE_UBO=0` frente a la versión nueva, 2 de cada): no concluyen.** Fotogramas a 60 fps: 37,6 y 38,5 %
+antes, 61,6 y 34,5 % ahora. La mejora de esos shaders se apoya en las vistas fijas.

@@ -38,6 +38,9 @@ pub fn heap_parts(storage: bool, class: rdna::translate::NumClass) -> ((u32, u32
     ((start.max(1), start + len - local), (start + len - local, start + len))
 }
 pub const HEAP_SAMPLERS_MAX: u32 = 1 << 11;
+/// The sampler heap's last index, native's own (`images::Reg::linear_sampler`): the title's
+/// samplers are given the ones below it.
+pub const HEAP_SAMPLER_OWN: u32 = HEAP_SAMPLERS_MAX - 1;
 /// Push-constant bytes every pipeline layout declares.
 pub const PUSH_BYTES: u32 = 128;
 

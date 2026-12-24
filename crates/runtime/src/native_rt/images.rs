@@ -1236,6 +1236,38 @@ fn unit_of(f: vk::Format) -> u32 {
     }
 }
 
+/// `n`'s first layer and level as linear BGRA8 (an A2B10G10R10, RGBA8 or BGRA8 image: `format`),
+/// read back now.
+pub fn picture_of(ex: &mut Exec, img: &::native::exec::NImage, format: vk::Format) -> Option<(u32, u32, Vec<u8>)> {
+    let (width, height) = (img.desc.width, img.desc.height);
+    let len = Exec::level_bytes(img, 0, 1, unit_of(format));
+    let b = ex.read_level(img, 0, 0, 1, len).ok()?;
+    let n = (width as usize) * (height as usize);
+    if b.len() < 4 * n {
+        return None;
+    }
+    let mut out = vec![0u8; 4 * n];
+    match format {
+        vk::Format::A2B10G10R10_UNORM_PACK32 => {
+            for (o, c) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
+                let v = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                o[0] = (v >> 22) as u8;
+                o[1] = (v >> 12) as u8;
+                o[2] = (v >> 2) as u8;
+                o[3] = 255;
+            }
+        }
+        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => {
+            for (o, c) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
+                o.copy_from_slice(&[c[2], c[1], c[0], 255]);
+            }
+        }
+        vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => out.copy_from_slice(&b[..4 * n]),
+        _ => return None,
+    }
+    Some((width, height, out))
+}
+
 impl Reg {
     /// The indices the title side's registry gave since the last call.
     pub fn register(&mut self, views: Vec<(u32, [u32; 8], View)>, samplers: Vec<(u32, [u32; 4], u8)>) {
@@ -4127,6 +4159,21 @@ impl Reg {
         }
     }
 
+    /// Sampler `i` of the title's filtering linearly: native's own heap index
+    /// (`HEAP_SAMPLER_OWN`), made of the first one asked for (the output pass's HUD layer's,
+    /// `Lister::output_fit`).
+    pub fn linear_sampler(&mut self, ex: &mut Exec, i: u32) -> Result<u32, String> {
+        let own = ::native::gpu::HEAP_SAMPLER_OWN;
+        if i != own && !self.samplers.contains_key(&own) {
+            let (mut s, _) = self.samplers.get(&i).copied().ok_or_else(|| format!("sampler {i} not given by the registry"))?;
+            // (XY_MAG_FILTER and XY_MIN_FILTER: bilinear.)
+            s[2] = s[2] & !(0xF << 20) | 0x5 << 20;
+            self.samplers.insert(own, (s, 2));
+        }
+        self.ensure_sampler(ex, own)?;
+        Ok(own)
+    }
+
     fn ensure_sampler(&mut self, ex: &mut Exec, i: u32) -> Result<(), String> {
         let k = (i, 2);
         if self.made.is_ok(i, 2) {
@@ -4775,38 +4822,18 @@ impl Reg {
         self.images.get(key).map(|i| &i.n)
     }
 
+    /// The flip (`now`) the GPU last wrote the display buffer's image at `base`.
+    pub fn display_written(&self, base: u64) -> Option<u64> {
+        let key = self.images.keys().filter(|k| k.base == base && !k.ty3d).max_by_key(|k| k.width as u64 * k.height as u64)?;
+        self.written_at.get(key).copied()
+    }
+
     /// The executor's image of the display buffer at `base` as linear BGRA8 (an
     /// A2B10G10R10, RGBA8 or BGRA8 image, its first layer and level), read back
     /// now: the native picture (`present`).
     pub fn picture_at(&mut self, ex: &mut Exec, base: u64) -> Option<(u32, u32, Vec<u8>)> {
         let key = self.images.keys().filter(|k| k.base == base && !k.ty3d).max_by_key(|k| k.width as u64 * k.height as u64).copied()?;
-        let img = self.images.get(&key)?;
-        let len = Exec::level_bytes(&img.n, 0, 1, unit_of(key.format));
-        let b = ex.read_level(&img.n, 0, 0, 1, len).ok()?;
-        let n = (key.width as usize) * (key.height as usize);
-        if b.len() < 4 * n {
-            return None;
-        }
-        let mut out = vec![0u8; 4 * n];
-        match key.format {
-            vk::Format::A2B10G10R10_UNORM_PACK32 => {
-                for (o, c) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
-                    let v = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-                    o[0] = (v >> 22) as u8;
-                    o[1] = (v >> 12) as u8;
-                    o[2] = (v >> 2) as u8;
-                    o[3] = 255;
-                }
-            }
-            vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => {
-                for (o, c) in out.chunks_exact_mut(4).zip(b.chunks_exact(4)) {
-                    o.copy_from_slice(&[c[2], c[1], c[0], 255]);
-                }
-            }
-            vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => out.copy_from_slice(&b[..4 * n]),
-            _ => return None,
-        }
-        Some((key.width, key.height, out))
+        picture_of(ex, &self.images.get(&key)?.n, key.format)
     }
 
     /// After a traced program ran (`DS_NATIVE_EXEC_TRACE_READ=1`): its storage

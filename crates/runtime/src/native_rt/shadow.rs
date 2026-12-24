@@ -522,7 +522,7 @@ impl IdRegistry {
             return Ok(i);
         }
         let i = self.next_sampler;
-        if i >= ::native::gpu::HEAP_SAMPLERS_MAX {
+        if i >= ::native::gpu::HEAP_SAMPLER_OWN {
             return Err("the sampler heap is full".into());
         }
         self.next_sampler = i + 1;

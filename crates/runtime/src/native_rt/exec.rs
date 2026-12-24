@@ -9441,6 +9441,24 @@ struct ChainDraw {
     o: (u32, u32),
 }
 
+/// The title's picture drawn at the size it is kept and shown at (`Lister::output_fit`): native's
+/// image of it, its target view, the display buffer the output pass last drew here for (0: none),
+/// the flip of that draw (`images::Reg::now`), and whether the window was given that picture.
+struct FitOut {
+    n: ::native::exec::NImage,
+    view: ash::vk::ImageView,
+    base: u64,
+    at: u64,
+    shown: bool,
+}
+
+/// `DS_NATIVE_OUTPUT_FIT=0`: the output pass drawn at the title's 3840x2160 whatever the window
+/// (`Lister::output_fit`).
+fn output_fit_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_NATIVE_OUTPUT_FIT").ok().as_deref() != Some("0"))
+}
+
 /// Stage B's viewport and scissor: the title's `d` at the render size `r` scaled to the output
 /// size `o`.
 fn stage_b_dynamic(d: &::native::exec::DynState, r: (u32, u32), o: (u32, u32)) -> ::native::exec::DynState {
@@ -15653,6 +15671,8 @@ struct Lister {
     /// The native picture (`present`): 0 not yet decided, 1 shared slots, 2 through host memory, 3
     /// none (native on its own without a presenter of its own).
     share_form: u8,
+    /// The output pass's picture at the slots' size (`output_fit`).
+    fit: Option<FitOut>,
     /// Shared: the last picture's number, each slot's last picture, the copies not yet known
     /// done (slot, picture, the executor's timeline value, buffer address), the pictures left
     /// out for want of a free slot.
@@ -23079,10 +23099,21 @@ impl Lister {
             }
             return;
         }
+        // (The title's own image written since the output pass's picture was drawn here: that is
+        // the newer one.)
+        if let Some(f) = self.fit.as_mut().filter(|f| f.base == a)
+            && self.img.display_written(a).is_some_and(|w| w > f.at)
+        {
+            f.base = 0;
+        }
         // (A shot: this picture read back as well.)
         if let Some((path, half)) = super::present::take_shot() {
             let t = Instant::now();
-            match self.img.picture_at(&mut self.ex, a) {
+            let pic = match self.fit.as_ref().filter(|f| f.base == a) {
+                Some(f) => super::images::picture_of(&mut self.ex, &f.n, f.n.desc.format),
+                None => self.img.picture_at(&mut self.ex, a),
+            };
+            match pic {
                 Some((width, height, bgra)) => super::present::write_shot(path, width, height, &bgra, half),
                 None => super::present::shot_dropped(),
             }
@@ -23120,10 +23151,22 @@ impl Lister {
                 return;
             }
         }
+        // (The slots made again for another window size: what was drawn at the last one's back into
+        // the title's image, and from there.)
+        if self.fit.as_ref().is_some_and(|f| f.base == a && (f.n.desc.width, f.n.desc.height, f.n.desc.format) != want) {
+            self.fit_back(a);
+        }
+        let fitted = self.fit.as_mut().filter(|f| f.base == a).map(|f| f.shown = true).is_some();
         // (Frame generation's inputs of this picture: copied beside it.)
-        let fg = if super::own() { self.fg_inputs_for(a, pic) } else { None };
+        let fg = if super::own() { self.fg_inputs_for(a, if fitted { (kw, kh) } else { pic }) } else { None };
         let fgx = if super::own() { self.fgx_inputs_for(flip) } else { None };
-        let Some(img) = self.img.display_image(a) else { return };
+        let img = match self.fit.as_ref().filter(|_| fitted) {
+            Some(f) => &f.n,
+            None => match self.img.display_image(a) {
+                Some(i) => i,
+                None => return,
+            },
+        };
         match self.ex.share_copy(img, slot, fg, fgx) {
             Ok(v) => {
                 self.share_n += 1;
@@ -25164,7 +25207,7 @@ impl Lister {
     /// 16-bit floats (the title draws its HUD into a layer of its own, which the pass lays over
     /// the scaled scene as `rgb + (1 - alpha) scene` before it encodes the picture). Its record
     /// as the first draw's (stage B's composite and size constants in it).
-    fn fg_hudless(&mut self, key: u64, vrec: &[u32], prog: &'static Prog, rec: &[u32], p: &super::draws::Plan, loads: [Vec<(u32, u64, u32)>; 2], scaled: Option<(usize, ash::vk::ImageView)>) {
+    fn fg_hudless(&mut self, key: u64, vrec: &[u32], prog: &'static Prog, rec: &[u32], p: &super::draws::Plan, loads: [Vec<(u32, u64, u32)>; 2], scaled: Option<(usize, ash::vk::ImageView)>, fit: Option<(u32, u32)>) {
         let Some(t0) = p.colors[0].as_ref() else { return };
         let (size, format, base) = ((t0.key.width, t0.key.height), t0.key.format, t0.key.base);
         if p.depth.is_some() || p.colors[1..].iter().any(Option::is_some) || !matches!(p.args, ::native::exec::DrawArgs::Direct { .. }) || p.desc.blend[0] & (1 << 30) != 0 {
@@ -25192,7 +25235,9 @@ impl Lister {
                 ex.retire_views(vec![v]);
             }
         };
-        let imgs = match super::upscale::fg_in_images(&mut self.ex, &mut self.img, format, size) {
+        // (At the picture's own size, or the one it was drawn at, `output_fit`.)
+        let out = fit.unwrap_or(size);
+        let imgs = match super::upscale::fg_in_images(&mut self.ex, &mut self.img, format, out) {
             Ok(x) => x,
             Err(e) => {
                 retire(&mut self.ex, layer_view);
@@ -25202,20 +25247,118 @@ impl Lister {
         };
         let mut rec2 = rec.to_vec();
         rec2[at] = imgs.empty_index;
-        let targets = ::native::exec::Targets { colors: [Some(imgs.hudless_view), None, None, None, None, None, None, None], depth: None, extent: p.extent, ds_clear: None };
+        let targets = ::native::exec::Targets { colors: [Some(imgs.hudless_view), None, None, None, None, None, None, None], depth: None, extent: fit.unwrap_or(p.extent), ds_clear: None };
+        let dynamic = fit.map_or(p.dynamic, |o| stage_b_dynamic(&p.dynamic, size, o));
         let Some(pipe) = self.gfx.get(&key).and_then(|x| x.as_ref()) else {
             retire(&mut self.ex, layer_view);
             return;
         };
         self.ex.rec_loads = loads;
-        let r2 = self.ex.draw(pipe, vrec, Some(&rec2), &targets, &p.dynamic, p.args);
+        let r2 = self.ex.draw(pipe, vrec, Some(&rec2), &targets, &dynamic, p.args);
         self.ex.rec_loads = [Vec::new(), Vec::new()];
-        let r3 = r2.and_then(|_| super::upscale::fg_ui_alpha(&mut self.ex, layer_view, size, imgs.ui_view));
+        let r3 = r2.and_then(|_| super::upscale::fg_ui_alpha(&mut self.ex, layer_view, size, out, imgs.ui_view));
         retire(&mut self.ex, layer_view);
         match r3 {
             Ok(()) => super::upscale::fg_in_drawn(base, self.flips),
             Err(e) => super::framegen::inputs_note(format!("the HUD-less picture at flip {}: {e}", self.flips)),
         }
+    }
+
+    /// The output pass (draw `p`: the scene, scaled to the title's 3840x2160 and its HUD laid over
+    /// it, into a display buffer) into native's image of the slots' size, where the pictures are
+    /// kept smaller than the title's (`present::slot_size`): its target view and size. The copy
+    /// into the slot, a reduction of the title's picture, takes this one as it is. The pass reads
+    /// its layers by their place: the scene (of size `scene`, None: not known) through a bicubic of
+    /// its own, the HUD's, of the title's size, one nearest texel a pixel, whose sampler in its
+    /// record `rec` becomes a linear one (its edges were jagged, 2026-12-24). None: at its own
+    /// size, as with a scene larger than the slots, which the reduction smooths better.
+    fn output_fit(&mut self, p: &super::draws::Plan, prog: &'static Prog, rec: &mut [u32], scene: Option<(u32, u32)>) -> Option<(ash::vk::ImageView, (u32, u32))> {
+        let t0 = p.colors[0].as_ref()?;
+        let (pic, format, base) = ((t0.key.width, t0.key.height), t0.key.format, t0.key.base);
+        let (w, h, f) = self.ex.share_desc()?;
+        let plain = p.depth.is_none() && p.colors[1..].iter().all(Option::is_none) && matches!(p.args, ::native::exec::DrawArgs::Direct { .. }) && p.desc.blend[0] & (1 << 30) == 0;
+        if !output_fit_on() || !super::own() || self.share_form != 1 || !plain || f != format || (w, h) == pic || w > pic.0 || h > pic.1 || scene.is_none_or(|s| s.0 > w || s.1 > h) {
+            // (Drawn into the title's own image: nothing newer of this buffer here.)
+            if self.fit.as_ref().is_some_and(|x| x.base == base) {
+                self.fit = self.fit.take().map(|x| FitOut { base: 0, ..x });
+            }
+            return None;
+        }
+        if self.fit.as_ref().is_some_and(|x| (x.n.desc.width, x.n.desc.height, x.n.desc.format) != (w, h, f)) {
+            let old = self.fit.take()?;
+            self.ex.retire_image(old.n, vec![old.view]);
+        }
+        if self.fit.is_none() {
+            let desc = ::native::exec::ImageDesc { format, width: w, height: h, layers: 1, levels: 1, ty3d: false, cube: false };
+            let made = self.ex.make_image(&desc).and_then(|n| match self.ex.attachment_view(&n, format, 0, 0) {
+                Ok(view) => Ok(FitOut { n, view, base, at: 0, shown: true }),
+                Err(e) => {
+                    self.ex.retire_image(n, Vec::new());
+                    Err(e)
+                }
+            });
+            match made {
+                Ok(x) => {
+                    crate::info!("native present: the title's {}x{} picture drawn at {w}x{h}, the size it is shown at", pic.0, pic.1);
+                    self.fit = Some(x);
+                }
+                Err(e) => {
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Ordering::Relaxed) {
+                        crate::warn!("native present: no image for the title's picture at {w}x{h} ({e}): drawn at its own size");
+                    }
+                    return None;
+                }
+            }
+        }
+        let hud = prog.layout.handles.iter().find(|h| h.resource == 1 && matches!(h.kind, rdna::translate::native::HandleKind::Sampler))?;
+        let of = *rec.get(hud.at as usize)?;
+        match self.img.linear_sampler(&mut self.ex, of) {
+            Ok(i) => (0..hud.dwords as usize).filter(|&k| k != 1).for_each(|k| rec[hud.at as usize + k] = i),
+            Err(e) => {
+                static SAID: AtomicBool = AtomicBool::new(false);
+                if !SAID.swap(true, Ordering::Relaxed) {
+                    crate::warn!("native present: no linear sampler for the HUD's layer ({e}): the picture drawn at its own size");
+                }
+                self.fit = self.fit.take().map(|x| FitOut { base: 0, ..x });
+                return None;
+            }
+        }
+        let x = self.fit.as_mut()?;
+        // (One image for the title's display buffers, each flipped before the next is drawn: a
+        // picture drawn over before its flip would show an older one.)
+        if !x.shown && x.base != 0 && x.base != base {
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+            if n.is_power_of_two() {
+                crate::warn!("native present: display buffer {:#x}'s picture drawn over by {base:#x}'s before its flip, at flip {} ({n} so far)", x.base, self.flips);
+            }
+        }
+        (x.base, x.at, x.shown) = (base, self.img.now, false);
+        Some((x.view, (w, h)))
+    }
+
+    /// The picture of display buffer `base` drawn at the slots' size (`output_fit`) enlarged into the
+    /// title's own image of it, which has it from here.
+    fn fit_back(&mut self, base: u64) {
+        let Some(x) = self.fit.take() else { return };
+        if let Some(to) = self.img.display_image(base) {
+            let (src, dst) = (x.n.image, to.image);
+            let at = |w: u32, h: u32| [ash::vk::Offset3D::default(), ash::vk::Offset3D { x: w as i32, y: h as i32, z: 1 }];
+            let (from, into) = (at(x.n.desc.width, x.n.desc.height), at(to.desc.width, to.desc.height));
+            let device = self.ex.gpu.device.clone();
+            let r = self.ex.hook_tagged(super::upscale::TAG_FIT, Box::new(move |cb| {
+                let sub = ash::vk::ImageSubresourceLayers { aspect_mask: ash::vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 };
+                let region = ash::vk::ImageBlit { src_subresource: sub, src_offsets: from, dst_subresource: sub, dst_offsets: into };
+                unsafe { device.cmd_blit_image(cb, src, ash::vk::ImageLayout::GENERAL, dst, ash::vk::ImageLayout::GENERAL, &[region], ash::vk::Filter::LINEAR) };
+            }));
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+            if n.is_power_of_two() {
+                crate::info!("native present: a picture drawn at the size it is shown at given back to the title's image at flip {} ({n} so far){}", self.flips, r.err().map_or(String::new(), |e| format!(": {e}")));
+            }
+        }
+        self.fit = Some(FitOut { base: 0, ..x });
     }
 
     /// Frame generation's inputs of display buffer `a`'s picture (drawn with it, `fg_hudless`):
@@ -26466,6 +26609,14 @@ impl Lister {
         // draw they were ~3.2 ms of a heavy flip, run -033612. The depth target's feed is asked
         // every time: it follows what other work wrote.)
         let same = self.prev_draw && self.last_tgt.as_ref().is_some_and(|c| c.0 == p.colors && c.1 == p.depth);
+        // (A draw over a picture drawn at the slots' size: into the title's image, over its
+        // contents, `output_fit`.)
+        if let Some(base) = self.fit.as_ref().map(|f| f.base)
+            && p.colors.iter().flatten().any(|s| s.key.base == base)
+            && !matches!(post, Some((2, _)))
+        {
+            self.fit_back(base);
+        }
         let (colors, depth) = if same {
             let c = self.last_tgt.as_ref().unwrap();
             (c.2, c.3)
@@ -26554,7 +26705,6 @@ impl Lister {
             _ => None,
         };
         let t_tgt = Tick::now();
-        let pipe = self.gfx[&key].as_ref().unwrap();
         self.ex.when = d.cond;
         if let (Some(a), true) = (d.cond, cond_log_every() > 0) {
             self.cond_seen.entry(a).or_default().1 += 1;
@@ -26624,11 +26774,29 @@ impl Lister {
         }
         let mut out_restore = None;
         let mut prec = prec;
+        // (The scene the output pass scales: native's composite at the upscaler's output size, else
+        // the title's own.)
+        let scene = match (post, prec.as_ref()) {
+            (Some((2, prog)), Some((rec, _))) => super::upscale::done_get(self.flips).map(|x| x.o).or_else(|| {
+                let h = prog.layout.handles.iter().find(|h| h.resource == 2)?;
+                self.img.image_at(*rec.get(h.at as usize)?, false).map(|(k, _)| (k.width, k.height))
+            }),
+            _ => None,
+        };
         if let (Some((2, prog)), Some(ranges), Some((rec, _))) = (post, out_ranges, prec.as_mut()) {
             out_restore = Self::upscale_output_pass(&mut self.ex, &self.img, self.flips, prog, rec, ranges);
         }
 
-        let r = if d.item_of.is_empty() {
+        let fit = match (post, prec.as_mut()) {
+            (Some((2, prog)), Some((rec, _))) if d.item_of.is_empty() => self.output_fit(p, prog, rec, scene),
+            _ => None,
+        };
+        let pipe = self.gfx[&key].as_ref().unwrap();
+        let r = if let Some((view, size)) = fit {
+            let t = ::native::exec::Targets { colors: [Some(view), None, None, None, None, None, None, None], depth: None, extent: size, ds_clear: None };
+            let from = p.colors[0].as_ref().map_or(size, |s| (s.key.width, s.key.height));
+            self.ex.draw(pipe, &vrec, prec.as_ref().map(|x| &x.0[..]), &t, &stage_b_dynamic(&p.dynamic, from, size), p.args)
+        } else if d.item_of.is_empty() {
             self.ex.draw(pipe, &vrec, prec.as_ref().map(|x| &x.0[..]), &targets, &p.dynamic, p.args)
         } else {
             let mut users: Vec<&[u32]> = Vec::with_capacity(d.items.len() + 1);
@@ -26651,7 +26819,7 @@ impl Lister {
         self.ex.rec_loads = [Vec::new(), Vec::new()];
         // (Before stage B's size constants are put back: the second draw reads them as the first.)
         if let (Some((2, prog)), Some(loads), Some((rec, _)), true) = (post, hl_loads, prec.as_ref(), r.is_ok()) {
-            self.fg_hudless(key, &vrec, prog, rec, p, loads, ui_scaled);
+            self.fg_hudless(key, &vrec, prog, rec, p, loads, ui_scaled, fit.map(|f| f.1));
         }
         if let Some(stash) = out_restore {
             super::upscale::output_pass_restore(&mut self.ex, stash);
@@ -27069,7 +27237,7 @@ fn run(rx: Receiver<Msg>) {
             Err(e) => crate::warn!("native exec: alone mode: no written-bit map ({e}): ranges written back as before"),
         }
     }
-    let mut r = Run { list_rep: [0; 6], flushed_at: 0, pre_seen: (HashSet::new(), HashSet::new(), (u64::MAX, u64::MAX), u64::MAX), alone_ends: HashMap::new(), gather_due: false, mk: 0, wb_maybe: false, maybe_held: false, gpu_dirty: Pages::default(), dirty_gather: Pages::default(), gather_pending: VecDeque::new(), pending_union: Pages::default(), dirty_by_lane: Default::default(), dma_dirty: Pages::default(), wb_bytes: Bytes::default(), wb_bytes_pending: VecDeque::new(), imports: None, known: Vec::new(), look_floor: 0, last_req: 0, pcopies: BTreeMap::new(), pcopy_span: None, pcopy_pruned: 0, label_due: Default::default(), pending_labels: BTreeMap::new(), gath_flip: Pages::default(), copied_at: Vec::new(), landed_at: Vec::new(), landed_pg: Vec::new(), pend: Pend::new(), ranges_pending: VecDeque::new(), ab_phase: (0, 0, 0, Duration::ZERO, 0), seqs: BTreeMap::new(), next_seq: 0, order: Vec::new(), seq: 0, cur_queue: 0, queues: BTreeMap::new(), labels: Default::default(), writers: HashMap::new(), label_hist: HashMap::new(), label_by: HashMap::new(), guest_too: HashSet::new(), op_n: 0, blocked: HashMap::new(), flips: 0, flips_in: 0, cpu_labels: HashSet::new(), lost: None, watch_last: None, watch_lines: 0, fresh: Default::default(), last_wait: HashMap::new(), pending_writes: Default::default(), pending_fx: Default::default(), stats: XStats::default(), wbc_on: false, lsnap: LStats::default(), drain_note: None, cur_snap: HashMap::new(), holds: 0, last_rep: None, items_rep: [0; 5], frame_values: VecDeque::new(), win_level: Vec::new(), arm_faults_seen: 0, arm_pause_until: 0, disarm_q: Vec::new(), arm_targets: [false; 256], arm_rounds: 0, arm_was_on: false, arm_cpu_was: false, private_ids: [false; 256], private_ids_at: 0, private_mibs: Vec::new(), private_armed: Vec::new(), clear_ranges: HashMap::new(), hold_ranges: HashMap::default(), hold_was: false, hold_tried: false, clear_gpu_ids: [false; 256], clear_reads_seen: 0, clear_draws_at: 0, clear_play: 0, clear_light: 0, clear_open: false, k: link::Link::new(Lister { stats: LStats::default(), breaks: 0, flips: 0, cur_queue: 0, op_n: 0, seq: 0, timed_out: false, wb_pending: Vec::new(), miss_scanned: BTreeMap::new(), batchable: Default::default(), variant_failed: Default::default(), streak: ((0, false, [0; 3], 0, 0), 0), prebuild: None, code_progs: HashMap::new(), cond_seen: HashMap::new(), probed: false, depth_draws: 0, bisect: [0, 0, u64::MAX, 0], ex, pipes: Default::default(), img: super::images::Reg::default(), gfx: Default::default(), null_checked: Default::default(), last_gfx_key: None, last_tgt: None, prev_draw: false, rec_bufs: Default::default(), member_tpl: None, grave: Vec::new(), grave_tx: None, cls_bufs: Default::default(), share_form: 0, share_n: 0, share_slots: [0; ::native::exec::SHARE_SLOTS], share_skipped: 0, sample_after: 0, fill_decisions: HashMap::new(), clear_decisions: HashMap::new(), probe_checks: Vec::new(), held: Vec::new(), gath_lanes: VecDeque::new(), label_rel: Default::default(), win_copy: Default::default(), gather_want: false, gather_tag: 0, gather_by: None, gather_written: Vec::new(), m_seen: 0 }) };
+    let mut r = Run { list_rep: [0; 6], flushed_at: 0, pre_seen: (HashSet::new(), HashSet::new(), (u64::MAX, u64::MAX), u64::MAX), alone_ends: HashMap::new(), gather_due: false, mk: 0, wb_maybe: false, maybe_held: false, gpu_dirty: Pages::default(), dirty_gather: Pages::default(), gather_pending: VecDeque::new(), pending_union: Pages::default(), dirty_by_lane: Default::default(), dma_dirty: Pages::default(), wb_bytes: Bytes::default(), wb_bytes_pending: VecDeque::new(), imports: None, known: Vec::new(), look_floor: 0, last_req: 0, pcopies: BTreeMap::new(), pcopy_span: None, pcopy_pruned: 0, label_due: Default::default(), pending_labels: BTreeMap::new(), gath_flip: Pages::default(), copied_at: Vec::new(), landed_at: Vec::new(), landed_pg: Vec::new(), pend: Pend::new(), ranges_pending: VecDeque::new(), ab_phase: (0, 0, 0, Duration::ZERO, 0), seqs: BTreeMap::new(), next_seq: 0, order: Vec::new(), seq: 0, cur_queue: 0, queues: BTreeMap::new(), labels: Default::default(), writers: HashMap::new(), label_hist: HashMap::new(), label_by: HashMap::new(), guest_too: HashSet::new(), op_n: 0, blocked: HashMap::new(), flips: 0, flips_in: 0, cpu_labels: HashSet::new(), lost: None, watch_last: None, watch_lines: 0, fresh: Default::default(), last_wait: HashMap::new(), pending_writes: Default::default(), pending_fx: Default::default(), stats: XStats::default(), wbc_on: false, lsnap: LStats::default(), drain_note: None, cur_snap: HashMap::new(), holds: 0, last_rep: None, items_rep: [0; 5], frame_values: VecDeque::new(), win_level: Vec::new(), arm_faults_seen: 0, arm_pause_until: 0, disarm_q: Vec::new(), arm_targets: [false; 256], arm_rounds: 0, arm_was_on: false, arm_cpu_was: false, private_ids: [false; 256], private_ids_at: 0, private_mibs: Vec::new(), private_armed: Vec::new(), clear_ranges: HashMap::new(), hold_ranges: HashMap::default(), hold_was: false, hold_tried: false, clear_gpu_ids: [false; 256], clear_reads_seen: 0, clear_draws_at: 0, clear_play: 0, clear_light: 0, clear_open: false, k: link::Link::new(Lister { stats: LStats::default(), breaks: 0, flips: 0, cur_queue: 0, op_n: 0, seq: 0, timed_out: false, wb_pending: Vec::new(), miss_scanned: BTreeMap::new(), batchable: Default::default(), variant_failed: Default::default(), streak: ((0, false, [0; 3], 0, 0), 0), prebuild: None, code_progs: HashMap::new(), cond_seen: HashMap::new(), probed: false, depth_draws: 0, bisect: [0, 0, u64::MAX, 0], ex, pipes: Default::default(), img: super::images::Reg::default(), gfx: Default::default(), null_checked: Default::default(), last_gfx_key: None, last_tgt: None, prev_draw: false, rec_bufs: Default::default(), member_tpl: None, grave: Vec::new(), grave_tx: None, cls_bufs: Default::default(), share_form: 0, fit: None, share_n: 0, share_slots: [0; ::native::exec::SHARE_SLOTS], share_skipped: 0, sample_after: 0, fill_decisions: HashMap::new(), clear_decisions: HashMap::new(), probe_checks: Vec::new(), held: Vec::new(), gath_lanes: VecDeque::new(), label_rel: Default::default(), win_copy: Default::default(), gather_want: false, gather_tag: 0, gather_by: None, gather_written: Vec::new(), m_seen: 0 }) };
     // (The pipelines kept from earlier runs started on the prebuild workers, NATIVE-DESIGN.md 8.1;
     // not with the translator's probe, whose spec they lack.)
     if alone() && prebuild_on() && super::prep::on() && probe_spec().is_none() {

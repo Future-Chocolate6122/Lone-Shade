@@ -512,10 +512,18 @@ fn build_sharpen() -> Result<Vec<u32>, rspirv::dr::Error> {
 /// Push constants (the mask kernel's count): the size, then the inverse factor (a float), then
 /// unused.
 pub fn uiscale_spirv() -> Vec<u32> {
-    build_uiscale().expect("the UI scale kernel")
+    build_uiscale(false).expect("the UI scale kernel")
 }
 
-fn build_uiscale() -> Result<Vec<u32>, rspirv::dr::Error> {
+/// The UI alpha kernel's SPIR-V (frame generation's, `Merge::uialpha`): binding 1 the largest of
+/// the four channels, at most 1, of the title's HUD layer (binding 0), read bilinearly where
+/// each pixel lies in it. Push constants (the mask kernel's count): binding 1's size, the
+/// layer's, then unused.
+pub fn uialpha_spirv() -> Vec<u32> {
+    build_uiscale(true).expect("the UI alpha kernel")
+}
+
+fn build_uiscale(alpha: bool) -> Result<Vec<u32>, rspirv::dr::Error> {
     use rspirv::spirv::GlslStd450Op as GLOp;
     let lit = Operand::LiteralBit32;
     let mut b = Builder::new();
@@ -554,7 +562,7 @@ fn build_uiscale() -> Result<Vec<u32>, rspirv::dr::Error> {
         b.decorate(v, Decoration::Binding, [lit(binding)]);
         imgs.push(v);
     }
-    let c: Vec<Word> = (0..3).map(|v| b.constant_bit32(u32t, v)).collect();
+    let c: Vec<Word> = (0..4).map(|v| b.constant_bit32(u32t, v)).collect();
     let one_i = b.constant_bit32(i32t, 1);
     let zero = b.constant_bit32(f32t, 0.0f32.to_bits());
     let half = b.constant_bit32(f32t, 0.5f32.to_bits());
@@ -580,14 +588,21 @@ fn build_uiscale() -> Result<Vec<u32>, rspirv::dr::Error> {
     let inv = b.bitcast(f32t, None, pcw[2])?;
     // (Per axis: the place read, clamped into the layer, its two texels and the weight between.)
     let mut axes = Vec::new();
-    for (v, n) in [(x, pcw[0]), (y, pcw[1])] {
+    for (v, size, layer) in [(x, pcw[0], pcw[2]), (y, pcw[1], pcw[3])] {
+        let n = if alpha { layer } else { size };
         let nf = b.convert_u_to_f(f32t, None, n)?;
         let mid = b.f_mul(f32t, None, nf, half)?;
         let vf = b.convert_u_to_f(f32t, None, v)?;
         let centre = b.f_add(f32t, None, vf, half)?;
-        let off = b.f_sub(f32t, None, centre, mid)?;
-        let scaled = b.f_mul(f32t, None, off, inv)?;
-        let back = b.f_add(f32t, None, scaled, mid)?;
+        let back = if alpha {
+            let sf = b.convert_u_to_f(f32t, None, size)?;
+            let r = b.f_div(f32t, None, nf, sf)?;
+            b.f_mul(f32t, None, centre, r)?
+        } else {
+            let off = b.f_sub(f32t, None, centre, mid)?;
+            let scaled = b.f_mul(f32t, None, off, inv)?;
+            b.f_add(f32t, None, scaled, mid)?
+        };
         let at = b.f_sub(f32t, None, back, half)?;
         let last = b.f_sub(f32t, None, nf, one)?;
         let kept = b.ext_inst(f32t, None, glsl, GLOp::FClamp as u32, [Operand::IdRef(at), Operand::IdRef(zero), Operand::IdRef(last)])?;
@@ -613,7 +628,16 @@ fn build_uiscale() -> Result<Vec<u32>, rspirv::dr::Error> {
     let ty = b.composite_construct(v4f, None, [axes[1].2, axes[1].2, axes[1].2, axes[1].2])?;
     let top = b.ext_inst(v4f, None, glsl, GLOp::FMix as u32, [Operand::IdRef(t00), Operand::IdRef(t10), Operand::IdRef(tx)])?;
     let bottom = b.ext_inst(v4f, None, glsl, GLOp::FMix as u32, [Operand::IdRef(t01), Operand::IdRef(t11), Operand::IdRef(tx)])?;
-    let out = b.ext_inst(v4f, None, glsl, GLOp::FMix as u32, [Operand::IdRef(top), Operand::IdRef(bottom), Operand::IdRef(ty)])?;
+    let mut out = b.ext_inst(v4f, None, glsl, GLOp::FMix as u32, [Operand::IdRef(top), Operand::IdRef(bottom), Operand::IdRef(ty)])?;
+    if alpha {
+        let mut v = zero;
+        for k in 0..4u32 {
+            let ch = b.composite_extract(f32t, None, out, [k])?;
+            v = b.ext_inst(f32t, None, glsl, GLOp::NMax as u32, [Operand::IdRef(v), Operand::IdRef(ch)])?;
+        }
+        let v = b.ext_inst(f32t, None, glsl, GLOp::FMin as u32, [Operand::IdRef(v), Operand::IdRef(one)])?;
+        out = b.composite_construct(v4f, None, [v, zero, zero, zero])?;
+    }
     let xi = b.bitcast(i32t, None, x)?;
     let yi = b.bitcast(i32t, None, y)?;
     let at = b.composite_construct(v2i, None, [xi, yi])?;
@@ -663,6 +687,11 @@ impl Merge {
     /// The UI scale kernel in the merge's kind of layout (the mask kernel's push constants).
     pub fn uiscale(device: &ash::Device, make: impl FnOnce(&[u32], vk::PipelineLayout) -> Result<vk::Pipeline, String>) -> Result<Merge, String> {
         Self::kernel(device, &uiscale_spirv(), MASK_PC_DWORDS, make)
+    }
+
+    /// The UI alpha kernel in the merge's kind of layout (the mask kernel's push constants).
+    pub fn uialpha(device: &ash::Device, make: impl FnOnce(&[u32], vk::PipelineLayout) -> Result<vk::Pipeline, String>) -> Result<Merge, String> {
+        Self::kernel(device, &uialpha_spirv(), MASK_PC_DWORDS, make)
     }
 
     /// The motion kernel in the merge's kind of layout (the mask kernel's push constants).

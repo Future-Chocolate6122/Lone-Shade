@@ -6,6 +6,8 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 
 - NVIDIA cards with Frame Generation on: the game's shaders run faster, as they already did without it. About 0.5 ms
   less a frame in 1-1 on an RTX 5060 Ti; 36 to 41 % of the frames hold 60 fps.
+- The final picture is drawn at the window's size, no longer at 3840x2160 and then reduced: about 0.2 ms less a frame in
+  a 2560x1440 window, with or without Frame Generation.
 - Turning Frame Generation on or off no longer prepares the shaders again. They are prepared once more after this update.
 
 ## 0.4.2

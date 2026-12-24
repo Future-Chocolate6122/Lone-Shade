@@ -53,7 +53,8 @@ Las copias de memoria del juego van delante del culling (0,5 ms) y en la cola de
 Es la línea que más ha dado a bajo nivel (~1,4 ms).
 
 - [ ] Lo que diga `scripts/sass.py` de `b65ee39a31c6fa92` tras las lecturas en grupos.
-- [ ] Los draws: 2,5-2,7 ms por fotograma, nunca analizados. Empezar por `8c3e2137` y `3b31ceed`, que están en la cola.
+- [x] Los draws (2026-12-24): la imagen final se dibuja al tamaño de la ventana (−0,20 ms con FG, −0,24 sin ella). Los materiales suman como mucho
+  ~0,3 ms de shaders de píxel: no hay más que sacar ahí.
 
 ### 4. Copiar del anillo solo lo escrito (~0,7 ms de GPU)
 

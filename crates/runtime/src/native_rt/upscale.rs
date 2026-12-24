@@ -890,6 +890,9 @@ pub struct Up {
     /// reactive mask it writes at the render size (its storage view).
     mask_k: Option<Merge>,
     mask_failed: bool,
+    /// Frame generation's UI alpha kernel (`fg_ui_alpha`).
+    alpha_k: Option<Merge>,
+    alpha_failed: bool,
     react: Option<(NImage, vk::ImageView)>,
     /// The motion kernel (None: not made, the upscalers then take the title's vectors as they
     /// are) and the copy of the vectors it writes (its storage view).
@@ -1078,32 +1081,32 @@ pub fn ui_scaled(ex: &mut Exec, img: &mut super::images::Reg, layer: vk::ImageVi
     r.map(|()| (index, out))
 }
 
-/// The HUD's layer (`layer`, a storage view of it, `size`) into frame generation's UI alpha
-/// (`ui`, its storage view) by the mask kernel, in a hook after the output pass's second draw:
+/// The HUD's layer (`layer`, a storage view of it, `from` its size) into frame generation's UI
+/// alpha (`ui`, its storage view, `size`) by its kernel, in a hook after the output pass's second
+/// draw:
 /// the largest of the layer's four channels, at most 1 (a HUD element drawn adding light has no
 /// alpha of its own, and the guide asks a non-zero alpha wherever the UI is).
-pub fn fg_ui_alpha(ex: &mut Exec, layer: vk::ImageView, size: (u32, u32), ui: vk::ImageView) -> Result<(), String> {
+pub fn fg_ui_alpha(ex: &mut Exec, layer: vk::ImageView, from: (u32, u32), size: (u32, u32), ui: vk::ImageView) -> Result<(), String> {
     let mut g = UP.lock().unwrap_or_else(|e| e.into_inner());
     let up = g.get_or_insert_with(Up::new);
-    if up.mask_failed {
-        return Err("the mask kernel could not be made".into());
+    if up.alpha_failed {
+        return Err("the UI alpha kernel could not be made".into());
     }
-    if up.mask_k.is_none() {
+    if up.alpha_k.is_none() {
         let device = ex.gpu.device.clone();
         let gpu = &ex.gpu;
-        match Merge::mask(&device, |spirv, layout| gpu.compute_pipeline(spirv, layout).map(|(p, _)| p)) {
-            Ok(m) => up.mask_k = Some(m),
+        match Merge::uialpha(&device, |spirv, layout| gpu.compute_pipeline(spirv, layout).map(|(p, _)| p)) {
+            Ok(m) => up.alpha_k = Some(m),
             Err(e) => {
-                up.mask_failed = true;
-                return Err(format!("the mask kernel could not be made: {e}"));
+                up.alpha_failed = true;
+                return Err(format!("the UI alpha kernel could not be made: {e}"));
             }
         }
     }
-    let k = up.mask_k.as_mut().expect("made");
+    let k = up.alpha_k.as_mut().expect("made");
     let set = k.set_once([layer, ui, ui])?;
     let (pipeline, layout, pool) = (k.pipeline, k.layout, k.pool());
-    let one = 1.0f32.to_bits();
-    let pc = [size.0, size.1, one, one, one, one, one];
+    let pc = [size.0, size.1, from.0, from.1, 0, 0, 0];
     let device = ex.gpu.device.clone();
     let dev = device.clone();
     let r = ex.hook_tagged(TAG_FG_IN, Box::new(move |cb| unsafe { Merge::record_mask(&dev, cb, pipeline, layout, set, pc) }));
@@ -1360,7 +1363,7 @@ fn cut_of(c: &crate::jitter::Cam, l: &crate::jitter::Cam) -> Option<String> {
 
 impl Up {
     fn new() -> Up {
-        Up { ui: UiScale { k: None, failed: false, img: None }, fsr: None, dlss: None, xess: None, failed: [None, None, None, None], last_choice: Choice::Off, dlss_range: None, xess_range: None, merge: None, out: None, last: None, last_flip: 0, seen: [vk::Image::null(); 3], evals: 0, out_index: None, last_size: ((0, 0), (0, 0)), last_logged: ((0, 0), (0, 0)), view: (0, 0, 0), comp: None, tiles: None, chain: Vec::new(), last_cam: None, last_expo: 0.0, cuts: 0, resets: 0, expo_watch: None, expo: None, mask_k: None, mask_failed: false, react: None, motion_k: None, motion_failed: false, mclean: None, fg_in: FgIn { hudless: None, ui: None, empty: None, drawn: None } }
+        Up { ui: UiScale { k: None, failed: false, img: None }, fsr: None, dlss: None, xess: None, failed: [None, None, None, None], last_choice: Choice::Off, dlss_range: None, xess_range: None, merge: None, out: None, last: None, last_flip: 0, seen: [vk::Image::null(); 3], evals: 0, out_index: None, last_size: ((0, 0), (0, 0)), last_logged: ((0, 0), (0, 0)), view: (0, 0, 0), comp: None, tiles: None, chain: Vec::new(), last_cam: None, last_expo: 0.0, cuts: 0, resets: 0, expo_watch: None, expo: None, mask_k: None, mask_failed: false, alpha_k: None, alpha_failed: false, react: None, motion_k: None, motion_failed: false, mclean: None, fg_in: FgIn { hudless: None, ui: None, empty: None, drawn: None } }
     }
 
     /// Upscaler `c` cannot run: said once, the title's TAA from now on while it is chosen.
@@ -2599,6 +2602,8 @@ pub const TAG_FG: u64 = 0xa7;
 pub const TAG_FG_IN: u64 = 0xa8;
 /// Menu & HUD Size's scaled HUD layer (`ui_scaled`).
 pub const TAG_UI_SCALE: u64 = 0xa9;
+/// The picture drawn at the size it is shown at given back to the title's image (`fit_back`).
+pub const TAG_FIT: u64 = 0xab;
 
 /// This frame's plan for its composite (`PLAN`), if one is waiting (`Run::draw` keeps the
 /// composite's own loads for its second draw only then).
