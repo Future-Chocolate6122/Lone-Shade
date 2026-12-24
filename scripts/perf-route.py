@@ -83,12 +83,18 @@ AB_TURN_STEPS, AB_TURN_DEG, AB_TURN_STEP_S, AB_TURN_SHOT = 24, 1.0, 0.05, 8
 
 def ab_shots_script(cam, tag, forms, ctl):
     """The glitch check at view `cam`: form 0's shots first, last and between each two of `forms`
-    (controls: what differs between them is the scene's own, clouds before the sun among it)."""
+    (controls: what differs between them is the scene's own, clouds before the sun among it).
+    A form is a number, or `<switch>=<value>/<control's value>`, a switch of `native set`."""
     words = dict(w.split("=") for w in cam.split())
     # (A session may time the forms in turns besides, `DS_NATIVE_FORM_ALT`: held here.)
     out = [ctl("native set formalt 0")]
-    for i, f in enumerate([0, *(x for f in forms for x in (f, 0))]):
-        out += [ctl(f"native set form {f}"), f"+SetCameraPos {cam}", f"wait {AB_SETTLE_S:.1f}"]
+    def to(f, back):
+        if "=" in f:
+            n, v = f.split("=", 1)
+            return ctl(f"native set {n} {v.split('/')[1 if back else 0]}")
+        return ctl(f"native set form {0 if back else f}")
+    for i, (f, w) in enumerate([(0, forms[0]), *(x for k, f in enumerate(forms, 1) for x in ((k, f), (0, f)))]):
+        out += [to(w, f == 0), f"+SetCameraPos {cam}", f"wait {AB_SETTLE_S:.1f}"]
         name = f"ab_{tag}_i{i}f{f}"
         for k in range(AB_STILLS):
             out += [f'print "dsport-shot: {name}_s{k}"', f"wait {AB_STILL_S:.1f}"]
@@ -259,7 +265,7 @@ def prepare(a):
     levels = [tuple(int(x) for x in lv.split("-")) for lv in a.levels.split(",") if lv.strip()]
     controls = [(int(k) if k.isdigit() else k, c) for k, c in (c.split(":", 1) for c in a.ctl)]
     if a.views:
-        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, [int(v) for v in a.view.split(",") if int(v)], a.dwell, [int(f) for f in a.ab_shots.split(",") if f.strip()], [o.strip() for o in a.options.split(",") if o.strip()])
+        text, segments = views_script(a.root, levels, a.shots, a.gpuprofile, a.all_views, controls, [int(v) for v in a.view.split(",") if int(v)], a.dwell, [f.strip() for f in a.ab_shots.split(",") if f.strip()], [o.strip() for o in a.options.split(",") if o.strip()])
     else:
         text, segments = route_script(levels, a.minutes, a.shots, a.gpuprofile, controls)
     (d / SCRIPT_NAME).write_text(text, encoding="ascii")

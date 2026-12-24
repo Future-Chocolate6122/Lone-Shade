@@ -59,6 +59,9 @@ pub struct Gpu {
     /// (`Exec::join`): its submissions wait for both lanes and hold neither lane's queue.
     pub jqueue: Option<vk::Queue>,
     pub share_families: Vec<u32>,
+    /// A queue of a transfer family (its family, the queue) for the copies from guest memory made
+    /// beside the executor's work (`Exec::copy_ahead`, `copy_ahead_on`).
+    pub tqueue: Option<(u32, vk::Queue)>,
     pub name: String,
     /// Every Vulkan device the loader listed, with what each lacks (`Gpu::new`'s pick).
     pub devices: String,
@@ -493,6 +496,8 @@ static QUEUE_NAMES: std::sync::Mutex<Vec<(u64, &'static str)>> = std::sync::Mute
 const Q_EXEC: &str = "the executor's queue";
 const Q_COMPUTE: &str = "the compute queue";
 const Q_JOIN: &str = "the second compute queue";
+/// (Its own thread's alone, `exec::copies_thread`: what it submits, the executor's work waits for.)
+const Q_COPIES: &str = "the copies' queue";
 
 /// The device is made with AMD's frame generation swapchain's three queues (`Gpu::fg_queues`):
 /// set by the runtime where that library is in the upscalers folder, before the device is made.
@@ -503,6 +508,13 @@ pub static WANT_FG_QUEUES: std::sync::atomic::AtomicBool = std::sync::atomic::At
 /// and compute family that can present, else a transfer one), its image acquire queue (the
 /// family with the fewest abilities) and its async compute queue (compute without graphics
 /// where there is one), each a queue not yet taken in `counts`, which takes them; or why not.
+/// `DS_NATIVE_COPY_AHEAD` (0 off, 1 on; on by default on NVIDIA, where it was measured): the takes'
+/// copies from guest memory on a transfer queue beside the executor's work (`Exec::copy_ahead`).
+pub fn copy_ahead_on(nvidia: bool) -> bool {
+    static V: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("DS_NATIVE_COPY_AHEAD").ok().map(|v| v.trim() != "0")).unwrap_or(nvidia)
+}
+
 fn fg_queues_from(families: &[vk::QueueFamilyProperties], counts: &mut Vec<(u32, u32)>, presents: &dyn Fn(u32) -> bool) -> Result<[(u32, u32); 3], String> {
     let used = |c: &[(u32, u32)], f: u32| c.iter().find(|q| q.0 == f).map_or(0, |q| q.1);
     let has = |f: u32, bits: vk::QueueFlags| families[f as usize].queue_flags.contains(bits);
@@ -548,7 +560,7 @@ pub fn device_wait_queues() -> Vec<(vk::Queue, bool)> {
     use ash::vk::Handle;
     QUEUE_NAMES
         .lock()
-        .map(|v| v.iter().filter(|x| x.1 != Q_COMPUTE && x.1 != Q_JOIN).map(|x| (vk::Queue::from_raw(x.0), x.1 == Q_EXEC)).collect())
+        .map(|v| v.iter().filter(|x| x.1 != Q_COMPUTE && x.1 != Q_JOIN && x.1 != Q_COPIES).map(|x| (vk::Queue::from_raw(x.0), x.1 == Q_EXEC)).collect())
         .unwrap_or_default()
 }
 
@@ -1004,6 +1016,18 @@ impl Mirror {
     /// The device address of guest address `guest`.
     pub fn device_address(&self, guest: u64) -> u64 {
         self.address + (guest - self.base)
+    }
+
+    /// Whether a page of [guest, guest + len) was bound since the last submission: its bind, or its
+    /// fill in that submission's first command buffer (`take_zero_fills`), still to come.
+    pub fn fresh(&self, guest: u64, len: u64) -> bool {
+        let (first, last) = ((guest - self.base) / self.page, (guest - self.base + len.max(1) - 1) / self.page);
+        self.zero.iter().any(|p| (first..=last).contains(p)) || self.pending.iter().any(|x| (first..=last).contains(&(x.resource_offset / self.page)))
+    }
+
+    /// Whether binds wait for the next submission.
+    pub fn binds_wait(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// Claims the pages of [guest, guest + len): bound at the next `bind`.
@@ -2995,6 +3019,22 @@ impl Gpu {
                 Err(e) => (None, e),
             }
         };
+        // (The transfer queue, after all of those: a family of transfers alone, a queue of it no one
+        // asked for.)
+        let tq_at = families.iter().position(|f| f.queue_flags.contains(vk::QueueFlags::TRANSFER) && !f.queue_flags.intersects(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE)).filter(|_| copy_ahead_on(props.vendor_id == 0x10de) && !offline()).and_then(|i| {
+            let (f, most) = (i as u32, families[i].queue_count);
+            match counts.iter_mut().find(|q| q.0 == f) {
+                Some(q) if q.1 < most => {
+                    q.1 += 1;
+                    Some((f, q.1 - 1))
+                }
+                Some(_) => None,
+                None => {
+                    counts.push((f, 1));
+                    Some((f, 0))
+                }
+            }
+        });
         let prios: Vec<Vec<f32>> = counts.iter().map(|&(_, n)| vec![1.0f32; n as usize]).collect();
         let qinfo: Vec<vk::DeviceQueueCreateInfo> = counts.iter().zip(&prios).filter(|(c, _)| c.1 > 0 && !offline()).map(|(c, p)| vk::DeviceQueueCreateInfo::default().queue_family_index(c.0).queue_priorities(p)).collect();
         let mut dinfo = vk::DeviceCreateInfo::default().queue_create_infos(&qinfo).enabled_features(&features).enabled_extension_names(&ext_names).push_next(&mut f11).push_next(&mut f12).push_next(&mut f13);
@@ -3107,11 +3147,12 @@ impl Gpu {
         // SAFETY: the SDK's vkGetDeviceProcAddr with this device; the name's function's type.
         let wait_idle_proxy = extras.filter(|_| extras_on).and_then(|x| unsafe { (x.proxies.1)(device.handle(), c"vkDeviceWaitIdle".as_ptr()) }).map(|f| unsafe { std::mem::transmute::<unsafe extern "system" fn(), vk::PFN_vkDeviceWaitIdle>(f) });
         let cqueue = cfam.map(|c| unsafe { device.get_device_queue(c, 0) });
+        let tqueue = tq_at.map(|(f, i)| (f, unsafe { device.get_device_queue(f, i) }));
         let jqueue = cfam.filter(|_| cq2).map(|c| unsafe { device.get_device_queue(c, 1) });
         if let Ok(mut v) = QUEUE_NAMES.lock() {
             use ash::vk::Handle;
             v.clear();
-            v.extend([(Some(queue), Q_EXEC), (pqueue, "the presenter's queue"), (cqueue, Q_COMPUTE), (jqueue, Q_JOIN)].into_iter().filter_map(|(q, n)| q.map(|q| (q.as_raw(), n))));
+            v.extend([(Some(queue), Q_EXEC), (pqueue, "the presenter's queue"), (cqueue, Q_COMPUTE), (jqueue, Q_JOIN), (tqueue.map(|t| t.1), Q_COPIES)].into_iter().filter_map(|(q, n)| q.map(|q| (q.as_raw(), n))));
             if let Some(f) = &fg_queues {
                 v.extend([(f[0].2.as_raw(), "AMD frame generation's present queue"), (f[1].2.as_raw(), "AMD frame generation's image acquire queue"), (f[2].2.as_raw(), "AMD frame generation's async compute queue")]);
             }
@@ -3161,7 +3202,7 @@ impl Gpu {
             let _ = PRIORITIES.set(ash::ext::pageable_device_local_memory::Device::new(&instance, &device));
         }
         let m5_fns = (want_m5 && want_r2).then(|| ash::khr::maintenance5::Device::new(&instance, &device));
-        Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props, calibrated })
+        Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, tqueue, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props, calibrated })
     }
 
     /// The heap's uniform buffers over the records' ring `ring` of `bytes` (`Decl::windows`), once,
@@ -3351,10 +3392,23 @@ impl Gpu {
         self.host_importer().ok_or("VK_EXT_external_memory_host not available")?.import(ptr, size)
     }
 
+    /// The queue families that use the mirror and the imports of guest memory: `share_families`' and
+    /// the copies' queue's (`tqueue`).
+    fn copy_families(&self) -> Vec<u32> {
+        let mut v = self.share_families.clone();
+        if let Some((t, _)) = self.tqueue {
+            if v.is_empty() {
+                v.push(self.family);
+            }
+            v.push(t);
+        }
+        v
+    }
+
     /// The device's part of `import_host` for another thread (none without the extension): alone
     /// mode's imports are made on a worker of their own.
     pub fn host_importer(&self) -> Option<HostImporter> {
-        Some(HostImporter { device: self.device.clone(), ext: self.ext_host.clone()?, align: self.import_align, share_families: self.share_families.clone(), mem: self.mem })
+        Some(HostImporter { device: self.device.clone(), ext: self.ext_host.clone()?, align: self.import_align, share_families: self.copy_families(), mem: self.mem })
     }
 
     pub fn free_buffer(&self, b: Buffer) {
@@ -3646,7 +3700,8 @@ impl Gpu {
             usage |= vk::BufferUsageFlags::CONDITIONAL_RENDERING_EXT;
         }
         let ci = vk::BufferCreateInfo::default().size(size).usage(usage).flags(vk::BufferCreateFlags::SPARSE_BINDING | vk::BufferCreateFlags::SPARSE_RESIDENCY);
-        let ci = if self.share_families.len() > 1 { ci.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&self.share_families) } else { ci };
+        let fams = self.copy_families();
+        let ci = if fams.len() > 1 { ci.sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&fams) } else { ci };
         let buffer = vkr(unsafe { self.device.create_buffer(&ci, None) }, "mirror buffer")?;
         let req = unsafe { self.device.get_buffer_memory_requirements(buffer) };
         let mem_type = self.memory_type(req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL).ok_or("no memory type for the mirror")?;

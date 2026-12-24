@@ -45,8 +45,8 @@ juego o al recorrido, o prepara imágenes.
 
 Las copias de memoria del juego van delante del culling (0,5 ms) y en la cola del fotograma (~0,5).
 
-- [ ] Hacerlas en cuanto el recorrido conoce los rangos, por la cola de transferencia (base:
-  `local-data/patches/plan4-anillo-alineado-y-asincrono.patch`), sin pisar páginas que lea trabajo en vuelo.
+- [x] Por la cola de transferencia, con hilo propio (2026-12-24): -0,36 ms con FG y -0,28 sin ella en las vistas; caminando con FG, de 55-56 a
+  63-66 % de fotogramas a 60 fps.
 
 ### 3. Shaders: lo que queda (sin cota medida)
 

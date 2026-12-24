@@ -2294,6 +2294,7 @@ pub fn set_switch(name: &str, value: u8) -> Result<(), String> {
         "splitflat" => &AB_SPLIT_FLAT,
         "bytesfirst" => &AB_BYTES_FIRST,
         "satwaits" => &::native::exec::AB_SAT_WAITS,
+        "copyahead" => &::native::exec::AB_COPY_AHEAD,
         "fsr" => &super::upscale::AB_FSR,
         "fsrjit" => &super::upscale::AB_FSR_JIT,
         "fsrphase" => &super::upscale::AB_FSR_PHASE,
@@ -17728,7 +17729,7 @@ impl Run {
                 crate::info!("native exec: alone mode: exact write-backs so far: {} gathers, {} pages ({} dwords) written to guest memory, {} pages dropped (the ring full; its peak {} of {} records), {} skipped (not wanted); {} effects held to a gather point, {} points forced by a blocked executor; the title's reads of GPU results that waited {} ({} ms, {} at the limit)", self.k.sync().ex.stats.wb_gathers, WB_APPLIED[0].load(Ordering::Relaxed), WB_APPLIED[1].load(Ordering::Relaxed), WB_APPLIED[2].load(Ordering::Relaxed), WB_PEAK.load(Ordering::Relaxed), ::native::exec::WB_RING_N.load(Ordering::Relaxed), WB_APPLIED[3].load(Ordering::Relaxed), HELD_ACTS.load(Ordering::Relaxed), self.stats.forced_points, ALONE_READ_WAITS[0].load(Ordering::Relaxed), ALONE_READ_WAITS[1].load(Ordering::Relaxed) / 1000, ALONE_READ_WAITS[2].load(Ordering::Relaxed));
                 if let Some(im) = self.imports.as_ref() {
                     let direct = self.k.sync().ex.wbg.as_ref().map_or(0, |g| unsafe { std::ptr::read_volatile((g.ring.ptr as *const u32).add(5)) });
-                    { let lx = self.k.sync(); crate::info!("native exec: alone mode: imports: {} live ({} MiB), {} made ({} MiB), {} dropped, {} given back unused ({} MiB), {} failed, {} put off beside fresh unmaps, {} made over a mapping change before their install and freed unused, {} met by copies recorded after they were given back or dropped ({} held for them), at most {} asks in a round of the import worker, {} with their table entries written once the work before them was done; {} pages stored straight into guest memory by the gather; {} copies from them into the mirror ({} MiB; {} of them a snapshot's pages), {} gathers before such a copy; takes at execution {} ({} looks of the write watch, {} pages copied by the GPU, {} from here, {} filled with zeros of {} marked zero at commits ({} labels written over the fills that the guest thread passed after the take's look; left out: {:?} by not told, marked written, GPU results pending, no mark, and {} in runs with no mark, the OS not asked; marks cleared {:?} by OS takes, looks, host writes, mapping changes, untold looks, landed ranges, landed stamps, guest writes, the textures' takes; races with other threads' takes {:?} (looks that gave up waiting, zero fills checked, those holding data); without a mark by what last changed it {:?}; audited {:?}: read, holding data written since the look, holding data the marks missed), {} windows the write watch could not tell), {} records' load words read from guest memory, {} copied from the mirror; take checks {} ({} pages compared, {} differed: {} marked at the take, {} marked after it, {} marked by neither)", im.live(), super::imports::LIVE_BYTES.load(Ordering::Relaxed) >> 20, im.made(), im.made_bytes() >> 20, im.dropped, im.idle_released, im.idle_bytes >> 20, im.fails(), im.settles(), im.early, im.late, im.late_held, im.round_max(), im.entries_late, direct, lx.ex.stats.import_copies, lx.ex.stats.import_bytes >> 20, self.stats.snap_import_pages, self.stats.import_gathers, self.stats.takes, self.stats.take_looks, self.stats.take_gpu_pages, self.stats.take_cpu_pages, self.stats.take_zero_pages, super::ww::zero_stats()[0], FILL_LABELS_LANDED.load(Ordering::Relaxed), self.stats.zero_rej, self.stats.zero_unasked, &super::ww::zero_clears()[..9], super::ww::races(), &self.stats.zero_nomark[..10], self.stats.zero_audit, self.stats.take_untold, self.stats.guest_words, self.stats.mirror_words, self.stats.take_checks, self.stats.check_pages, self.stats.check_differ, self.stats.check_at_take, self.stats.check_after, self.stats.check_unmarked); }
+                    { let lx = self.k.sync(); crate::info!("native exec: alone mode: imports: {} live ({} MiB), {} made ({} MiB), {} dropped, {} given back unused ({} MiB), {} failed, {} put off beside fresh unmaps, {} made over a mapping change before their install and freed unused, {} met by copies recorded after they were given back or dropped ({} held for them), at most {} asks in a round of the import worker, {} with their table entries written once the work before them was done; {} pages stored straight into guest memory by the gather; {} copies from them into the mirror ({} MiB; {} of them a snapshot's pages), {} gathers before such a copy; {} MiB of them made ahead on the copies' queue in {} sends ({} submissions found theirs done, {} not) and {} MiB at a submission's start, {} copies ({} MiB) of those it was given left in the executor's order; takes at execution {} ({} looks of the write watch, {} pages copied by the GPU, {} from here, {} filled with zeros of {} marked zero at commits ({} labels written over the fills that the guest thread passed after the take's look; left out: {:?} by not told, marked written, GPU results pending, no mark, and {} in runs with no mark, the OS not asked; marks cleared {:?} by OS takes, looks, host writes, mapping changes, untold looks, landed ranges, landed stamps, guest writes, the textures' takes; races with other threads' takes {:?} (looks that gave up waiting, zero fills checked, those holding data); without a mark by what last changed it {:?}; audited {:?}: read, holding data written since the look, holding data the marks missed), {} windows the write watch could not tell), {} records' load words read from guest memory, {} copied from the mirror; take checks {} ({} pages compared, {} differed: {} marked at the take, {} marked after it, {} marked by neither)", im.live(), super::imports::LIVE_BYTES.load(Ordering::Relaxed) >> 20, im.made(), im.made_bytes() >> 20, im.dropped, im.idle_released, im.idle_bytes >> 20, im.fails(), im.settles(), im.early, im.late, im.late_held, im.round_max(), im.entries_late, direct, lx.ex.stats.import_copies, lx.ex.stats.import_bytes >> 20, self.stats.snap_import_pages, self.stats.import_gathers, ::native::exec::COPY_AHEAD[0].load(Ordering::Relaxed) >> 20, ::native::exec::COPY_AHEAD[1].load(Ordering::Relaxed), ::native::exec::COPY_AHEAD[5].load(Ordering::Relaxed), ::native::exec::COPY_AHEAD[6].load(Ordering::Relaxed), ::native::exec::COPY_AHEAD[4].load(Ordering::Relaxed) >> 20, ::native::exec::COPY_AHEAD[2].load(Ordering::Relaxed), ::native::exec::COPY_AHEAD[3].load(Ordering::Relaxed) >> 20, self.stats.takes, self.stats.take_looks, self.stats.take_gpu_pages, self.stats.take_cpu_pages, self.stats.take_zero_pages, super::ww::zero_stats()[0], FILL_LABELS_LANDED.load(Ordering::Relaxed), self.stats.zero_rej, self.stats.zero_unasked, &super::ww::zero_clears()[..9], super::ww::races(), &self.stats.zero_nomark[..10], self.stats.zero_audit, self.stats.take_untold, self.stats.guest_words, self.stats.mirror_words, self.stats.take_checks, self.stats.check_pages, self.stats.check_differ, self.stats.check_at_take, self.stats.check_after, self.stats.check_unmarked); }
                     {
                         let ld = |a: &[std::sync::atomic::AtomicU64; 3]| a.each_ref().map(|x| x.load(Ordering::Relaxed));
                         let (fa, fh, sv) = (ld(&super::imports::FREED_AHEAD), ld(&super::imports::FREED_HERE), ld(&super::imports::SERVICE));
@@ -18241,9 +18242,27 @@ impl Run {
             if !again.is_empty() {
                 self.stats.label_overlays += 1;
             }
-            let cs = copies.clone();
+            // (Made ahead of the work recorded so far where they can be, `Exec::copy_ahead`: not the
+            // pages with GPU results not yet in guest memory (`needs_drain`'s sets; the copies go
+            // after their gather), nor a take with labels to write over its copies.)
+            if !self.pending_union.is_empty() {
+                self.settle_gathers();
+            }
+            let (ahead, cs): (Vec<_>, Vec<_>) = if again.is_empty() && !lanes_on() {
+                copies.iter().copied().partition(|&(_, _, a, n)| {
+                    let (p0, p1) = (a >> 12, (a + n) >> 12);
+                    !self.dirty_gather.overlaps(p0, p1) && !self.pending_union.overlaps(p0, p1)
+                })
+            } else {
+                (Vec::new(), copies.clone())
+            };
             let flip = self.flips;
             self.k.go(move |l| {
+                let mut cs = cs;
+                match l.ex.copy_ahead(&ahead) {
+                    Ok(rest) => cs.extend(rest),
+                    Err(e) => l.ok(Err(e)),
+                }
                 l.copies_after_gathers(&cs);
                 // (`DS_NATIVE_TAKE_SAME`: the large copies' pages against the mirror before them, by
                 // whether the GPU may have written them since their last copy (`gpu_since`): like

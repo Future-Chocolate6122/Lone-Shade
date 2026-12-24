@@ -86,7 +86,8 @@ param(
     # e.g. '6:profile reset','18:profile report'.
     [string[]]$RouteControl = @(),
     # With -RouteViews: the glitch check (scripts\glitch-check.py): at each view, still pictures and
-    # a camera turn in each of these forms of DS_NATIVE_FORMS ('1,2') and, before and after, in the
+    # a camera turn in each of these forms of DS_NATIVE_FORMS ('1,2') or with these switches of
+    # `native set` ('copyahead=0/1': the value, then the control's) and, before and after, in the
     # control's.
     [string]$RouteAbShots = '',
     # Run the game under Nsight Systems and trace '<delay>:<duration>' seconds from its start

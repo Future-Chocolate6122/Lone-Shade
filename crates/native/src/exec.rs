@@ -875,7 +875,9 @@ enum QOp {
     /// Command buffers on `queue` after `waits` (each before all commands), signalling `sem` at
     /// `value`, once the host writes begun before `host` are done (`host_writes`).
     /// (And once the views made ahead sent before `views` are written, `images::views_ahead`.)
-    Submit { queue: vk::Queue, cbs: Vec<SubCb>, waits: Vec<(vk::Semaphore, u64)>, sem: vk::Semaphore, value: u64, host: u64, views: u64 },
+    /// (`copies`: the value of the copies' timeline it waits for too, and the last one their thread
+    /// has submitted, `Copies`.)
+    Submit { queue: vk::Queue, cbs: Vec<SubCb>, waits: Vec<(vk::Semaphore, u64)>, sem: vk::Semaphore, value: u64, host: u64, views: u64, copies: Option<(vk::Semaphore, u64, std::sync::Arc<std::sync::atomic::AtomicU64>)> },
     /// The recording worker's results (`RecWorker::rx`), handed over before the first submission
     /// with a batch of its: the thread waits for the batches, the executor goes on.
     Results(std::sync::mpsc::Receiver<(u64, Result<Vec<vk::CommandBuffer>, String>)>),
@@ -889,6 +891,119 @@ enum SubCb {
     Cb(vk::CommandBuffer),
     Job(u64),
 }
+
+/// The takes' copies from guest memory made on a transfer queue beside the executor's work
+/// (`Exec::copy_ahead`): their timeline, the last value sent and the last a submission waits for;
+/// the copies gathered for the next send, and their bytes; the mirror's pages the executor's own
+/// work writes whole (zero fills, uploads, copies in its order), each with the value it is done at.
+struct Copies {
+    sem: vk::Semaphore,
+    value: u64,
+    waited: u64,
+    tx: Option<std::sync::mpsc::Sender<CopyJob>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    err: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    regions: Vec<(vk::Buffer, vk::BufferCopy)>,
+    bytes: u64,
+    late: std::collections::HashMap<u64, u64>,
+}
+
+/// The bytes gathered at which the copies are sent on their way (`DS_NATIVE_COPY_AHEAD_KIB`); fewer
+/// at a submission go at its start (`Exec::lead_copies_cb`), without a wait between queues.
+fn copy_ahead_bytes() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("DS_NATIVE_COPY_AHEAD_KIB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(32) << 10)
+}
+
+/// Copies for the copies' thread: once the binds' timeline passed `bind`, signalling `value`.
+struct CopyJob {
+    regions: Vec<(vk::Buffer, vk::BufferCopy)>,
+    bind: Option<(vk::Semaphore, u64)>,
+    value: u64,
+}
+
+/// The copies' thread: `CopyJob`s submitted to the transfer queue in their order, `sent` the last
+/// one's value (a failed one's error kept in `err`, which the next send returns). A submission each here, ~11 a frame, not on the submission
+/// thread: there they held the executor's own back (the GPU idle 0.9 to 2.3 ms a frame for it).
+fn copies_thread(device: ash::Device, queue: vk::Queue, family: u32, dst: vk::Buffer, sem: vk::Semaphore, rx: std::sync::mpsc::Receiver<CopyJob>, sent: std::sync::Arc<std::sync::atomic::AtomicU64>, err: std::sync::Arc<std::sync::Mutex<Option<String>>>) {
+    if let Some(f) = THREAD_START.get() {
+        f();
+    }
+    let mut pool = vk::CommandPool::null();
+    // (The command buffers by the value each is done at.)
+    let mut cbs: std::collections::VecDeque<(u64, vk::CommandBuffer)> = std::collections::VecDeque::new();
+    while let Ok(CopyJob { regions, bind, value }) = rx.recv() {
+        let r = (|| -> Result<(), String> {
+            if let Some((s, v)) = bind.filter(|&(s, v)| !unsafe { device.get_semaphore_counter_value(s) }.is_ok_and(|c| c >= v)) {
+                let (ss, vv) = ([s], [v]);
+                unsafe { device.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&ss).values(&vv), 5_000_000_000) }.map_err(|e| format!("the copies' wait for the binds: {e:?}"))?;
+            }
+            if pool == vk::CommandPool::null() {
+                pool = unsafe { device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None) }.map_err(|e| format!("the copies' pool: {e:?}"))?;
+            }
+            let done = unsafe { device.get_semaphore_counter_value(sem) }.unwrap_or(0);
+            let cb = match cbs.pop_front_if(|f| f.0 <= done) {
+                Some((_, c)) => c,
+                None => unsafe { device.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(1)) }.map_err(|e| format!("the copies' command buffer: {e:?}"))?[0],
+            };
+            // (After the copies sent before: a page of theirs copied again keeps the later bytes.)
+            let mb = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)];
+            unsafe {
+                device.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).map_err(|e| format!("begin (the copies): {e:?}"))?;
+                device.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &mb, &[], &[]);
+                copy_regions(&device, cb, dst, &regions);
+                device.end_command_buffer(cb).map_err(|e| format!("end (the copies): {e:?}"))?;
+            }
+            let (c, sems, vals) = ([cb], [sem], [value]);
+            let mut ts = vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&vals);
+            let si = [vk::SubmitInfo::default().command_buffers(&c).signal_semaphores(&sems).push_next(&mut ts)];
+            // (This thread's queue alone: no lock with the others'.)
+            unsafe { device.queue_submit(queue, &si, vk::Fence::null()) }.map_err(|e| format!("submit (the copies): {e:?}"))?;
+            cbs.push_back((value, cb));
+            sub_log(SubRec { queue, waits: Vec::new(), sem, value, bind: false });
+            Ok(())
+        })();
+        if let Err(e) = r {
+            err.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert(e);
+            // (Never submitted: its value signalled here, or the submission waiting for it would hold
+            // the GPU for good. The ones before it done first: a timeline only goes up.)
+            let last = cbs.back().map_or(0, |c| c.0);
+            unsafe {
+                let _ = device.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&[sem]).values(&[last]), 5_000_000_000);
+                let _ = device.signal_semaphore(&vk::SemaphoreSignalInfo::default().semaphore(sem).value(value));
+            }
+        }
+        sent.store(value, std::sync::atomic::Ordering::Release);
+    }
+    if pool != vk::CommandPool::null() {
+        // SAFETY: the pool's command buffers done, or the device lost.
+        unsafe {
+            if let Some(&(v, _)) = cbs.back() {
+                let _ = device.wait_semaphores(&vk::SemaphoreWaitInfo::default().semaphores(&[sem]).values(&[v]), 5_000_000_000);
+            }
+            device.destroy_command_pool(pool, None);
+        }
+    }
+}
+
+/// `regions` copied into `dst`, a command for each run of one source.
+fn copy_regions(d: &ash::Device, cb: vk::CommandBuffer, dst: vk::Buffer, regions: &[(vk::Buffer, vk::BufferCopy)]) {
+    let mut part: Vec<vk::BufferCopy> = Vec::new();
+    for run in regions.chunk_by(|a, b| a.0 == b.0) {
+        part.clear();
+        part.extend(run.iter().map(|r| r.1));
+        unsafe { d.cmd_copy_buffer(cb, run[0].0, dst, &part) };
+    }
+}
+
+/// `native set copyahead 0|1` (on with the copies' queue, `gpu::copy_ahead_on`): `Exec::copy_ahead`.
+pub static AB_COPY_AHEAD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+/// The copies made ahead (`Exec::copy_ahead`): bytes, sends, the copies left in the executor's
+/// order with their bytes, the bytes at a submission's start; the submissions that found their
+/// copies done, and not.
+pub static COPY_AHEAD: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// With the lanes (`DS_NATIVE_LANES=1`): the submission thread's last 4,096 queue operations
 /// (the queue, its waits, its signal, whether a bind), for `stall_report`.
@@ -1038,7 +1153,7 @@ impl Submitter {
                             }
                             r
                         }
-                        QOp::Submit { queue, cbs: parts, waits, sem, value, host, views } => (|| {
+                        QOp::Submit { queue, cbs: parts, waits, sem, value, host, views, copies } => (|| {
                             // (Its copies' bytes written first, and its views: waits not in the
                             // thread's own time.)
                             let th = Instant::now();
@@ -1093,6 +1208,24 @@ impl Submitter {
                             } else {
                                 waits
                             };
+                            // (The copies made ahead (`Copies`): waited for on the GPU where they are not
+                            // done by now, once their thread has submitted them.)
+                            let mut waits = waits;
+                            if let Some((s, v, sent)) = copies {
+                                let done = unsafe { device.get_semaphore_counter_value(s) }.is_ok_and(|c| c >= v && c != u64::MAX);
+                                COPY_AHEAD[if done { 5 } else { 6 }].fetch_add(1, Ordering::Relaxed);
+                                if !done {
+                                    let tw = Instant::now();
+                                    while sent.load(Ordering::Acquire) < v {
+                                        if tw.elapsed() > Duration::from_secs(5) {
+                                            return Err("the copies' thread did not submit them".to_string());
+                                        }
+                                        std::thread::yield_now();
+                                    }
+                                    waited += tw.elapsed().as_nanos() as u64;
+                                    waits.push((s, v));
+                                }
+                            }
                             let ws: Vec<vk::Semaphore> = waits.iter().map(|w| w.0).collect();
                             let wv: Vec<u64> = waits.iter().map(|w| w.1).collect();
                             let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; ws.len()];
@@ -2235,6 +2368,8 @@ pub struct Exec {
     /// images, the rings' space, dropped imports) was freed under running work.
     bind_timeline: vk::Semaphore,
     bind_value: u64,
+    /// The copies from guest memory made ahead on the transfer queue (`copy_ahead`).
+    copies: Option<Copies>,
     in_flight: VecDeque<InFlight>,
     /// Images retired since the last submission, and those submitted with the timeline value
     /// after which the GPU is done with them (`retire_image`).
@@ -2516,6 +2651,22 @@ impl Exec {
         } else {
             None
         };
+        // (The copies from guest memory made ahead, `copy_ahead`, where the device has the queue.)
+        let copies = match gpu.tqueue.filter(|_| submit_thread_on()) {
+            Some((family, queue)) => {
+                let mut ty = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE).initial_value(0);
+                let sem = vkr(unsafe { gpu.device.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut ty), None) }, "the copies' timeline")?;
+                use ash::vk::Handle;
+                sync_name(sem.as_raw(), "the copies' timeline");
+                sync_name(queue.as_raw(), "the copies' queue");
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (sent, err) = (std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), std::sync::Arc::new(std::sync::Mutex::new(None)));
+                let (d, dst, s2, e2) = (gpu.device.clone(), mirror.buffer, sent.clone(), err.clone());
+                let thread = std::thread::Builder::new().name("native-copies".into()).spawn(move || copies_thread(d, queue, family, dst, sem, rx, s2, e2)).map_err(|e| format!("the copies' thread: {e}"))?;
+                Some(Copies { sem, value: 0, waited: 0, tx: Some(tx), thread: Some(thread), sent, err, regions: Vec::new(), bytes: 0, late: std::collections::HashMap::new() })
+            }
+            None => None,
+        };
         {
             use ash::vk::Handle;
             sync_name(timeline.as_raw(), "lane 0's timeline");
@@ -2536,7 +2687,7 @@ impl Exec {
         let period = unsafe { gpu.instance.get_physical_device_properties(gpu.pdev) }.limits.timestamp_period as f64;
         let tq = unsafe { gpu.device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(3 * TQ_PAIRS), None) }.ok().map(|p| (p, period));
         let rc = defer::Recorder::new(gpu.device.clone(), gpu.cond.clone(), gpu.ckpt.clone(), gpu.marker.clone());
-        Ok(Exec { gpu, mirror, ring, ring_head: 0, staging, st_head: 0, st_marks: RingMarks::default(), ring_marks: RingMarks::default(), zero, zero_ready: false, lod_rb, gds, watch, debug, pool, cb: None, dirty: false, dirty_light: false, dirty_site: 0, marks_open: Vec::new(), cp_open: Vec::new(), light_uploads: true, timeline, value: 0, bind_timeline, bind_value: 0, in_flight: VecDeque::new(), retire_pending: Vec::new(), released_pins: Vec::new(), retire_queue: VecDeque::new(), retire_mem_pending: Vec::new(), retire_mem_queue: VecDeque::new(), retire_fn_pending: Vec::new(), retire_fn_queue: VecDeque::new(), scatter: None, free: Vec::new(), stats: Stats::default(), images: ImageArena::default(), img_binds: (Vec::new(), Vec::new()), bind_after_work: false, sparse_fmt: std::collections::HashMap::new(), sparse_why: std::collections::HashMap::new(), serial: false, serial_dispatches: false, when: None, rec_loads: [Vec::new(), Vec::new()], stencil_probe: false, batch: None, draw_writes: false, draw_join: (false, None, None), cb_serial: 0, gfx_state: GfxCache::default(), wb: None, wmarks: None, wbg: None, slow_fill: None, wb_head: 0, wb_inflight: VecDeque::new(), wb_released: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), marks: Vec::new(), marked: 0, guard: None, share: None, probes, probe_free: (0..PROBE_SLOTS).rev().collect(), tq, tq_next: 0, cb_slot: None, tq_covered: 0, flip_now: 0, sub_progs: [0; 10], sub_at: SubWhat::default(), sub_gn: 0, heavy: Vec::new(), gprof: None, ptimer: None, last_groups: 0, cbind: None, crun: None, disp_writes: Vec::new(), gq: 0, batch_spare: Vec::new(), draw_copies: Vec::new(), istretch: None, rec_ctx: None, rec: None, rec_failed: false, detour: false, segs: Vec::new(), lane: 0, lane_other: None, ring_base: 0, ring_size: ring_bytes(), st_base: 0, st_size: staging_bytes(), l1_timeline: vk::Semaphore::null(), l1_value: 0, tl_done: [0; 2], idle_site: None, l1_in_flight: VecDeque::new(), waits: [None, None], waited_l1: 0, waited_sub: [0, 0], marked_since: [false, false], mdi_last_sig: 0, ring_census: ring::census_on().then(Box::default), ring_vram, ring_dev, ring_copied: 0, ring_pending: Vec::new(), wbc: None, wbc_on: false, wbc_tag: 0, sub: None, join, bind_waited: [0, 0], rc, defer: false, label_next: None, time_next: 0, spin: None, shared_sets: Default::default() })
+        Ok(Exec { gpu, mirror, ring, ring_head: 0, staging, st_head: 0, st_marks: RingMarks::default(), ring_marks: RingMarks::default(), zero, zero_ready: false, lod_rb, gds, watch, debug, pool, cb: None, dirty: false, dirty_light: false, dirty_site: 0, marks_open: Vec::new(), cp_open: Vec::new(), light_uploads: true, timeline, value: 0, bind_timeline, bind_value: 0, copies, in_flight: VecDeque::new(), retire_pending: Vec::new(), released_pins: Vec::new(), retire_queue: VecDeque::new(), retire_mem_pending: Vec::new(), retire_mem_queue: VecDeque::new(), retire_fn_pending: Vec::new(), retire_fn_queue: VecDeque::new(), scatter: None, free: Vec::new(), stats: Stats::default(), images: ImageArena::default(), img_binds: (Vec::new(), Vec::new()), bind_after_work: false, sparse_fmt: std::collections::HashMap::new(), sparse_why: std::collections::HashMap::new(), serial: false, serial_dispatches: false, when: None, rec_loads: [Vec::new(), Vec::new()], stencil_probe: false, batch: None, draw_writes: false, draw_join: (false, None, None), cb_serial: 0, gfx_state: GfxCache::default(), wb: None, wmarks: None, wbg: None, slow_fill: None, wb_head: 0, wb_inflight: VecDeque::new(), wb_released: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)), marks: Vec::new(), marked: 0, guard: None, share: None, probes, probe_free: (0..PROBE_SLOTS).rev().collect(), tq, tq_next: 0, cb_slot: None, tq_covered: 0, flip_now: 0, sub_progs: [0; 10], sub_at: SubWhat::default(), sub_gn: 0, heavy: Vec::new(), gprof: None, ptimer: None, last_groups: 0, cbind: None, crun: None, disp_writes: Vec::new(), gq: 0, batch_spare: Vec::new(), draw_copies: Vec::new(), istretch: None, rec_ctx: None, rec: None, rec_failed: false, detour: false, segs: Vec::new(), lane: 0, lane_other: None, ring_base: 0, ring_size: ring_bytes(), st_base: 0, st_size: staging_bytes(), l1_timeline: vk::Semaphore::null(), l1_value: 0, tl_done: [0; 2], idle_site: None, l1_in_flight: VecDeque::new(), waits: [None, None], waited_l1: 0, waited_sub: [0, 0], marked_since: [false, false], mdi_last_sig: 0, ring_census: ring::census_on().then(Box::default), ring_vram, ring_dev, ring_copied: 0, ring_pending: Vec::new(), wbc: None, wbc_on: false, wbc_tag: 0, sub: None, join, bind_waited: [0, 0], rc, defer: false, label_next: None, time_next: 0, spin: None, shared_sets: Default::default() })
     }
 
     /// The pipeline of a program for these group size, RSRC2 and wave size
@@ -3113,7 +3264,7 @@ impl Exec {
         self.value += 1;
         if submit_thread_on() {
             let (queue, sem, value) = (self.gpu.queue, self.timeline, self.value);
-            self.sub_send(QOp::Submit { queue, cbs: Vec::new(), waits: vec![(s, v)], sem, value, host: 0, views: 0 })?;
+            self.sub_send(QOp::Submit { queue, cbs: Vec::new(), waits: vec![(s, v)], sem, value, host: 0, views: 0, copies: None })?;
         } else {
             let (ws, wv, ss, sv) = ([s], [v], [self.timeline], [self.value]);
             let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
@@ -3161,7 +3312,7 @@ impl Exec {
         j.value += 1;
         let (sem, jv) = (j.sem, j.value);
         if submit_thread_on() {
-            self.sub_send(QOp::Submit { queue, cbs: Vec::new(), waits, sem, value: jv, host: 0, views: 0 })?;
+            self.sub_send(QOp::Submit { queue, cbs: Vec::new(), waits, sem, value: jv, host: 0, views: 0, copies: None })?;
         } else {
             let ws: Vec<vk::Semaphore> = waits.iter().map(|w| w.0).collect();
             let wv: Vec<u64> = waits.iter().map(|w| w.1).collect();
@@ -4641,6 +4792,22 @@ impl Exec {
             self.stats.binds += 1;
             self.stats.bind_ns += tb.elapsed().as_nanos() as u64;
         }
+        // (The copies this submission needs still here: sent after the binds of their pages, or few,
+        // made first in the submission, the waits below before them.)
+        if self.copies.as_ref().is_some_and(|c| c.bytes >= copy_ahead_bytes()) {
+            self.send_copies()?;
+        } else if let Some(regions) = self.copies.as_mut().filter(|c| !c.regions.is_empty()).map(|c| {
+            COPY_AHEAD[4].fetch_add(std::mem::take(&mut c.bytes), std::sync::atomic::Ordering::Relaxed);
+            std::mem::take(&mut c.regions)
+        }) {
+            let c = self.lead_copies_cb(&regions)?;
+            all.insert(0, SubCb::Cb(c));
+            own.push(c);
+        }
+        let copies = self.copies.as_mut().filter(|c| c.value > c.waited).map(|c| {
+            c.waited = c.value;
+            (c.sem, c.value, c.sent.clone())
+        });
         let (mut wait_sems, mut wait_vals) = (Vec::with_capacity(2), Vec::with_capacity(2));
         // (Each lane's work after the last bind, whichever lane's submission took it: claims made
         // while the other lane recorded may be what this lane's work reads. With one lane, the
@@ -4686,7 +4853,7 @@ impl Exec {
                 }
             }
             let waits: Vec<(vk::Semaphore, u64)> = wait_sems.iter().copied().zip(wait_vals.iter().copied()).collect();
-            self.sub_send(QOp::Submit { queue, cbs: all, waits, sem, value: val, host: host_writes::mark(), views: views_ahead::mark() })?;
+            self.sub_send(QOp::Submit { queue, cbs: all, waits, sem, value: val, host: host_writes::mark(), views: views_ahead::mark(), copies })?;
         } else {
             let all: Vec<vk::CommandBuffer> = all.into_iter().filter_map(|c| if let SubCb::Cb(c) = c { Some(c) } else { None }).collect();
             let vals = [val];
@@ -5014,6 +5181,25 @@ impl Exec {
         Ok(cb)
     }
 
+    /// Copies from guest memory (`copy_ahead`) made at the submission's start, then a barrier before
+    /// everything after it.
+    fn lead_copies_cb(&mut self, regions: &[(vk::Buffer, vk::BufferCopy)]) -> Result<vk::CommandBuffer, String> {
+        for (_, r) in regions {
+            self.note_late(self.mirror.base + r.dst_offset, r.size);
+        }
+        let cb = match self.free.pop() {
+            Some(c) => c,
+            None => vkr(unsafe { self.gpu.device.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(self.pool).command_buffer_count(1)) }, "command buffer")?[0],
+        };
+        let d = &self.gpu.device;
+        vkr(unsafe { d.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)) }, "begin")?;
+        copy_regions(d, cb, self.mirror.buffer, regions);
+        let mb = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+        unsafe { d.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::ALL_COMMANDS, vk::DependencyFlags::empty(), &mb, &[], &[]) };
+        vkr(unsafe { d.end_command_buffer(cb) }, "end")?;
+        Ok(cb)
+    }
+
     /// The mirror's pages just bound filled with `value` (`gpu::mirror_fill`), one barrier after
     /// them for every later use.
     fn mirror_fill_cb(&mut self, fills: &[(u64, u64)], value: u32) -> Result<vk::CommandBuffer, String> {
@@ -5252,6 +5438,9 @@ impl Exec {
             self.after_marks(g, g + n);
         }
         let cb = self.cb()?;
+        for &(_, _, g, n) in copies {
+            self.note_late(g, n);
+        }
         let mut k = 0;
         let (mut bytes, mut nreg) = (0u64, 0u64);
         while k < copies.len() {
@@ -5283,12 +5472,100 @@ impl Exec {
         Ok(())
     }
 
+    /// `copy_imports`' copies made ahead of the work recorded so far, on a transfer queue of their own:
+    /// the submission that holds the command being listed waits for them, the ones before it go on
+    /// beside them. In the executor's order each cost the frame its time whole: ~0.93 ms (made
+    /// three times over, 20.11 to 21.97 ms a frame, 2026-12-24).
+    ///
+    /// The work before them may still be reading those pages: like the console's, whose GPU sees
+    /// what the CPU writes as it writes it, so that the title writes only what the GPU is done with
+    /// (its labels, which ours pass once the GPU has). What they must not pass is work that writes
+    /// the pages: the caller leaves out those with GPU results not yet in guest memory, and the
+    /// ones given back here (for `copy_imports`) are those just bound, whose fill is still to come
+    /// (`Mirror::fresh`), and those a fill, an upload or a copy of ours not yet done writes
+    /// (`Copies::late`).
+    #[track_caller]
+    pub fn copy_ahead(&mut self, copies: &[(vk::Buffer, u64, u64, u64)]) -> Result<Vec<(vk::Buffer, u64, u64, u64)>, String> {
+        let site = std::panic::Location::caller();
+        if copies.is_empty() || self.copies.is_none() || !ab(&AB_COPY_AHEAD, || true) || self.lane != 0 || self.lane_other.is_some() || !submit_thread_on() {
+            return Ok(copies.to_vec());
+        }
+        // (An open command buffer, whose submission waits for them and which what is retired from
+        // here on outlives.)
+        if self.cb.is_none() {
+            self.cb()?;
+        }
+        let held = HELD_BASE.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        let mut done = None;
+        let mut rest = Vec::new();
+        for &(src, so, g, n) in copies {
+            self.mirror.claim(&self.gpu, g, n)?;
+            let c = self.copies.as_mut().expect("checked");
+            let late = !c.late.is_empty() && {
+                let done = *done.get_or_insert_with(|| unsafe { self.gpu.device.get_semaphore_counter_value(self.timeline) }.unwrap_or(0));
+                (g >> 12..=(g + n - 1) >> 12).any(|p| c.late.get(&p).is_some_and(|&v| v > done))
+            };
+            if late || (held && held_any(g, n)) || self.mirror.fresh(g, n) {
+                COPY_AHEAD[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                COPY_AHEAD[3].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                rest.push((src, so, g, n));
+                continue;
+            }
+            if private_hit(g, n) {
+                private_note(site, g, n);
+            }
+            let dst = g - self.mirror.base;
+            match c.regions.last_mut() {
+                Some((b, r)) if *b == src && r.src_offset + r.size == so && r.dst_offset + r.size == dst => r.size += n,
+                _ => c.regions.push((src, vk::BufferCopy { src_offset: so, dst_offset: dst, size: n })),
+            }
+            c.bytes += n;
+            self.stats.import_copies += 1;
+            self.stats.import_bytes += n;
+        }
+        // (Many at once: on their way now, while this submission is recorded.)
+        if self.copies.as_ref().is_some_and(|c| c.bytes >= copy_ahead_bytes()) && !self.mirror.binds_wait() {
+            self.send_copies()?;
+        }
+        Ok(rest)
+    }
+
+    /// The copies gathered (`copy_ahead`) to their thread.
+    fn send_copies(&mut self) -> Result<(), String> {
+        let bind = (self.bind_value > 0).then_some((self.bind_timeline, self.bind_value));
+        let Some(c) = self.copies.as_mut().filter(|c| !c.regions.is_empty()) else { return Ok(()) };
+        if let Some(e) = c.err.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+            return Err(e);
+        }
+        c.value += 1;
+        COPY_AHEAD[0].fetch_add(std::mem::take(&mut c.bytes), std::sync::atomic::Ordering::Relaxed);
+        COPY_AHEAD[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let job = CopyJob { regions: std::mem::take(&mut c.regions), bind, value: c.value };
+        c.tx.as_ref().ok_or("no copies' thread")?.send(job).map_err(|_| "the copies' thread ended".to_string())
+    }
+
+    /// The mirror's pages of [guest, guest + n) written by the work being recorded (`Copies::late`).
+    fn note_late(&mut self, guest: u64, n: u64) {
+        let v = self.value + 1;
+        let Some(c) = self.copies.as_mut() else { return };
+        if c.late.len() > 1 << 14 {
+            let done = unsafe { self.gpu.device.get_semaphore_counter_value(self.timeline) }.unwrap_or(0);
+            c.late.retain(|_, x| *x > done);
+        }
+        for p in guest >> 12..=(guest + n.max(1) - 1) >> 12 {
+            c.late.insert(p, v);
+        }
+    }
+
     /// Records the copies of staged uploads into the mirror (`upload_many`).
     fn record_uploads(&mut self, regions: &mut Vec<vk::BufferCopy>) -> Result<(), String> {
         if regions.is_empty() {
             return Ok(());
         }
         let cb = self.cb()?;
+        for r in regions.iter() {
+            self.note_late(self.mirror.base + r.dst_offset, r.size);
+        }
         unsafe { self.rc.cmd_copy_buffer(cb, self.staging.buffer, self.mirror.buffer, regions) };
         let bytes: u64 = regions.iter().map(|r| r.size).sum();
         self.gmark(cb, GK_UPLOAD, (bytes << 24) | (regions.len() as u64).min(0xff_ffff) | (1 << 23));
@@ -5708,6 +5985,7 @@ impl Exec {
         let cb = self.cb()?;
         for &(g, n) in runs {
             unsafe { self.rc.cmd_fill_buffer(cb, self.mirror.buffer, g - self.mirror.base, n, 0) };
+            self.note_late(g, n);
             self.stats.zero_fill_bytes += n;
         }
         self.stats.zero_fills += runs.len() as u64;
@@ -5820,6 +6098,13 @@ impl Drop for Exec {
         if let Some(mut s) = self.sub.take() {
             s.stop();
         }
+        let mut copies = self.copies.take();
+        if let Some(c) = copies.as_mut() {
+            c.tx = None;
+            if let Some(t) = c.thread.take() {
+                let _ = t.join();
+            }
+        }
         let _ = self.gpu.device_idle();
         if let Some(mut w) = self.rec.take() {
             w.stop();
@@ -5829,6 +6114,9 @@ impl Drop for Exec {
             let d = &self.gpu.device;
             d.destroy_semaphore(self.timeline, None);
             d.destroy_semaphore(self.bind_timeline, None);
+            if let Some(c) = copies {
+                d.destroy_semaphore(c.sem, None);
+            }
             d.destroy_command_pool(self.pool, None);
             if self.l1_timeline != vk::Semaphore::null() {
                 d.destroy_semaphore(self.l1_timeline, None);

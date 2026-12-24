@@ -3029,3 +3029,43 @@ fotograma se vería una imagen antigua. Las estadísticas de texturas tampoco cu
 
 **Paseos con FG del trabajo de cómputo (`DS_NATIVE_UBO=0` frente a la versión nueva, 2 de cada): no concluyen.** Fotogramas a 60 fps: 37,6 y 38,5 %
 antes, 61,6 y 34,5 % ahora. La mejora de esos shaders se apoya en las vistas fijas.
+
+## Copias de memoria del port en paralelo con el dibujo (2026-12-24)
+
+El port copia a la VRAM las páginas que la CPU del juego escribe: 1.750-2.350 páginas por fotograma en las vistas, 7-9 MiB, casi todo de `Default
+TaggedArena (GPU)`. Iban en la cola gráfica, en su orden, y todo lo que venía detrás las esperaba.
+
+**Cuánto pesan.** Hechas tres veces (-201554 a -202637), el fotograma medio de las vistas pasa de 20,11 a 21,97 ms y los fotogramas a 60 fps, del 49,7 al
+33,9 %. Cada copia cuesta ~0,93 ms, igual en todas las vistas.
+
+**Solución** (`Exec::copy_ahead`, `DS_NATIVE_COPY_AHEAD`, por defecto en NVIDIA). Las copias van por una cola de solo transferencia, con hilo propio
+(`native-copies`), y salen en cuanto se conocen, si juntan 32 KiB (`DS_NATIVE_COPY_AHEAD_KIB`). El envío que las necesita las espera en la GPU; los anteriores
+siguen a la vez. Las pequeñas que queden van al principio del envío.
+
+- **Por qué es seguro adelantarlas** aunque trabajo anterior lea la misma página: en la consola la CPU y la GPU comparten memoria, así que el juego
+  solo escribe donde la GPU ya terminó. Las etiquetas que lo dicen salen aquí cuando la GPU acaba de verdad.
+- **Lo que no se adelanta** (~10 % de los MiB): páginas con resultados de la GPU sin llegar a la memoria del juego, tomas con etiquetas que reescribir
+  encima, páginas recién reservadas (se ponen a cero al empezar el envío) y las que otro trabajo nuestro sin terminar escribe enteras.
+- **`gpu_dirty` no significa «pendiente»:** son las escrituras de la GPU desde el último vaciado completo, y casi nunca hay uno. Pendiente es
+  `dirty_gather` o `pending_union` (`needs_drain`).
+
+| Prueba | Sin | Con |
+| --- | --- | --- |
+| Alternando en la misma sesión, 7 vistas, con FG (-215036) | | -0,36 ms |
+| Alternando en la misma sesión, 7 vistas, sin FG (-215741) | | -0,28 ms |
+| Paseos de 2 min con FG, fotogramas a 60 fps (-223236 a -224349) | 55,0 / 56,0 % | 66,2 / 63,4 % |
+| Paseos de 2 min con FG, fps medios | 52,4 / 52,6 | 52,7 / 53,2 |
+| 2-1, 3-1, 4-1 y 5-1, 4 min con FG, fotogramas a 60 fps (-225133 / -225830) | 69,7 % | 70,4 % |
+| Trabajo de la GPU por fotograma, sin FG (-214057 / -214429) | 15,10 ms | 14,01 ms |
+
+La GPU ahorra todo lo que costaban, pero en las vistas cargadas manda la CPU (la GPU para ~12 ms) y no llega entero a los fps. Imagen: 0 alarmas en 42 capturas
+alternas (-220411). 8 de 8 arranques con FG bien, sin cortes de sonido.
+
+La primera sesión de cuatro mapas (-222405) tuvo 77 tirones de más de 250 ms: 1.920 pipelines con la forma nueva de los shaders, que el juego esperó 91 s.
+Con ellos hechos, 2-3. Una captura suya de 2-1 tenía líneas concéntricas en una luz; no han vuelto a salir en las dos sesiones siguientes.
+
+**Lo que no funcionó.** Con los envíos de las copias en el hilo que envía el dibujo, la GPU trabajaba 0,5 ms menos, pero el fotograma no cambiaba (20,07 ms):
+lo retrasaban. Rellenar en la GPU las páginas que son todo ceros (`local-data/patches/relleno-ceros.patch`): en partida son el 3-23 % y no se nota en
+los fps (20,92 frente a 21,01 con FG, 20,15 frente a 20,11 sin ella).
+
+`-RouteAbShots` acepta ahora interruptores de `native set` (`copyahead=0/1`), además de las formas de shaders.
