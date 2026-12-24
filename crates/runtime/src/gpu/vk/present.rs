@@ -1466,6 +1466,9 @@ pub fn present(src: Source) -> bool {
         };
         crate::gpu::upscale::framegen::present_end(fg_frame);
         drop(q);
+        if presented.is_ok() {
+            super::window::note_presented();
+        }
         // (The simulated refusal: the frame presented, so its image goes back to the swapchain
         // and the acquires go on as the player's did, and reported refused.)
         let presented = if sim_present_lost(p.frame) { Err(vk::Result::ERROR_DEVICE_LOST) } else { presented };

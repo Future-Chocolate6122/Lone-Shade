@@ -3117,6 +3117,9 @@ fn own_show(p: Picture, hdr: bool) -> Option<Picture> {
         if pace {
             *PACE_LAST.lock() = Some((p.flip, pace_start, crate::hle::libs::videoout::pace_us()));
         }
+        if r.is_ok() {
+            crate::gpu::vk::window::note_presented();
+        }
         // (`DS_SIM_PRESENT_LOST`: a present made all the same, said refused.)
         let r = if r.is_ok() && own_sim_lost(o.frame as u64) { Err(vk::Result::ERROR_DEVICE_LOST) } else { r };
         super::framegen::after_present(p.flip);

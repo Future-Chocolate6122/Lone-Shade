@@ -34,7 +34,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetThreadDpiAwarenessContext};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -89,6 +89,8 @@ static LAST_FULL: AtomicU32 = AtomicU32::new(1);
 /// Exclusive fullscreen held (the presenter acquires it), and given up while the game is in the
 /// background.
 static EXCLUSIVE: AtomicBool = AtomicBool::new(false);
+/// The game's first picture was handed to the window (`note_presented`).
+static PRESENTED: AtomicBool = AtomicBool::new(false);
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 /// The monitor a fullscreen window covers (HMONITOR; the presenter's exclusive mode names it).
 static HMON: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -542,6 +544,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             CLOSED.store(true, Ordering::SeqCst);
             0
         }
+        // Black until the game's first picture, some 15 s after the window opens: with nothing
+        // painted Windows showed the 1280x720 it opened at in white, in the middle of the black
+        // the fullscreen mode added around it. The pictures cover the whole window from then on.
+        WM_ERASEBKGND => {
+            if !PRESENTED.load(Ordering::Relaxed) {
+                // SAFETY: the message's device context, for this window's client area.
+                unsafe {
+                    let mut r: RECT = std::mem::zeroed();
+                    GetClientRect(hwnd, &mut r);
+                    FillRect(wp as _, &r, GetStockObject(BLACK_BRUSH) as _);
+                }
+            }
+            1
+        }
         // (A client size asked for (`DS_WINDOW_SIZE`) as large as the screen: Windows holds a
         // framed window to the screen and its frame (SM_CYMAXTRACK), so the tours' 2560x1440
         // picture on the 2560x1440 screen came out 2560x1421, 2026-12-13. The frame then reaches
@@ -885,6 +901,14 @@ unsafe fn place_initial(hwnd: HWND, style: WINDOW_STYLE, width: u32, height: u32
             c.bottom - c.top,
             if PROCESS_DPI_AWARE.load(Ordering::Relaxed) { "per-monitor DPI aware" } else { "not DPI aware: Windows scaling may shrink the picture" }
         );
+    }
+}
+
+/// The presenter handed a picture to the window: it paints nothing of its own from here on.
+pub fn note_presented() {
+    if !PRESENTED.load(Ordering::Relaxed) {
+        PRESENTED.store(true, Ordering::Relaxed);
+        crate::info!("window: the first picture");
     }
 }
 

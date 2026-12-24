@@ -10,6 +10,7 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 - Shift+F10 saves the next 60 frames again, at the window's size. It had saved nothing since the native renderer.
 - With video memory about to run out, the game gives back what it holds unused much faster.
 - The log has the card's clocks, its PCIe link and how much of the game's memory Windows keeps in the card.
+- The game's window is black until its first picture; a white 1280x720 rectangle stood in the middle of it for some 15 s.
 
 ## 0.4.1
 
