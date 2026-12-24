@@ -1,89 +1,122 @@
-<p align="center"><img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="180"></p>
+<div align="center">
 
-<h1 align="center">Lone Shade</h1>
-<p align="center">
-  <b>Demon's Souls en tu PC</b><br>
-</p>
+<img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="160">
 
-<p align="center">
-  Windows 10/11 · Vulkan · NVIDIA DLSS · AMD FSR 4 · Frame Generation
-</p>
+# Lone Shade
 
----
+**Demon's Souls de PS5, en tu PC**
 
-**Port no oficial de Demon's Souls (PS5) para Windows, basado en [Regaliant](https://github.com/SulphurS16/Regaliant).**
+Port no oficial para Windows con launcher en español, más fps y mejoras para tarjetas de 8 GB.
 
-Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de Regaliant 0.2.3, de SulphurS16, con un launcher en español, más fps y mejoras para tarjetas de 8 GB.
+[![Descargar](https://img.shields.io/badge/Descargar-%C3%BAltima_versi%C3%B3n-d9743f?style=for-the-badge)](../../releases/latest)
+[![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-1f4e5f?style=for-the-badge)](#requisitos)
+[![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-1f4e5f?style=for-the-badge)](#requisitos)
+[![Licencia GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-1f4e5f?style=for-the-badge)](LICENSE)
+
+[Novedades](#novedades) · [Requisitos](#requisitos) · [Empezar](#empezar) · [Opciones](#opciones) · [Problemas conocidos](#problemas-conocidos) · [Documentación](#documentación)
+
+<img src="docs/images/launcher-jugar.png" alt="Pantalla de inicio del launcher" width="820">
+
+</div>
+
+<br>
 
 > [!IMPORTANT]
-> **No incluye el juego.** Necesitas tu propio volcado (PPSA01341).
+> **No incluye el juego.** Necesitas tu propia copia volcada (PPSA01341 o PPSA01342).
 
-## Descargar
+Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de [Regaliant](https://github.com/SulphurS16/Regaliant) 0.2.3, de SulphurS16.
 
-Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versión>.zip`.
+## Rendimiento
 
-**Novedades de la 0.4.2:**
+| Caminando por el nivel 1-1 | Regaliant 0.2.3 | Lone Shade 0.4.2 |
+| :--- | :---: | :---: |
+| Fps medios | 48 | **55** |
+| Fps en el peor tramo | 38 | **41** |
+| Fotogramas de menos de 25 ms | 78 % | **91 %** |
 
-- El sonido ya no se corta, como pasaba en la 0.4.0.
-- Usa unos 400 MB menos de memoria de vídeo a 1440p, con las mismas texturas. En las pruebas con una tarjeta de 8 GB ya no hay caídas fuertes de fps al cambiar de mapa.
-- **Dar prioridad al juego:** minimiza las demás ventanas mientras juegas, para que no ocupen memoria de vídeo.
-- Todas las opciones de PC están en el launcher.
-- F10 muestra y oculta el rendimiento durante la partida.
+<sub>Ryzen 7 5800X y RTX 5060 Ti de 8 GB, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation. Media de dos recorridos; Regaliant, compilado desde su código.</sub>
 
-## Qué necesitas
+## Novedades
 
-- Windows 10 u 11 de 64 bits, actualizado.
-- Una tarjeta gráfica con Vulkan 1.3 y 6 GB de memoria o más.
-- Un procesador con AVX2: AMD Ryzen, o Intel desde 2013.
-- 32 GB de RAM recomendados.
-- Unos 5 GB libres para los shaders, además del juego.
-- Demon's Souls de PS5 (PPSA01341 o PPSA01342), versión 01.007.000, en una carpeta y con su ejecutable y sus bibliotecas descifrados. Los detalles están en la [guía de instalación](docs/install.md).
+**Versión 0.4.2**
 
-## Cómo se usa
+- **Sonido sin cortes**, como los que había en la 0.4.0.
+- **Unos 400 MB menos de memoria de vídeo** a 1440p, con las mismas texturas. En las pruebas con 8 GB ya no hay caídas fuertes de fps al cambiar de mapa.
+- **Dar prioridad al juego:** minimiza las demás ventanas mientras juegas para dejarle la memoria de vídeo.
+- **Todas las opciones de PC en el launcher.**
+- **F10** muestra y oculta el rendimiento durante la partida.
 
-1. Descomprime el zip en una carpeta, por ejemplo `C:\Juegos\LoneShade`.
-2. Abre `LoneShade.exe`. Si Windows muestra un aviso, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
-3. Pulsa **Elegir...** y selecciona la carpeta del juego.
-4. Pulsa **Jugar**. La primera vez se preparan los shaders, unos 25 minutos o más según el PC. Después el juego se abre directamente.
+**En camino** (ya en el código, para la próxima versión)
 
-## Opciones del launcher
+- Shaders más rápidos con Frame Generation en tarjetas NVIDIA: unos 0,5 ms menos por fotograma.
+- La imagen final se dibuja directamente al tamaño de la ventana: unos 0,2 ms menos a 1440p.
+- Activar o quitar Frame Generation ya no obliga a preparar otra vez los shaders.
 
-![Ajustes gráficos](docs/images/launcher-graficos.png)
+Todos los cambios están en el [registro de cambios](CHANGELOG.md) (en inglés).
 
-- **Antialiasing y reescalado:** DLSS, FSR, XeSS, el TAA del juego o ninguno. En las NVIDIA RTX viene elegido DLSS. Su archivo no se incluye: el launcher ofrece descargarlo de NVIDIA al abrirse, si aceptas su licencia.
-- **Frame Generation:** muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes. Viene activado: el de NVIDIA (DLSS) en las RTX 40 y 50, y el de AMD (FSR) en las demás. Se puede cambiar o desactivar en la lista. Los archivos de NVIDIA se descargan junto con los de DLSS.
-- **Dar prioridad al juego** (en Ajustes): minimiza las demás ventanas al jugar y las recupera al salir. Ayuda en tarjetas de 8 GB si dejas abierto un navegador o un vídeo. Viene apagado.
-- **Saltar las cinemáticas de inicio** (en Ajustes).
-- **Texturas** (en Ajustes avanzados): *Reducidas* para tarjetas de 6 a 10 GB y *Completas* para las de 12 GB o más. El launcher marca la recomendada para la tuya.
+## Requisitos
 
-Las opciones de PC están en el launcher: resolución, calidad del reescalado, límite de fps, sonido y más. Dentro del juego, en **SETTINGS > PC**, quedan el ratón y las teclas. El juego se abre en pantalla completa; con Alt+Intro pasa a una ventana.
+| | |
+| :--- | :--- |
+| **Sistema** | Windows 10 u 11 de 64 bits, actualizado |
+| **Tarjeta gráfica** | Vulkan 1.3 y 6 GB de memoria o más |
+| **Procesador** | Con AVX2: AMD Ryzen, o Intel desde 2013 |
+| **Memoria RAM** | 32 GB recomendados |
+| **Disco** | Unos 5 GB para los shaders, además del juego |
+| **Juego** | Demon's Souls de PS5, versión 01.007.000, descifrado ([detalles](docs/install.md)) |
 
-## Qué cambia respecto a Regaliant 0.2.3
+## Empezar
 
-- Launcher nuevo, en español y con lo justo.
-- Más fps. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti de 8 GB), de 48 a 55 fps de media caminando por el nivel 1-1, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation.
-- En las pruebas con una tarjeta de 8 GB, sin caídas fuertes de fps por falta de memoria de vídeo.
-- Frame Generation de DLSS funciona en tarjetas de 8 GB.
+1. **Descarga** `LoneShade-<versión>.zip` de la [última versión](../../releases/latest) y descomprímelo en una carpeta.
+2. **Abre** `LoneShade.exe`. Si Windows avisa, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
+3. **Elige** la carpeta del juego.
+4. **Pulsa Jugar.**
 
-La lista completa está en el [registro de cambios](CHANGELOG.md).
+> [!NOTE]
+> La primera vez se preparan los shaders: unos 25 minutos o más, según el PC. Después el juego se abre directamente.
+
+## Opciones
+
+<div align="center">
+<img src="docs/images/launcher-graficos.png" alt="Página Gráficos del launcher" width="49%">
+<img src="docs/images/launcher-ajustes.png" alt="Página Ajustes del launcher" width="49%">
+</div>
+
+<br>
+
+| Opción | Qué hace | De serie |
+| :--- | :--- | :--- |
+| **Antialiasing y reescalado** | DLSS, FSR, XeSS, el TAA del juego o ninguno | DLSS en las RTX |
+| **Frame Generation** | Añade fotogramas generados. Se ve más fluido, pero el mando no responde antes | Activado: NVIDIA en las RTX 40 y 50, AMD en las demás |
+| **Texturas** | Reducidas para 6 a 10 GB, Completas desde 12 GB | Según tu tarjeta |
+| **Dar prioridad al juego** | Minimiza las demás ventanas al jugar y las recupera al salir | Apagado |
+| **Saltar las cinemáticas de inicio** | Quita los logos y corta el vídeo de introducción | Apagado |
+
+Los archivos de DLSS no se incluyen: el launcher ofrece descargarlos de NVIDIA si aceptas su licencia. El ratón y las teclas se cambian dentro del juego, en **SETTINGS > PC**.
+
+| Tecla | En el juego |
+| :--- | :--- |
+| **F10** | Muestra u oculta el rendimiento |
+| **Mayús + F10** | Guarda 60 fotogramas, para informar de un fallo de imagen |
+| **Alt + Intro** | Cambia entre ventana y pantalla completa |
 
 ## Problemas conocidos
 
 - Los 60 fps no son estables en las zonas más cargadas.
-- La niebla de la pantalla de carga puede verse a saltos o parpadear.
-- La primera vez que llegas a una zona puede haber tirones breves.
-- A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
-- No se ha probado una partida completa.
-- No se ha probado en tarjetas AMD ni Intel.
+- Puede haber tirones breves la primera vez que llegas a una zona.
+- La niebla puede parpadear en la pantalla de carga y, a veces, teñir la imagen de un color. Esto último se quita al reiniciar el juego.
+- No se ha probado en tarjetas AMD ni Intel, ni en una partida completa.
 - No hay juego en línea.
 
-Hay más en la [lista completa](docs/known-issues.md) (en inglés). Si encuentras un fallo nuevo, mira [cómo informar](docs/report-a-bug.md). Los fallos de Lone Shade van en este repositorio, no en el de Regaliant.
+Hay más en la [lista completa](docs/known-issues.md) (en inglés). ¿Has encontrado otro? Mira [cómo informar](docs/report-a-bug.md) y ábrelo en este repositorio, no en el de Regaliant.
 
 ## Documentación
 
-- [Instalar, actualizar y desinstalar](docs/install.md)
-- [Compilar el proyecto](docs/building.md)
-- En inglés, de Regaliant: [controles](docs/controls.md), [ajustes](docs/settings.md), [requisitos](docs/requirements.md) y [cómo funciona](docs/how-it-works.md)
+| | |
+| :--- | :--- |
+| [Instalar, actualizar y desinstalar](docs/install.md) | [Compilar el proyecto](docs/building.md) (en inglés) |
+| [Controles](docs/controls.md) (en inglés) | [Ajustes](docs/settings.md) (en inglés) |
+| [Requisitos detallados](docs/requirements.md) (en inglés) | [Cómo funciona](docs/how-it-works.md) (en inglés) |
 
 ## Créditos y licencia
 
@@ -91,4 +124,4 @@ El mérito del port es de **SulphurS16** y de quienes han contribuido a Regalian
 
 Lone Shade es software libre bajo la [GNU GPL versión 3](LICENSE) o posterior, con un permiso adicional para DLSS y XeSS ([detalles](docs/license.md)).
 
-Este proyecto no está afiliado a Sony Interactive Entertainment, Bluepoint Games ni FromSoftware, ni cuenta con su aprobación. Tampoco tiene relación con Lone Hunter. Demon's Souls es una marca de Sony Interactive Entertainment.
+<sub>Proyecto sin relación con Sony Interactive Entertainment, Bluepoint Games ni FromSoftware, y sin su aprobación. Tampoco tiene relación con Lone Hunter. Demon's Souls es una marca de Sony Interactive Entertainment.</sub>
