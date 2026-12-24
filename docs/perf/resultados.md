@@ -2929,3 +2929,6 @@ Cuatro mapas seguidos (1-1, 2-1, 4-1, 3-1) con 1.300 MiB ocupados, una sesión d
 22,3 frente a 54,6 ms (sin ellos cae en 4-1 y en 3-1, a 15-20 fps); VRAM 93-100 frente a 95-103 % del límite. La primera sesión tardó 51 s en
 cargar 2-1 (19 la segunda) porque el driver compilaba sus shaders por primera vez: 40,6 s de etapas de píxeles frente a 4,7. No están en la
 preparación («not in the preparation»): es la tarea de los pipelines hechos en partida.
+
+Confirmado: repetida con los ahorros y la VRAM llena (-103507), 2-1 carga en 17,1 s y va a 47-49 fps. La carga lenta era la primera compilación
+del driver en la carpeta de desarrollo.
