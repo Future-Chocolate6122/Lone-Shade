@@ -55,6 +55,20 @@ pub const START: &str = "Inicio";
 pub const SKIP_INTRO: &str = "Saltar las cinemáticas de inicio";
 pub const SKIP_INTRO_HINT: &str = "Quita los logos y corta el vídeo de introducción a los dos segundos, más o menos.";
 
+pub const PROGRAMS: &str = "Memoria gráfica";
+pub const CLOSE_PROGRAMS: &str = "Cerrar otros programas mientras se juega";
+pub const CLOSE_PROGRAMS_HINT: &str = "Los que marques se cierran al pulsar Jugar y se vuelven a abrir al salir del juego. Guarda antes lo que tengas a medias.";
+pub const PROGRAMS_READING: &str = "Mirando qué programas ocupan memoria gráfica...";
+pub const PROGRAMS_NONE: &str = "Ningún programa abierto ocupa bastante memoria gráfica como para cerrarlo.";
+pub const PROGRAM_NOT_OPEN: &str = "No está abierto";
+pub const CLOSING_PROGRAMS: &str = "Cerrando los programas elegidos. El juego se abrirá después.";
+pub const NOTE_ADMINISTRATOR: &str = "No se ha cerrado ningún programa: el launcher está abierto como administrador.";
+
+/// The programs that did not close when asked.
+pub fn stayed_open(names: &[String]) -> String {
+    format!("Siguen abiertos porque no se dejaron cerrar: {}.", names.join(", "))
+}
+
 pub const AA: &str = "Antialiasing y reescalado";
 pub const NVIDIA_MISSING: &str = "Faltan archivos de NVIDIA. Se ofrecerá descargarlos al pulsar Jugar.";
 pub const DOWNLOAD_TITLE: &str = "Descargar de NVIDIA";

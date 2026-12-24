@@ -3,12 +3,13 @@
 
 use crate::options;
 use crate::texts;
-use crate::view::{Action, Dialog, Game, Gpu, List, Shaders, View};
+use crate::view::{self, Action, Dialog, Game, Gpu, List, Shaders, View};
 use dsconfig::paths::{CACHE_ENV, Launch, Layout, Paths, game_exe_in};
 use launcher_core::prepare::{Cause, End, Identity, Plan, Preparation, log, outcome, state};
 use launcher_core::nvidia::Want;
 use launcher_core::settings::{AntiAliasing, FrameGeneration};
 use launcher_core::devices::{self, Devices, Screen};
+use launcher_core::programs::{self, Choice};
 use launcher_core::{check, net, nvidia, settings, shell, sys};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -182,6 +183,15 @@ pub struct Engine {
     /// The files still missing were offered as the launcher opened.
     offered: bool,
     running: Option<Running>,
+    /// The programs to close while the game runs, those that hold video memory now, and when
+    /// they were read.
+    close_programs: Choice,
+    programs: Option<Vec<programs::Program>>,
+    reading_programs: Option<Task<Vec<programs::Program>>>,
+    programs_read: Option<Instant>,
+    /// The chosen ones closing before the game starts: the names of those that stayed open, and
+    /// the memory the others held.
+    closing_programs: Option<Task<(Vec<String>, u64)>>,
     /// Play pressed while the game's check had not answered: it goes on then.
     play_wanted: bool,
     /// The player agreed to prepare with little space left.
@@ -221,6 +231,11 @@ impl Engine {
             sharing: None,
             offered: false,
             running: None,
+            close_programs: Choice::default(),
+            programs: None,
+            reading_programs: None,
+            programs_read: None,
+            closing_programs: None,
             play_wanted: false,
             low_disk_ok: false,
             note: None,
@@ -243,6 +258,10 @@ impl Engine {
             unsafe { std::env::set_var(CACHE_ENV, &e.paths.cache) };
         }
         e.find_running();
+        // (A launcher closed during the game left them closed.)
+        if e.running.is_none() {
+            e.open_programs();
+        }
         e.default_frame_generation();
         e.read_settings();
         if let Some(dir) = e.paths.chosen_game().filter(|d| d.exists()) {
@@ -266,6 +285,7 @@ impl Engine {
         self.frame_generation = settings::frame_generation(&f, self.dlss_g_card()).unwrap_or(FrameGeneration::Off);
         self.full_textures = settings::full_textures(&f, self.vram());
         self.skip_intro = settings::skip_intro(&f);
+        self.close_programs = programs::choice(&f);
         // (A value the launcher does not know, or Frame Generation off: the default's row.)
         let known = |s: &options::Setting| settings::get(&f, s.id).filter(|v| (s.first..s.first + s.values.len() as u32).contains(v)).unwrap_or(s.default);
         self.settings = options::SETTINGS.iter().map(known).collect();
@@ -449,9 +469,14 @@ impl Engine {
             sound: self.sounds(),
             more_frames: self.card().is_some_and(|g| g.name.contains("RTX 50")),
             full_recommended: settings::full_textures_recommended(self.vram()),
+            close_programs: self.close_programs.on,
+            programs: self.programs.as_ref().map(|_| self.shown_programs().into_iter().map(|(_, p)| p).collect()),
+            closing_programs: self.closing_programs.is_some(),
             running: self.running.is_some(),
             download: self.downloading.as_ref().map(|d| d.done.load(Relaxed) as f32 / d.total.max(1) as f32),
-            note: if self.play_wanted { Some(texts::STATUS_WAIT_CHECK.into()) } else { self.note.clone() },
+            note: if self.closing_programs.is_some() {
+                Some(texts::CLOSING_PROGRAMS.into())
+            } else if self.play_wanted { Some(texts::STATUS_WAIT_CHECK.into()) } else { self.note.clone() },
             dialog: self.dialog.as_ref().map(|(d, _)| d.clone()),
         }
     }
@@ -493,6 +518,21 @@ impl Engine {
             self.downloading = None;
             self.downloaded(then, r);
         }
+        if let Some((stayed, bytes)) = take(&mut self.closing_programs) {
+            self.log(&format!("programs closed for the game: {} MiB, stayed open {stayed:?}", bytes >> 20));
+            if !stayed.is_empty() {
+                self.note = Some(texts::stayed_open(&stayed));
+            }
+            self.open_game();
+        }
+        if let Some(p) = take(&mut self.reading_programs) {
+            self.programs = Some(p);
+            self.programs_read = Some(Instant::now());
+        }
+        let programs = self.close_programs.on && self.running.is_none() && self.closing_programs.is_none();
+        if programs && self.reading_programs.is_none() && self.programs_read.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+            self.reading_programs = Some(Task::start(&self.wake, programs::list));
+        }
         match &mut self.running {
             Some(Running::Ours(task)) => {
                 if let Some(code) = take(task) {
@@ -508,7 +548,7 @@ impl Engine {
             _ => {}
         }
         let soon = self.downloading.is_some() || matches!(self.running, Some(Running::Found { .. }));
-        soon.then(|| Duration::from_millis(500))
+        if soon { Some(Duration::from_millis(500)) } else { programs.then(|| Duration::from_secs(3)) }
     }
 
     fn folder_checked(&mut self, c: Checked) {
@@ -570,6 +610,19 @@ impl Engine {
                 let r = settings::set_skip_intro(&self.paths.settings_file(), on);
                 self.saved(r);
             }
+            Action::ClosePrograms(on) => {
+                self.programs_read = None;
+                self.choose_programs(Choice { on, ..self.close_programs.clone() });
+            }
+            Action::CloseProgram(i) => {
+                let Some((key, p)) = self.shown_programs().into_iter().nth(i) else { return };
+                let mut c = self.close_programs.clone();
+                c.keys.retain(|k| *k != key);
+                if !p.chosen {
+                    c.keys.push(key);
+                }
+                self.choose_programs(c);
+            }
             Action::Set(i, value) => self.set(&[(options::SETTINGS[i].id, value)]),
             Action::Preset(i) => self.set(&options::PRESETS[i].1),
             Action::Monitor(i) => {
@@ -598,6 +651,27 @@ impl Engine {
                     self.answered(asked, yes);
                 }
             }
+        }
+    }
+
+    /// The programs that hold video memory now, then the chosen ones that are not open, with
+    /// their keys.
+    fn shown_programs(&self) -> Vec<(String, view::Program)> {
+        let open = self.programs.as_deref().unwrap_or_default();
+        shown_programs(open.iter().map(|p| (p.key.as_str(), p.bytes)), &self.close_programs.keys)
+    }
+
+    fn choose_programs(&mut self, c: Choice) {
+        let r = programs::set_choice(&self.paths.settings_file(), &c);
+        self.saved(r);
+    }
+
+    /// Opens again what was closed for the game, on a thread of its own.
+    fn open_programs(&self) {
+        let f = self.paths.settings_file();
+        if programs::waiting(&f) {
+            let logs = self.paths.logs();
+            std::thread::spawn(move || log(&logs, &format!("programs opened again: {}", programs::open_again(&f))));
         }
     }
 
@@ -839,7 +913,22 @@ impl Engine {
         }
     }
 
+    /// The game, after the player's other programs where they chose to close them.
     fn start_game(&mut self) {
+        let Choice { on, keys } = self.close_programs.clone();
+        if !on || keys.is_empty() {
+            self.open_game();
+        } else if programs::as_administrator() {
+            // (Opened again from here they would be administrator's too.)
+            self.open_game();
+            self.note = Some(texts::NOTE_ADMINISTRATOR.into());
+        } else {
+            let f = self.paths.settings_file();
+            self.closing_programs = Some(Task::start(&self.wake, move || programs::close(&f, &keys)));
+        }
+    }
+
+    fn open_game(&mut self) {
         let exe = self.exe();
         match std::process::Command::new(&exe).current_dir(&self.paths.exe_dir).spawn() {
             Ok(mut child) => {
@@ -849,6 +938,7 @@ impl Engine {
             Err(e) => {
                 let name = exe.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.say(texts::NOT_STARTED, &format!("{name}: {e}"));
+                self.open_programs();
             }
         }
     }
@@ -856,6 +946,7 @@ impl Engine {
     /// The game ended (`code`: its exit status, when this launcher started it).
     fn ended(&mut self, code: Option<i32>) {
         self.running = None;
+        self.open_programs();
         self.read_settings();
         if let Some(code) = code {
             // (This end is told here: its marker would tell the next start of a bad one.)
@@ -882,6 +973,10 @@ impl Engine {
 
     /// The window is asked to close: whether it may. During a preparation the player is asked.
     pub fn may_close(&mut self) -> bool {
+        // (The game opens as soon as they have closed.)
+        if self.closing_programs.is_some() {
+            return false;
+        }
         if self.preparing.is_none() || self.closing {
             return true;
         }
@@ -898,6 +993,20 @@ impl Engine {
 /// Whether the card has DLSS: NVIDIA's RTX ones.
 fn dlss_card(g: &sys::Gpu) -> bool {
     g.vendor == sys::VENDOR_NVIDIA && g.name.contains("RTX")
+}
+
+/// The programs' rows, with their keys: the open ones, then the chosen ones that are not.
+fn shown_programs<'a>(open: impl Iterator<Item = (&'a str, u64)>, chosen: &[String]) -> Vec<(String, view::Program)> {
+    let mut v: Vec<(String, view::Program)> = Vec::new();
+    for (key, bytes) in open {
+        match v.iter_mut().find(|(k, _)| k == key) {
+            Some((_, p)) => p.mib = p.mib.map(|m| m + (bytes >> 20)),
+            None => v.push((key.into(), view::Program { name: programs::shown(key), mib: Some(bytes >> 20), chosen: chosen.iter().any(|k| k == key) })),
+        }
+    }
+    let closed: Vec<&String> = chosen.iter().filter(|k| !v.iter().any(|(o, _)| o == *k)).collect();
+    v.extend(closed.into_iter().map(|k| (k.clone(), view::Program { name: programs::shown(k), mib: None, chosen: true })));
+    v
 }
 
 /// A list of devices after its first item, which leaves the choice to Windows.
@@ -936,6 +1045,14 @@ mod tests {
         for n in ["NVIDIA GeForce RTX 3080", "Quadro RTX 4000", "NVIDIA GeForce GTX 1080", "AMD Radeon RX 7900 XT"] {
             assert!(!dlss_g_card(n), "{n}");
         }
+    }
+
+    #[test]
+    fn the_programs_open_and_those_chosen_before() {
+        let v = shown_programs([("firefox.exe", 300 << 20), ("steam.exe", 90 << 20), ("firefox.exe", 50 << 20)].into_iter(), &["firefox.exe".into(), "discord.exe".into()]);
+        let row = |name: &str, mib, chosen| view::Program { name: name.into(), mib, chosen };
+        assert_eq!(v.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(), [row("Firefox", Some(350), true), row("Steam", Some(90), false), row("Discord", None, true)]);
+        assert_eq!(v[2].0, "discord.exe");
     }
 
     #[test]

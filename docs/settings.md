@@ -6,6 +6,7 @@
 
 - In the launcher, before the game starts. **Gráficos** has the anti-aliasing and upscaler, Frame Generation, the screen (window mode, monitor, resolution, refresh rate, frame rate limit, HDR, aspect ratio) and, under Ajustes avanzados, the textures and the picture's quality. **Ajustes** has the start's movies, the interface, the sound, and the saves and languages.
 - In the game, SETTINGS > PC has the mouse and the key and controller bindings. Up to 0.4.1 every PC setting was there.
+- **Cerrar otros programas mientras se juega**, in Ajustes, leaves the game the video memory other programs hold, which matters on 8 GB cards. The launcher lists the open programs that hold some and closes the ones you mark when you press Jugar, then opens them again after the game. Only closing frees it: a minimized browser keeps all of it. A program that refuses to close, for example with unsaved work, stays open. It does nothing when the launcher runs as administrator.
 - The game starts in fullscreen. The launcher changes it, and Alt+Enter switches to a window and back.
 - Motion Blur Fix is No Blur by default: the game's motion blur is off, so plants and detail stay sharp while the camera moves. Game's Blur uses the game's own Motion Blur setting, which smears every camera move. Reduced Blur keeps a tenth of it.
 - Shadow Distance shortens how far the sun's shadows reach. A shorter distance raises the frame rate in busy places.
