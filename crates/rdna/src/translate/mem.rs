@@ -895,6 +895,77 @@ fn smem_each(tr: &mut T, var: Word, off: Word, addr: Word, size: Option<Word>, n
     Ok(out)
 }
 
+/// `n` dwords from byte `imm` past device address `at` (u64), `w` a read, unchecked.
+fn read_run(tr: &mut T, at: Word, imm: u32, n: u32, w: u32) -> R<Vec<Word>> {
+    let (u, u64t) = (tr.t.u32, tr.t.u64);
+    let ty = match w {
+        4 => tr.t.v4u,
+        2 => tr.t.v2u,
+        _ => u,
+    };
+    let pt = tr.b.type_pointer(None, StorageClass::PhysicalStorageBuffer, ty);
+    let mut vals = Vec::new();
+    for k in 0..n / w {
+        let o = tr.u64c((imm + 4 * w * k) as u64);
+        let a = e(tr.b.i_add(u64t, None, at, o))?;
+        let p = e(tr.b.convert_u_to_ptr(pt, None, a))?;
+        let (ma, ops) = aligned(4 * w);
+        let v = e(tr.b.load(ty, None, p, ma, ops))?;
+        if w == 1 {
+            vals.push(v);
+        } else {
+            for c in 0..w {
+                vals.push(e(tr.b.composite_extract(u, None, v, [c]))?);
+            }
+        }
+    }
+    Ok(vals)
+}
+
+/// The power of two the scalar register `reg` is known to be a multiple of at `code[k]`, by the
+/// instruction of its block that wrote it last: a product or a shift by a constant (384 bytes a
+/// light); else 1.
+fn sreg_multiple(tr: &T, code: &[Inst], k: usize, reg: u16) -> u32 {
+    let constant = |i: &Inst, op: u16| match op {
+        128..=192 => Some(op as u32 - 128),
+        255 => i.lit,
+        _ => None,
+    };
+    let mut j = k;
+    while j > 0 && !tr.code_starts.contains(&code[j].pc) {
+        j -= 1;
+        let i = &code[j];
+        if !super::writes_sgpr(i, reg) {
+            continue;
+        }
+        if i.enc != Enc::Sop2 || i.sdst() != reg {
+            return 1;
+        }
+        let by = match i.name() {
+            Some("s_mul_i32") => constant(i, i.ssrc0()).or_else(|| constant(i, i.ssrc1())).filter(|&c| c != 0).map(|c| c.trailing_zeros()),
+            Some("s_lshl_b32") => constant(i, i.ssrc1()).map(|c| c & 31),
+            _ => None,
+        };
+        return 1 << by.unwrap_or(0).min(8);
+    }
+    1
+}
+
+/// The greatest power of two by which the registers that name an entry of resource `r` in the scalar
+/// loads are known to be multiples (`sreg_multiple`): its entries' distance and, taken with it, its
+/// base's alignment. 1 without such a load.
+fn entries_multiple(tr: &T, code: &[Inst], r: usize) -> u32 {
+    let by = |(k, i): (usize, &Inst)| {
+        let load = i.enc == Enc::Smem && i.name().is_some_and(|n| n.starts_with("s_buffer_load_dword")) && tr.plan.inst_res.get(&i.pc).is_some_and(|x| x.0 == r) && i.smem_soffset() != crate::OP_NULL;
+        load.then(|| sreg_multiple(tr, code, k, i.smem_soffset()))
+    };
+    code.iter().enumerate().filter_map(by).max().unwrap_or(1)
+}
+
+/// The furthest byte a branchless group of scalar loads names from its offset register
+/// (`Spec::sgpr_ubo` 6): inside the zero page.
+const FLAT_REACH: u32 = 32 << 10;
+
 /// The scalar buffer load `ins` and the ones after it in its block that read the same resource
 /// through the same base and offset registers, translated together (`Spec::smem_groups`): their
 /// offset register read once, one check that the group's extent lies inside the records and the
@@ -986,6 +1057,31 @@ fn smem_group(tr: &mut T, ins: &Inst) -> R<bool> {
     let z = tr.u(0);
     let al = e(tr.b.i_equal(b, None, low, z))?;
     all = e(tr.b.logical_and(b, None, all, al))?;
+    // (`Spec::sgpr_ubo` 6, an array of entries a multiple of the widest read apart: without a
+    // branch. An entry named by the register from its place or, where the group's extent passes
+    // the records or the binding, from the zero page: it is whole or past the array's end. One at
+    // its start, each dword 0 past the records.)
+    let by_reg = soff != crate::OP_NULL as u32;
+    let flat = tr.spec.sgpr_ubo == 6 && !tr.spec.batched && hi <= FLAT_REACH && if by_reg { sreg_multiple(tr, code, k0, soff as u16) >= align } else { entries_multiple(tr, code, r) >= align };
+    if flat {
+        let a0w = e(tr.b.u_convert(u64t, None, a0))?;
+        let at = e(tr.b.i_add(u64t, None, base, a0w))?;
+        let zp = zero_page(tr)?;
+        let at = e(tr.b.select(u64t, None, if by_reg { all } else { al }, at, zp))?;
+        for (i, &(imm, n, w)) in members.iter().zip(&reads) {
+            let vals = read_run(tr, at, imm, n, w)?;
+            for (j, mut v) in vals.into_iter().enumerate() {
+                if !by_reg {
+                    let o = tr.u(imm + 4 * j as u32);
+                    let inr = e(tr.b.u_less_than(b, None, o, size))?;
+                    v = e(tr.b.select(u, None, inr, v, z))?;
+                }
+                tr.set_sreg(i.sdst() as u32 + j as u32, v)?;
+            }
+            tr.smem_grouped.insert(i.pc);
+        }
+        return Ok(true);
+    }
     let (merge, then_b, else_b) = (tr.b.id(), tr.b.id(), tr.b.id());
     ok(tr.b.selection_merge(merge, spirv::SelectionControl::NONE))?;
     ok(tr.b.branch_conditional(all, then_b, else_b, []))?;
@@ -994,29 +1090,7 @@ fn smem_group(tr: &mut T, ins: &Inst) -> R<bool> {
     let at = e(tr.b.i_add(u64t, None, base, a0w))?;
     let mut fast: Vec<Vec<Word>> = Vec::new();
     for &(imm, n, w) in &reads {
-        let (vt, ty) = match w {
-            4 => (Some(tr.t.v4u), tr.t.v4u),
-            2 => (Some(tr.t.v2u), tr.t.v2u),
-            _ => (None, u),
-        };
-        let pt = tr.b.type_pointer(None, StorageClass::PhysicalStorageBuffer, ty);
-        let mut vals = Vec::new();
-        for k in 0..n / w {
-            let o = tr.u64c((imm + 4 * w * k) as u64);
-            let a = e(tr.b.i_add(u64t, None, at, o))?;
-            let p = e(tr.b.convert_u_to_ptr(pt, None, a))?;
-            let (ma, ops) = aligned(4 * w);
-            let v = e(tr.b.load(ty, None, p, ma, ops))?;
-            match vt {
-                Some(_) => {
-                    for c in 0..w {
-                        vals.push(e(tr.b.composite_extract(u, None, v, [c]))?);
-                    }
-                }
-                None => vals.push(v),
-            }
-        }
-        fast.push(vals);
+        fast.push(read_run(tr, at, imm, n, w)?);
     }
     ok(tr.b.branch(merge))?;
     e(tr.b.begin_block(Some(else_b)))?;

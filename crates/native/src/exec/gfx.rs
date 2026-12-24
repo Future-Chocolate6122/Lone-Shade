@@ -365,8 +365,10 @@ pub struct GfxLibs {
 
 /// A stage's library's key's first bytes: `ring`'s, or `ubo`'s where the libraries' layout has the
 /// records' uniform buffers (`Decl::ubo`): the same module compiles to other code under it.
-fn lib_key<'a>(ring: &'a [u8], ubo: &'a [u8]) -> &'a [u8] {
-    if crate::gpu::decl().ubo {
+fn lib_key<'a>(ring: &'a [u8], ubo: &'a [u8], windows: &'a [u8]) -> &'a [u8] {
+    if crate::gpu::decl().windows {
+        windows
+    } else if crate::gpu::decl().ubo {
         ubo
     } else {
         ring
@@ -517,7 +519,7 @@ impl GfxLibs {
     }
 
     fn vertex_key(vo: &rdna::translate::Output, gs: Option<&[u32]>, depth_clamp: bool) -> u64 {
-        let mut k = crate::store::Key::new(lib_key(b"v1", b"v2"));
+        let mut k = crate::store::Key::new(lib_key(b"v1", b"v2", b"v3"));
         k.words(&vo.spirv);
         match gs {
             Some(g) => k.words(g),
@@ -568,7 +570,7 @@ impl GfxLibs {
     }
 
     fn pixel_key(po: Option<&rdna::translate::Output>) -> u64 {
-        let mut k = crate::store::Key::new(lib_key(b"f1", b"f2"));
+        let mut k = crate::store::Key::new(lib_key(b"f1", b"f2", b"f3"));
         match po {
             Some(p) => k.words(&p.spirv),
             None => k.u64(0),
@@ -877,7 +879,7 @@ pub fn build_gfx(f: &super::PipeFactory, vh: u64, ph: u64, vs: (&[rdna::Inst], &
             // (Keyed by what the driver is given: the stages' code, the bindings, the fixed
             // state; NATIVE-DESIGN.md 9 step 3.)
             use std::hash::Hash;
-            let mut k = crate::store::Key::new(b"g1");
+            let mut k = crate::store::Key::new(if crate::gpu::decl().windows { b"g3" } else { b"g1" });
             k.words(&vo.spirv);
             match &po {
                 Some(p) => k.words(&p.spirv),

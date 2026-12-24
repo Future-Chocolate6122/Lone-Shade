@@ -336,6 +336,10 @@ pub struct Writer<'a> {
     guards: Vec<Vec<crate::guards::Guard>>,
 }
 
+/// The read-only buffers of more than 16 bytes in the records written, and those whose base is not a
+/// multiple of 16 (diagnosis of the branchless scalar loads, `rdna::translate::Spec::sgpr_ubo` 7).
+pub static BASES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 /// The guest address bits a pointer or descriptor base carries.
 const ADDR_MASK: u64 = (1 << 48) - 1;
 
@@ -702,6 +706,15 @@ impl<'a> Writer<'a> {
         }
         let limit = if oob <= 1 && stride != 0 { records } else { u32::MAX };
         let bias = base & mark_align();
+        if !self.plan.resources[i].written && extent > 16 {
+            use std::sync::atomic::Ordering::Relaxed;
+            BASES[0].fetch_add(1, Relaxed);
+            if base & 15 != 0 && BASES[1].fetch_add(1, Relaxed) < 24 {
+                if let Some(f) = crate::gpu::LOG.get() {
+                    f(&format!("a read-only buffer at {base:#x}, stride {stride}, {records} records: not at a multiple of 16"));
+                }
+            }
+        }
         let range = (bias + extent).next_multiple_of(4);
         out[ri] = bias as u32;
         out[ri + 1] = stride;

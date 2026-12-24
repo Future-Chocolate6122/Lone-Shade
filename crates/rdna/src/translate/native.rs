@@ -256,6 +256,13 @@ pub const HEAP_SET: u32 = 1;
 pub const HEAP_SAMPLED: u32 = 0;
 pub const HEAP_STORAGE: u32 = 1;
 pub const HEAP_SAMPLERS: u32 = 2;
+/// The records' ring as uniform buffers (`Spec::sgpr_ubo` 5): [`RECORD_WINDOWS`] of them, each
+/// [`RECORD_WINDOW`] bytes after the one before and [`RECORD_RANGE`] long, so that a record of up
+/// to [`super::SGPR_UBO_MAX_DWORDS`] lies whole in the window its first byte is in.
+pub const HEAP_RECORDS: u32 = 3;
+pub const RECORD_WINDOW: u32 = 32 << 10;
+pub const RECORD_RANGE: u32 = 48 << 10;
+pub const RECORD_WINDOWS: u32 = 1024;
 
 /// The entries a native module's image table spans (main's binding takes
 /// [`super::IMAGE_TABLE_LEN`]): the specular IBL's probe cubes are a 256-entry

@@ -1202,6 +1202,18 @@ fn pipe_stats(args: Vec<String>, cwd: &std::path::Path) {
                     if has("ubo") {
                         native::exec::record_ubo(&mut q.spec);
                     }
+                    // (`quads`: it read 16 bytes at a time, `exec::record_quads`.)
+                    if has("quads") {
+                        native::exec::record_quads(&mut q.spec);
+                    }
+                    // (`windows`: it from the heap's uniform buffers, with DS_NATIVE_UBO=2.)
+                    if has("windows") {
+                        native::exec::record_windows(&mut q.spec);
+                    }
+                    // (`flat`: and the groups of scalar loads without a branch, `exec::record_flat`.)
+                    if has("flat") {
+                        native::exec::record_flat(&mut q.spec);
+                    }
                     if has("wavesg") {
                         q.spec.wave_sg = true;
                     }

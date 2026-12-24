@@ -3264,10 +3264,25 @@ pub(super) fn cs_spec(prog: &Prog, wave64: bool, local: [u32; 3], rsrc2: u32, cl
     spec
 }
 
-/// `spec`'s record a uniform buffer where the device gains by it and it fits
-/// (`native::exec::record_ubo`).
+/// `spec`'s record read as uniform buffers where the device gains by it and it fits
+/// (`native::gpu::Decl::windows`, or `ubo`).
 fn own_record(spec: &mut rdna::translate::Spec, prog: &Prog) {
-    if ::native::gpu::decl().ubo && prog.layout.dwords <= rdna::translate::SGPR_UBO_MAX_DWORDS {
+    if prog.layout.dwords > rdna::translate::SGPR_UBO_MAX_DWORDS {
+        return;
+    }
+    if ::native::gpu::decl().windows {
+        // (`DS_NATIVE_QUADS=1`: the runs' and joined draws', whose commands' data are named by a
+        // table, 16 bytes at a time.)
+        static QUADS: OnceLock<bool> = OnceLock::new();
+        if spec.stage == rdna::translate::Stage::Compute {
+            ::native::exec::record_flat(spec);
+        } else {
+            ::native::exec::record_windows(spec);
+        }
+        if spec.batched && *QUADS.get_or_init(|| std::env::var("DS_NATIVE_QUADS").ok().as_deref() == Some("1")) {
+            ::native::exec::record_quads(spec);
+        }
+    } else if ::native::gpu::decl().ubo {
         ::native::exec::record_ubo(spec);
     }
 }
@@ -4988,6 +5003,9 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
             "lock" => spec.lockstep_off = false,
             "ring" => ::native::exec::record_ring(spec),
             "ubo" => ::native::exec::record_ubo(spec),
+            "quads" => ::native::exec::record_quads(spec),
+            "windows" => ::native::exec::record_windows(spec),
+            "flat" => ::native::exec::record_flat(spec),
             "nonest" => spec.dom_nest = false,
             "smemwide" => spec.smem_wide = true,
             "nolean" => spec.lean_loads = false,
@@ -4997,7 +5015,7 @@ fn apply_form(spec: &mut rdna::translate::Spec, n: u8, hash: u64) {
                 spec.per_lane = false;
                 spec.lane_votes = false;
             }
-            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nofma, nonan, roots, ubo, ring, noguards, lock, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
+            _ => crate::warn!("native exec: form {n}: no change named {c} (same, fma, nofma, nonan, roots, ubo, ring, quads, noguards, lock, nolod, nolock, nonest, smemwide, nolean, noperlane, nogroups, now2)"),
         }
     }
 }

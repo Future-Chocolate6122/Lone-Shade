@@ -2032,9 +2032,18 @@ pub struct Decl {
     /// last bit differs from the console's. Never the vertex modules': two passes' programs would
     /// place the same vertex at two depths. On NVIDIA's devices (`DS_NATIVE_FMA=1` / `0` forces it).
     pub fma: bool,
-    /// The commands' records are uniform buffers (`exec::record_ubo`). On NVIDIA's devices
-    /// (`DS_NATIVE_UBO=1` / `0` forces it).
+    /// The commands' records are uniform buffers bound with each command (`exec::record_ubo`;
+    /// `DS_NATIVE_UBO=1`, for A/Bs). Never with DLSS-G: with its queues at work beside native's,
+    /// programs read garbage for their records and the device was lost (RTX 5060 Ti, driver
+    /// 617.42: 9 of 15 starts at the level's load on 2026-12-20, 7 of 13 on 2026-12-24, neither
+    /// full barriers around the ring's copy nor every submission in turn helped). A developer
+    /// reports a dispatch given the bindings of the one before it while another queue submits
+    /// (forums.developer.nvidia.com 387982).
     pub ubo: bool,
+    /// The records are read from the heap's uniform buffers over the ring
+    /// (`exec::record_windows`), nothing bound with each command: the same machine code as `ubo`,
+    /// and 12 of 12 starts with DLSS-G. On NVIDIA's devices (`DS_NATIVE_UBO=0` or `=1`: not).
+    pub windows: bool,
     /// The compute programs that give the same results per lane are translated so
     /// (`rdna::translate::per_lane_exact`). On NVIDIA's devices (`DS_NATIVE_LANES=1` / `0`).
     pub lanes: bool,
@@ -2043,23 +2052,6 @@ pub struct Decl {
 }
 
 static DECL: std::sync::OnceLock<Decl> = std::sync::OnceLock::new();
-
-/// Frame generation is on as the game starts (the runtime's settings, before `decl` is asked).
-pub static FRAME_GENERATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether the commands' records are uniform buffers by default (`Decl::ubo`): on NVIDIA's devices,
-/// but never with frame generation. With DLSS-G at work on the GPU beside them, programs read
-/// garbage for their records and the device was lost (RTX 5060 Ti, driver 617.42, 2026-12-20: 9 of
-/// 15 starts at the level's load, 0 of 15 with storage buffers; naming uniform reads in every
-/// barrier did not help; without frame generation never seen).
-fn ubo_default(nvidia: bool, frame_generation: bool) -> bool {
-    nvidia && !frame_generation
-}
-
-/// Whether the records are uniform buffers in this process, once that was decided.
-pub fn ubo_decided() -> Option<bool> {
-    DECL.get().map(|d| d.ubo)
-}
 
 /// How the translated modules are given to this process's device (`Decl`): decided by `Gpu::new`
 /// from the device it takes, or before any device is made from the device it will take (a Vulkan
@@ -2084,7 +2076,7 @@ pub fn decl() -> &'static Decl {
             unsafe { instance.destroy_instance(None) };
             d
         })();
-        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, fma: false, ubo: false, lanes: false, said: format!("no device to decide by ({e}): the portable modes") })
+        made.unwrap_or_else(|e| Decl { checked: false, max_reconv: false, nan_widths: 0, fma: false, ubo: false, windows: false, lanes: false, said: format!("no device to decide by ({e}): the portable modes") })
     })
 }
 
@@ -2129,7 +2121,8 @@ fn decide(instance: &ash::Instance, p: vk::PhysicalDevice) -> Decl {
     let nan_widths = if forced("DS_NATIVE_NAN_PRESERVE").unwrap_or(!checked) { nan_offered } else { 0 };
     let nvidia = pr.vendor_id == 0x10de;
     let fma = forced("DS_NATIVE_FMA").unwrap_or(nvidia);
-    let ubo = forced("DS_NATIVE_UBO").unwrap_or(ubo_default(nvidia, FRAME_GENERATION.load(std::sync::atomic::Ordering::Relaxed)));
+    let ubo = forced("DS_NATIVE_UBO");
+    let (windows, ubo) = (ubo.is_none() && nvidia, ubo == Some(true));
     let lanes = forced("DS_NATIVE_LANES").unwrap_or(nvidia);
     let said = format!(
         "device {:04x}:{:04x} {} for the lane modes; {}; multiplies and adds {}; records as {} buffers; exact programs per lane: {lanes}; maximal reconvergence {} (offered: {mr_offered}); NaN rules declared for widths {nan_widths:#x} (offered: {nan_offered:#x})",
@@ -2138,10 +2131,10 @@ fn decide(instance: &ash::Instance, p: vk::PhysicalDevice) -> Decl {
         if seen { "seen right" } else { "not checked" },
         if checked { "the lane modes by program" } else { "the portable modes" },
         if fma { "fused where the driver likes" } else { "never fused" },
-        if ubo { "uniform" } else { "storage" },
+        if windows { "the heap's uniform" } else if ubo { "uniform" } else { "storage" },
         if max_reconv { "declared" } else { "not declared" },
     );
-    Decl { checked, max_reconv, nan_widths, fma, ubo, lanes, said }
+    Decl { checked, max_reconv, nan_widths, fma, ubo, windows, lanes, said }
 }
 
 /// What an upscaler's SDK asks of the instance and the device beyond native's own (DLSS through
@@ -2505,6 +2498,7 @@ impl Gpu {
             multi_draw_indirect: base.multi_draw_indirect,
             draw_indirect_first_instance: base.draw_indirect_first_instance,
             independent_blend: base.independent_blend,
+            shader_uniform_buffer_array_dynamic_indexing: base.shader_uniform_buffer_array_dynamic_indexing,
             shader_sampled_image_array_dynamic_indexing: base.shader_sampled_image_array_dynamic_indexing,
             shader_storage_image_array_dynamic_indexing: base.shader_storage_image_array_dynamic_indexing,
             // Robust buffer access (2026-12-15): the translation's bound buffers are read and
@@ -3128,19 +3122,26 @@ impl Gpu {
             vk::DescriptorSetLayoutBinding::default().binding(nabi::HEAP_SAMPLED).descriptor_type(vk::DescriptorType::SAMPLED_IMAGE).descriptor_count(HEAP_SAMPLED_MAX).stage_flags(vk::ShaderStageFlags::ALL),
             vk::DescriptorSetLayoutBinding::default().binding(nabi::HEAP_STORAGE).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).descriptor_count(HEAP_STORAGE_MAX).stage_flags(vk::ShaderStageFlags::ALL),
             vk::DescriptorSetLayoutBinding::default().binding(nabi::HEAP_SAMPLERS).descriptor_type(vk::DescriptorType::SAMPLER).descriptor_count(HEAP_SAMPLERS_MAX).stage_flags(vk::ShaderStageFlags::ALL),
+            // (The records' windows, `Decl::windows`: written once, before any use, `record_heap`.)
+            vk::DescriptorSetLayoutBinding::default().binding(nabi::HEAP_RECORDS).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).descriptor_count(nabi::RECORD_WINDOWS).stage_flags(vk::ShaderStageFlags::ALL),
         ];
-        let flags = [vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND; 3];
-        let mut finfo = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&flags);
+        let after = vk::DescriptorBindingFlags::PARTIALLY_BOUND | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
+        let flags = [after, after, after, vk::DescriptorBindingFlags::PARTIALLY_BOUND];
+        let heap_n = if decl().windows { 4 } else { 3 };
+        let (bindings, flags) = (&bindings[..heap_n], &flags[..heap_n]);
+        let mut finfo = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(flags);
         let heap_layout = vkr(
-            unsafe { device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL).bindings(&bindings).push_next(&mut finfo), None) },
+            unsafe { device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().flags(vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL).bindings(bindings).push_next(&mut finfo), None) },
             "heap layout",
         )?;
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: HEAP_SAMPLED_MAX },
             vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: HEAP_STORAGE_MAX },
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: HEAP_SAMPLERS_MAX },
+            vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: nabi::RECORD_WINDOWS },
         ];
-        let heap_pool = vkr(unsafe { device.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND).max_sets(1).pool_sizes(&sizes), None) }, "heap pool")?;
+        let sizes = &sizes[..heap_n];
+        let heap_pool = vkr(unsafe { device.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().flags(vk::DescriptorPoolCreateFlags::UPDATE_AFTER_BIND).max_sets(1).pool_sizes(sizes), None) }, "heap pool")?;
         let layouts = [heap_layout];
         let heap_set = vkr(unsafe { device.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(heap_pool).set_layouts(&layouts)) }, "heap set")?[0];
         let cmd_pool = if offline() { Ok(vk::CommandPool::null()) } else { unsafe { device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None) } };
@@ -3158,6 +3159,19 @@ impl Gpu {
         }
         let m5_fns = (want_m5 && want_r2).then(|| ash::khr::maintenance5::Device::new(&instance, &device));
         Ok(Gpu { _entry: entry, instance, pdev: pick, device, queue, family, cqueue, jqueue, share_families, name, devices, driver_id: format!("{:08x}-{}{}", props.driver_version, props.pipeline_cache_uuid.iter().map(|b| format!("{b:02x}")).collect::<String>(), format!("{}{}", if want_r2 { "-r2" } else if robust1 { "-r1" } else { "" }, if req32.is_empty() { String::new() } else { format!("-s{:x}", req32.as_raw()) })), subgroup_size, sparse: sparse_ok, sparse_space: props.limits.sparse_address_space_size, sparse_strict: sparse_ok && props.sparse_properties.residency_non_resident_strict == vk::TRUE, sparse_image: sparse_img, partitioned: want_part, ext_host, import_align, max_reconv: want_mr, draw_params: have11.shader_draw_parameters == vk::TRUE, mem, heap_layout, heap_pool, heap_set, cmd_pool, cond, fault, ckpt, marker, sampler_aniso: base.sampler_anisotropy == vk::TRUE, min_lod: want_min_lod, mirror_clamp: have12.sampler_mirror_clamp_to_edge == vk::TRUE, ext_mem, device_uuid, pcache: vk::PipelineCache::null(), pcache_path: None, pcache_dirty: std::sync::atomic::AtomicBool::new(false), pcache_saver: std::sync::Mutex::new(None), surface_i, win32_i, swapchain_d, hdr_md, fse, extras_on, extras_said, asks_on, asks_said, wait_idle_proxy, pqueue, fg_queues, fg_queues_said, memory_budget, pageable: want_pageable, robust: if want_r2 { 2 } else { robust1 as u8 }, m5: m5_fns, pbin, pbin_internal_off, pbin_said, cache_control, store: None, gfx_libs, gpl_said, book, exec_props, calibrated })
+    }
+
+    /// The heap's uniform buffers over the records' ring `ring` of `bytes` (`Decl::windows`), once,
+    /// before any command that reads them.
+    pub fn record_heap(&self, ring: vk::Buffer, bytes: u64) {
+        if !decl().windows {
+            return;
+        }
+        let (step, range) = (nabi::RECORD_WINDOW as u64, nabi::RECORD_RANGE as u64);
+        let infos: Vec<vk::DescriptorBufferInfo> = (0..nabi::RECORD_WINDOWS as u64).map(|i| i * step).take_while(|&o| o + range <= bytes).map(|o| vk::DescriptorBufferInfo { buffer: ring, offset: o, range }).collect();
+        let w = [vk::WriteDescriptorSet::default().dst_set(self.heap_set).dst_binding(nabi::HEAP_RECORDS).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&infos)];
+        // SAFETY: the heap's set, no command recorded with it yet.
+        unsafe { self.device.update_descriptor_sets(&w, &[]) };
     }
 
     /// vkDeviceWaitIdle, through an upscaler SDK's proxy where it has the device (`Extras`: its
@@ -4592,11 +4606,14 @@ fn pre_turing_nvidia(instance: &ash::Instance, pick: vk::PhysicalDevice) -> bool
 mod tests {
     use super::*;
 
-    /// The records are uniform buffers on NVIDIA's devices, never with frame generation.
+    /// Every record lies whole in the window its first byte is in, and every window in the ring's
+    /// buffer (`Decl::windows`, `Gpu::record_heap`).
     #[test]
-    fn records_with_frame_generation() {
-        assert!(ubo_default(true, false));
-        assert!(!ubo_default(true, true));
-        assert!(!ubo_default(false, false));
+    fn records_in_their_windows() {
+        let (step, range, n) = (nabi::RECORD_WINDOW as u64, nabi::RECORD_RANGE as u64, nabi::RECORD_WINDOWS as u64);
+        let longest = 4 * rdna::translate::SGPR_UBO_MAX_DWORDS as u64;
+        assert!(step.is_power_of_two() && step - 256 + longest <= range);
+        assert_eq!(n * step, crate::exec::ring_bytes());
+        assert!((n - 1) * step + range <= crate::exec::ring_bytes() + crate::exec::GFX_UBO_RANGE);
     }
 }

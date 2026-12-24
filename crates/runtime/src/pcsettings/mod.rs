@@ -811,15 +811,6 @@ pub fn init(path: std::path::PathBuf, safe: bool) {
     apply();
 }
 
-/// Whether the settings file at `path` has Frame Generation on (before the settings are set up).
-pub fn frame_generation_in(path: &std::path::Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|t| frame_generation_on(&t))
-}
-
-fn frame_generation_on(text: &str) -> bool {
-    text.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "Setting_PC_FrameGeneration" && v.trim().parse::<u32>().is_ok_and(|v| v != 0))
-}
-
 /// The settings the title reported changed (hash -> the value's 32 bits), latest first seen.
 static CHANGED: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
@@ -1704,14 +1695,5 @@ mod frame_generation_tests {
         if std::env::var_os("DS_FRAMEGEN").is_none() && !crate::native_rt::framegen::may_offer() {
             assert!(super::graphics_items().iter().all(|i| i.id != "FrameGeneration"));
         }
-    }
-
-    #[test]
-    fn read_from_the_settings_file() {
-        assert!(super::frame_generation_on("Setting_PC_UpscaleMode = 1\r\nSetting_PC_FrameGeneration = 1\r\n"));
-        assert!(super::frame_generation_on("Setting_PC_FrameGeneration=3"));
-        assert!(!super::frame_generation_on("Setting_PC_FrameGeneration = 0"));
-        assert!(!super::frame_generation_on("# Setting_PC_FrameGeneration = 1\nSetting_PC_FrameGenerationX = 1"));
-        assert!(!super::frame_generation_on(""));
     }
 }

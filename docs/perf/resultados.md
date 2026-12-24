@@ -2951,3 +2951,45 @@ del driver en la carpeta de desarrollo.
 
 **Tirones de las partidas del usuario** (`local-data/tirones-tipo.py`): de 913 en cinco partidas (21 a 23 de diciembre), 9 llevan 8 ms o más de
 pipelines. La tarea de los pipelines hechos en partida se cierra; el orden nuevo está en `plan-3.md`.
+
+## Shaders a fondo: los registros sin enlazar nada en cada orden (2026-12-24)
+
+Catálogo de hoy (`local-data/sh-catalogo.ps1`, DLSS Equilibrado, 3 perfiles de 4 fotogramas): cómputo 6,14 ms y dibujos 3,11 sin FG; 7,32 y 3,48
+con FG. La cola dura 7,87 y 9,47 ms.
+
+**Por qué los shaders costaban más con FG.** Los registros como búfer uniforme (600da3d7) estaban apagados con FG por las pérdidas de la GPU. Sin
+ellos, cada palabra es una lectura de memoria con su dirección y su comprobación: `61c638df4c69edb5` +43 %, `a91aab21188b3a2a` +31 %,
+`52d0f685f98e5777` +21 %, `b65ee39a31c6fa92` +13 %; +0,30 ms en diez programas (-143301).
+
+**La pérdida, reproducida** (`local-data/perdida.ps1`, arranques cortos con FG hasta cargar 1-1): 7 de 13 con el búfer uniforme. El fallo es
+una lectura en una dirección hecha con basura del registro. No la evitan ni una barrera completa alrededor de la copia del anillo (4 de 6) ni poner
+en turno todos los envíos y presentaciones, también los de Streamline (1 de 1). Causa sin demostrar. Un desarrollador describe algo igual: un
+dispatch recibe lo enlazado para el anterior mientras otra cola envía trabajo (foro de NVIDIA, hilo 387982, 2026-11-04).
+
+**Solución: no enlazar nada en cada orden** (`Decl::windows`, `Spec::sgpr_ubo` 5). La tabla de descriptores compartida lleva 1.024 búferes uniformes
+de 48 KiB, uno cada 32 KiB del anillo, escritos una vez. El shader elige el suyo con la posición que ya iba en las push constants. El código
+máquina es el mismo (1.882 instrucciones frente a 1.878 en `61c638df4c69edb5`) y 12 de 12 arranques con FG van bien.
+
+| 7 vistas, 2 sesiones de cada | Antes | Con las ventanas |
+| --- | --- | --- |
+| Con FG: fotograma medio | 21,80 ms | 21,31 ms (−0,38 a −0,57 en cada vista) |
+| Con FG: fotogramas a 60 fps | 35,5 % | 40,7 % |
+| Sin FG: fotograma medio | 20,42 ms | 20,29 ms |
+
+Imagen: 0,0-0,2 % de píxeles distintos (-161958 / -162346), como entre dos sesiones iguales. Por defecto en NVIDIA, con y sin FG
+(`DS_NATIVE_UBO=0` o `1`, las formas de antes). Los shaders son los mismos con y sin FG: cambiarla ya no repite la preparación.
+
+**Grupos de lecturas escalares sin rama** (`Spec::sgpr_ubo` 6, por defecto en el cómputo en NVIDIA). Cada grupo comprobaba sus límites y saltaba a un camino
+de reserva. En los arrays cuyas entradas distan un múltiplo conocido (384 bytes una luz, `sreg_multiple`) ahora se elige la dirección, la suya o la
+página de ceros, y se lee sin saltar. `b65ee39a31c6fa92` baja de 4.272 a unas 3.000 instrucciones. A/B en sesión (-171057, 694 rondas): −5,1 % ahí,
+−3,7 % en las sondas, −2,9 % en `bf0460d47979f8d3`, −1,8 % en la niebla; −0,043 ms en total. Los programas sin esas lecturas, 0,0 %.
+`glitch-check.py`: 0 alarmas en 7 vistas.
+
+**Descartado: los búferes de las lecturas escalares como búferes uniformes** (`local-data/patches/constantes-escalares.patch`). Es el equivalente de los
+registros escalares de la consola. Donde una rama por carril los lee, el compilador de NVIDIA vuelve a leer memoria palabra a palabra. Con
+los datos bien, niebla +11 %, sondas +45 %, reflejos +14 %. **Cuidado:** las dos primeras sesiones daban −24, −32 y −18 %, y era falso: el prototipo
+leía datos equivocados y había menos luces que calcular. Lo delató `61c638df4c69edb5`, que no tiene esas lecturas y también «mejoraba» un 5 %.
+Regla: en un A/B, si cambia un programa que la forma no toca, la imagen ha cambiado.
+
+**La cola tiene dos copias de memoria del port tan caras como un shader:** 0,75 ms de media por fotograma sin FG y 1,09 con ella, de 3-5 MiB cada
+una (`Default TaggedArena (GPU)`), antes de la niebla y tras DLSS (`local-data/cola.py`). Es la tarea 2 del plan 3.

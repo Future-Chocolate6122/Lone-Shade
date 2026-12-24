@@ -142,7 +142,6 @@ enum Running {
 /// What the open dialog's answer decides.
 enum Asked {
     Nothing,
-    FrameGeneration(FrameGeneration),
     /// NVIDIA's files, then what they are for.
     Download(Then, Want),
     LowDisk,
@@ -677,7 +676,6 @@ impl Engine {
 
     fn answered(&mut self, asked: Asked, yes: bool) {
         match (asked, yes) {
-            (Asked::FrameGeneration(to), true) => self.set_frame_generation(to),
             (Asked::Download(then, want), true) => self.download(then, want),
             (Asked::Download(Then::Open, _), false) => self.without_nvidia(),
             (Asked::Download(Then::Play, _), false) => {
@@ -700,19 +698,15 @@ impl Engine {
         }
     }
 
-    /// Turning it on or off asks first, as the shaders are prepared again then; from one kind to the
-    /// other they are the same.
+    /// NVIDIA's asks for its files first where they are missing.
     fn ask_frame_generation(&mut self, to: FrameGeneration) {
         if to == self.frame_generation {
             return;
         }
         if to == FrameGeneration::Nvidia && self.missing(Want::FrameGeneration) {
             self.ask_download(Then::FrameGeneration, Want::FrameGeneration);
-        } else if to != FrameGeneration::Off && self.frame_generation != FrameGeneration::Off {
-            self.set_frame_generation(to);
         } else {
-            let (title, accept) = if to != FrameGeneration::Off { (texts::FG_TITLE_ON, texts::TURN_ON) } else { (texts::FG_TITLE_OFF, texts::TURN_OFF) };
-            self.ask(Asked::FrameGeneration(to), title, texts::FG_CONFIRM.into(), accept);
+            self.set_frame_generation(to);
         }
     }
 
@@ -727,7 +721,6 @@ impl Engine {
             }
         }
         let after = match then {
-            Then::FrameGeneration if self.frame_generation == FrameGeneration::Off => texts::DOWNLOAD_THEN_SHADERS,
             Then::Open | Then::Play => texts::without_nvidia(self.dlss_missing(), self.frame_generation_missing()),
             _ => "",
         };
@@ -747,15 +740,8 @@ impl Engine {
     }
 
     fn set_frame_generation(&mut self, to: FrameGeneration) {
-        let switched = (to == FrameGeneration::Off) != (self.frame_generation == FrameGeneration::Off);
         let r = settings::set_frame_generation(&self.paths.settings_file(), self.dlss_g_card(), to);
-        let ok = r.is_ok();
         self.saved(r);
-        if ok && switched {
-            // (The shaders' key depends on it: the game is asked again, or they would still be
-            // shown as prepared.)
-            self.check_game();
-        }
     }
 
     fn download(&mut self, then: Then, want: Want) {

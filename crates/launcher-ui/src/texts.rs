@@ -63,7 +63,6 @@ pub const AA: &str = "Antialiasing y reescalado";
 pub const NVIDIA_MISSING: &str = "Faltan archivos de NVIDIA. Se ofrecerá descargarlos al pulsar Jugar.";
 pub const DOWNLOAD_TITLE: &str = "Descargar de NVIDIA";
 pub const NO_DOWNLOAD: &str = "No descargar";
-pub const DOWNLOAD_THEN_SHADERS: &str = "Después hay que preparar otra vez los shaders, al pulsar Jugar. Puede tardar 25 minutos o más.";
 
 pub const FG: &str = "Frame Generation";
 pub const FG_HINT: &str = "Muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes.";
@@ -92,13 +91,8 @@ pub const RECOMMENDED: &str = "Recomendada";
 pub const FULL_WARNING: &str = "Tu tarjeta tiene menos de 12 GB. El juego puede ir a tirones y DLSS puede apagarse por falta de memoria.";
 pub const LOCKED: &str = "Estas opciones se pueden cambiar con el juego cerrado y sin shaders preparándose.";
 
-pub const FG_TITLE_ON: &str = "Activar Frame Generation";
-pub const FG_TITLE_OFF: &str = "Desactivar Frame Generation";
-pub const FG_CONFIRM: &str = "Con este cambio hay que preparar otra vez los shaders. Se hará al pulsar Jugar y puede tardar 25 minutos o más.";
 pub const CANCEL: &str = "Cancelar";
 pub const ACCEPT: &str = "Aceptar";
-pub const TURN_ON: &str = "Activar";
-pub const TURN_OFF: &str = "Desactivar";
 pub const DOWNLOAD: &str = "Descargar";
 pub const PLAY_ANYWAY: &str = "Jugar así";
 pub const PREPARE: &str = "Preparar";

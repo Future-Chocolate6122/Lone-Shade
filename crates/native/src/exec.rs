@@ -563,6 +563,32 @@ pub fn record_ring(spec: &mut rdna::translate::Spec) {
     spec.sgpr_pc = Some(rdna::translate::sgpr_pc_offset(spec.stage));
 }
 
+/// The record read from the ring 16 bytes at a time (`Spec::sgpr_ubo` 4), at the push constants'
+/// offset or the run's table's.
+pub fn record_quads(spec: &mut rdna::translate::Spec) {
+    if !spec.batched {
+        record_ring(spec);
+    }
+    spec.sgpr_ubo = 4;
+}
+
+/// The record read from the heap's uniform buffers over the ring (`Spec::sgpr_ubo` 5,
+/// `gpu::Decl::windows`), at the push constants' offset.
+pub fn record_windows(spec: &mut rdna::translate::Spec) {
+    if !spec.batched {
+        record_ring(spec);
+        spec.sgpr_ubo = 5;
+    }
+}
+
+/// `record_windows`, and the groups of scalar loads read without a branch (`Spec::sgpr_ubo` 6).
+pub fn record_flat(spec: &mut rdna::translate::Spec) {
+    if !spec.batched {
+        record_windows(spec);
+        spec.sgpr_ubo = 6;
+    }
+}
+
 /// The bytes of a draw's stage's record bound as a uniform buffer (`record_ubo`), one range for
 /// every draw so that they share their descriptor sets; the ring has as much past its end.
 pub(crate) const GFX_UBO_RANGE: u64 = 4 * rdna::translate::SGPR_UBO_MAX_DWORDS as u64;
@@ -659,7 +685,7 @@ pub fn build_compute_relaxed(f: &PipeFactory, hash: u64, insts: &[rdna::Inst], p
             Some(s) => {
                 // (Keyed by what the driver is given: the code, set 0's bindings, the push
                 // constants; NATIVE-DESIGN.md 9 step 3.)
-                let mut k = crate::store::Key::new(b"c1");
+                let mut k = crate::store::Key::new(if crate::gpu::decl().windows { b"c3" } else { b"c1" });
                 k.words(&code);
                 for b in &b0 {
                     k.u64(b.binding as u64);
@@ -1303,6 +1329,7 @@ struct WbCensus {
     next: u64,
     pending: VecDeque<(u64, u64, u64, u64)>,
 }
+
 
 /// The records' ring copied to video memory by the GPU (`Exec::ring_dev`; on, `DS_NATIVE_RING_COPY=0`
 /// off). The CPU writes the records in system memory as before, each submission's first command
@@ -2461,6 +2488,7 @@ impl Exec {
             (gpu.buffer(ring_bytes() + GFX_UBO_RANGE, true)?, Err("off".to_string()))
         };
         let ring_dev = if ring_copy_on() { Some(gpu.buffer(ring_bytes() + GFX_UBO_RANGE, false)?) } else { None };
+        gpu.record_heap(ring_dev.as_ref().map_or(ring.buffer, |b| b.buffer), ring_bytes() + GFX_UBO_RANGE);
         let staging = gpu.buffer(staging_bytes(), true)?;
         // (In video memory: the LOD statistics' atomics past it. Zeroed, and the statistics started,
         // by the first command buffer, `cb_in`.)

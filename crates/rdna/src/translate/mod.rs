@@ -497,7 +497,14 @@ pub struct Spec {
     /// ring holding the run's table and its commands' SGPR data, the table
     /// offset and the entries relative to it). NVIDIA reads uniform buffers
     /// through the constant cache (operands and uniform registers instead of
-    /// per-lane loads).
+    /// per-lane loads). 4: a storage buffer decorated NonWritable, read 16 bytes at a time through
+    /// a uvec4 view of it, for the devices where a uniform buffer cannot be used: the commands'
+    /// data start at multiples of 16 bytes in the ring. 5: the same data read from the bindless
+    /// heap's uniform buffers, windows of the ring (`native::HEAP_RECORDS`), the window and the
+    /// place in it from the command's offset: nothing is bound with each command; not `batched`
+    /// (4 then), and at most [`SGPR_UBO_MAX_DWORDS`]. 6: as 5, and the
+    /// groups of scalar loads of an array's entry (`smem_groups`) read without a branch: from
+    /// their place, or from the zero page where the group's extent passes the records.
     pub sgpr_ubo: u8,
     /// GPU-resolved chains (RENDERER.md "GPU-resolved item passes"; needs
     /// `addresses`): bit k set, the plan's load k is read by the shader
@@ -1046,6 +1053,12 @@ pub(crate) struct T<'a> {
     /// The SGPR data is a uniform buffer (`Spec::sgpr_ubo`): the pointer
     /// type of its dwords (Uniform u32).
     pub sgpr_ub: Option<Word>,
+    /// The SGPR data read 16 bytes at a time (`Spec::sgpr_ubo` 4): the uvec4 view of its binding,
+    /// its elements' pointer type, and the command's first element once `sgpr_base` is loaded.
+    pub sgpr_quads: Option<(Word, Word, Option<Word>)>,
+    /// The SGPR data read from the heap's windows of the ring (`Spec::sgpr_ubo` 5): the uniform
+    /// buffers' array, its dwords' pointer type, the command's window and its first uvec4 there.
+    pub sgpr_window: Option<(Word, Word, Word, Word)>,
     /// The command's offset into the SGPR data binding (`Spec::sgpr_pc`),
     /// loaded in the entry block.
     pub sgpr_base: Option<Word>,
@@ -1820,6 +1833,25 @@ impl<'a> T<'a> {
             let p = e(self.b.access_chain(pt, None, self.sgpr_data, [z, q, r]))?;
             return e(self.b.load(self.t.u32, None, p, None, []));
         }
+        if let Some((var, pt, window, first)) = self.sgpr_window {
+            let z = self.u(0);
+            let q = self.u(idx / 4);
+            let q = e(self.b.i_add(self.t.u32, None, first, q))?;
+            let r = self.u(idx % 4);
+            let p = e(self.b.access_chain(pt, None, var, [window, z, q, r]))?;
+            return e(self.b.load(self.t.u32, None, p, None, []));
+        }
+        if let Some((view, pt, first)) = self.sgpr_quads {
+            let q = self.u(idx / 4);
+            let q = match first {
+                Some(f) => e(self.b.i_add(self.t.u32, None, f, q))?,
+                None => q,
+            };
+            let z = self.u(0);
+            let p = e(self.b.access_chain(pt, None, view, [z, q]))?;
+            let v = e(self.b.load(self.t.v4u, None, p, None, []))?;
+            return e(self.b.composite_extract(self.t.u32, None, v, [idx % 4]));
+        }
         let i = self.u(idx);
         let i = self.sgpr_index(i)?;
         self.sgpr_raw(i)
@@ -1935,6 +1967,34 @@ impl<'a> T<'a> {
         self.b.member_decorate(st, 0, Decoration::Offset, [Operand::LiteralBit32(0)]);
         let pt = self.b.type_pointer(None, StorageClass::Uniform, st);
         self.global_var(pt, StorageClass::Uniform)
+    }
+
+    /// The heap's windows of the records' ring (`sgpr_window`), for the command whose data start at
+    /// dword `base` of it.
+    fn sgpr_windows(&mut self, base: Word) -> R<(Word, Word, Word, Word)> {
+        let u = self.t.u32;
+        let n = self.u(native::RECORD_RANGE / 16);
+        let arr = self.b.id();
+        self.b.type_array_id(Some(arr), self.t.v4u, n);
+        self.b.decorate(arr, Decoration::ArrayStride, [Operand::LiteralBit32(16)]);
+        let st = self.b.id();
+        self.b.type_struct_id(Some(st), [arr]);
+        self.b.decorate(st, Decoration::Block, []);
+        self.b.member_decorate(st, 0, Decoration::Offset, [Operand::LiteralBit32(0)]);
+        let k = self.u(native::RECORD_WINDOWS);
+        let all = self.b.type_array(st, k);
+        let pt = self.b.type_pointer(None, StorageClass::Uniform, all);
+        let var = self.global_var(pt, StorageClass::Uniform);
+        self.b.decorate(var, Decoration::DescriptorSet, [Operand::LiteralBit32(native::HEAP_SET)]);
+        self.b.decorate(var, Decoration::Binding, [Operand::LiteralBit32(native::HEAP_RECORDS)]);
+        self.b.capability(Capability::UniformBufferArrayDynamicIndexing);
+        let sh = self.u((native::RECORD_WINDOW / 4).trailing_zeros());
+        let window = e(self.b.shift_right_logical(u, None, base, sh))?;
+        let m = self.u(native::RECORD_WINDOW / 4 - 1);
+        let at = e(self.b.bitwise_and(u, None, base, m))?;
+        let two = self.u(2);
+        let first = e(self.b.shift_right_logical(u, None, at, two))?;
+        Ok((var, self.b.type_pointer(None, StorageClass::Uniform, u), window, first))
     }
 
     /// Storage buffer `struct { uint data[]; }` variable.
@@ -3075,6 +3135,8 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
         interface: Vec::new(),
         sgpr_data: 0,
         sgpr_ub: None,
+        sgpr_quads: None,
+        sgpr_window: None,
         sgpr_base: None,
         load_offsets: load_offsets(plan),
         res_info: res_info_offset(plan),
@@ -3228,6 +3290,12 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
     tr.sgpr_data = sd;
     if ubo {
         tr.sgpr_ub = Some(tr.b.type_pointer(None, StorageClass::Uniform, tr.t.u32));
+    } else if spec.sgpr_ubo == 4 || (spec.sgpr_ubo == 5 && spec.batched) {
+        tr.buffer_binding.insert(sd, bnd);
+        let v = tr.vec_view(sd, 4).ok_or("no view of the SGPR data")?;
+        tr.b.decorate(v, Decoration::NonWritable, []);
+        let pt = tr.b.type_pointer(None, StorageClass::StorageBuffer, tr.t.v4u);
+        tr.sgpr_quads = Some((v, pt, None));
     }
     if code.iter().any(|i| i.enc == Enc::Ds && i.ds_gds()) {
         let v = tr.sb_var();
@@ -3574,6 +3642,16 @@ pub(crate) fn translate_mode(code: &[Inst], plan: &Plan, spec: &Spec, native: Op
         let z = tr.u(0);
         let p = e(tr.b.access_chain(pu, None, var, [z]))?;
         tr.sgpr_base = Some(e(tr.b.load(tr.t.u32, None, p, None, []))?);
+    }
+    if spec.sgpr_ubo >= 5 && !spec.batched && tr.native.is_some() && sgpr_dwords <= SGPR_UBO_MAX_DWORDS {
+        if let Some(base) = tr.sgpr_base {
+            tr.sgpr_window = Some(tr.sgpr_windows(base)?);
+        }
+    }
+    if let (Some((v, pt, _)), Some(base)) = (tr.sgpr_quads, tr.sgpr_base) {
+        let two = tr.u(2);
+        let first = e(tr.b.shift_right_logical(tr.t.u32, None, base, two))?;
+        tr.sgpr_quads = Some((v, pt, Some(first)));
     }
     // Initial state: all registers defined (zero), this lane active.
     let f = tr.bool_c(false);
