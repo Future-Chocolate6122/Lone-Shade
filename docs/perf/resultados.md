@@ -2889,3 +2889,34 @@ Paseo por 1-1 con FG, dos parejas: tapado 42,9 / 35,8 fps (fotogramas a 60 fps 7
 - El contador fiable es `GPU Process Memory\Local Usage`. `Dedicated Usage` cuenta varias veces lo compartido (1.037 MiB con 568 en uso): el
   número «of other programs'» del registro sale de él y exagera. Escritorio vacío: ~570 MiB.
 - El launcher lo hace con un interruptor (`launcher-core/src/windows.rs`, `minimize_others` en `launch.txt`).
+
+## Menos VRAM sin tocar las texturas (2026-12-24)
+
+De qué son los ~6.400 MiB del proceso en 1-1 con FG a 2560x1440 (`DS_NATIVE_MEM_REPORT=2`, `DS_NATIVE_IMAGE_CENSUS=1`, -090116):
+
+| | MiB |
+| --- | --- |
+| Texturas del juego (reducidas) | ~1.240 |
+| Imágenes que escribe la GPU | ~1.015 (atlas de sombras 1024x1024x80 D32 320, sondas de luz 180 + 101, 4K 64 + 2 x 32) |
+| Hoja de la interfaz 4096x4096x5 sin comprimir | 320 |
+| Copia de la memoria del juego (mirror) | 1.100-1.250 en 1.660 de bloques: 410-480 de huecos durante minutos tras cargar |
+| Huecos de los slabs de imágenes | 250-370 |
+| Imagen final, 5 huecos en 4K, con sus 5 sin interfaz y 5 de transparencia | 400 |
+| DLSS y FG de NVIDIA | ~700 (guía de NVIDIA: FG 489 a 1440p; DLSS ~144) |
+| Pipelines / interno del driver | 243 / 266-522 (salta de 256 en 256 al cargar) |
+
+- **Imagen final al tamaño de la ventana** (`present::slot_size`, `DS_NATIVE_SLOT_FIT=0` la deja en 4K): pico 6.454 / 6.404 frente a 6.657 /
+  6.600 MiB; 49,3 / 48,5 frente a 47,3 / 47,9 fps. Es el mismo escalado de antes, hecho al guardar y no al mostrar. Con el FG de AMD sigue en 4K.
+- **Huecos del mirror** (`mirror_squeeze`, `DS_NATIVE_MIRROR_SQUEEZE=0` lo quita): con la VRAM sobre el 90 % del límite, 128 páginas (8 MiB) del
+  bloque más vacío cada 15 fotogramas.
+
+Los dos juntos, con 1.300 MiB ocupados por `vram-ballast.py`:
+
+| | fps medios | Peor ventana | GPU máxima |
+| --- | --- | --- | --- |
+| Con los dos | 46,3 / 44,4 | 34,9 / 35,6 | 22,1 / 21,3 ms |
+| Sin ellos | 36,6 / 40,6 | 23,4 / 27,9 | 33,6 / 31,9 ms |
+
+Siguiente, sin medir: hoja de la interfaz en BC7 (-240 MiB), sombras en D16 (-160, riesgo de defectos), huecos de los slabs de imágenes.
+
+Comprobado: seis cambios de ventana en partida (-095128) y FG de AMD con dos (-095401), sin errores; imagen equivalente (nitidez 4,08 / 4,01).

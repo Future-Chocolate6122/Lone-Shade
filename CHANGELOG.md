@@ -14,6 +14,9 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 - **Dar prioridad al juego**, in Ajustes, minimizes the other programs' windows while the game runs and puts them back
   after it. A program that keeps drawing holds its video memory even behind the game; minimized, Windows takes it
   for the game. Off until turned on.
+- About 200 MB less video memory below 4K: the finished pictures are kept at the window's size, not at 3840x2160.
+- The free space a level's load leaves in the game's memory copy is given back within seconds when video memory is
+  short. Together they end the falls in frame rate of 8 GB cards in the tests with other programs' memory held.
 
 ## 0.4.1
 

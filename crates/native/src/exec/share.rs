@@ -324,10 +324,11 @@ impl Exec {
         self.share.as_ref().map(|s| (s.width, s.height, s.format))
     }
 
-    /// Copies level 0 of `src` (the share's size and format) into slot `slot` after the work
+    /// Copies level 0 of `src` (the share's format; a local share's slots may be smaller, the
+    /// picture then blitted to their size) into slot `slot` after the work
     /// recorded so far, releases the slot to the external family and submits: the timeline
     /// value that tells the copy done (`done`). `fg`: frame generation's inputs of the same
-    /// picture (the HUD-less picture, the UI alpha: images of the share's size in GENERAL),
+    /// picture (the HUD-less picture, the UI alpha: images of `src`'s size in GENERAL),
     /// copied into the slot's own beside it (`share_open_fg`).
     ///
     /// `fgx`: AMD frame generation's depth and motion vectors of the same picture, from its
@@ -335,7 +336,8 @@ impl Exec {
     pub fn share_copy(&mut self, src: &NImage, slot: usize, fg: Option<(vk::Image, vk::Image)>, fgx: Option<FgxCopy>) -> Result<u64, String> {
         let (dst, released, w, h, local) = {
             let sh = self.share.as_ref().ok_or("no share")?;
-            if (src.desc.width, src.desc.height, src.desc.format) != (sh.width, sh.height, sh.format) {
+            let size = (src.desc.width, src.desc.height) == (sh.width, sh.height) || sh.local && src.desc.width >= sh.width && src.desc.height >= sh.height;
+            if !size || src.desc.format != sh.format {
                 return Err(format!("a {}x{} {:?} picture for {}x{} {:?} slots", src.desc.width, src.desc.height, src.desc.format, sh.width, sh.height, sh.format));
             }
             (*sh.images.get(slot).ok_or("no such slot")?, sh.released[slot], sh.width, sh.height, sh.local)
@@ -356,6 +358,10 @@ impl Exec {
             .dst_queue_family_index(if released { family } else { vk::QUEUE_FAMILY_IGNORED })
             .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
         let copy = vk::ImageCopy { src_subresource: layers, src_offset: vk::Offset3D::default(), dst_subresource: layers, dst_offset: vk::Offset3D::default(), extent: vk::Extent3D { width: w, height: h, depth: 1 } };
+        // (Into this device's own smaller slots: one linear blit, as the presenter would make it.)
+        let (pw, ph) = (src.desc.width, src.desc.height);
+        let corners = |w: u32, h: u32| [vk::Offset3D::default(), vk::Offset3D { x: w as i32, y: h as i32, z: 1 }];
+        let shrink = vk::ImageBlit { src_subresource: layers, src_offsets: corners(pw, ph), dst_subresource: layers, dst_offsets: corners(w, h) };
         // Released to the external family, in GENERAL (the importer acquires it so).
         let release = vk::ImageMemoryBarrier::default()
             .image(dst)
@@ -367,6 +373,13 @@ impl Exec {
             .src_access_mask(vk::AccessFlags::TRANSFER_WRITE);
         unsafe {
             let d = &self.rc;
+            let put = |from: vk::Image, to: vk::Image| {
+                if (pw, ph) == (w, h) {
+                    d.cmd_copy_image(cb, from, vk::ImageLayout::GENERAL, to, vk::ImageLayout::GENERAL, &[copy]);
+                } else {
+                    d.cmd_blit_image(cb, from, vk::ImageLayout::GENERAL, to, vk::ImageLayout::GENERAL, shrink);
+                }
+            };
             if local {
                 // (This device's own presenter reads the slot on its queue of the same family after
                 // a wait on this copy's timeline value: GENERAL throughout, no ownership to pass.
@@ -380,7 +393,7 @@ impl Exec {
                     .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
                     .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
                 d.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &[to]);
-                d.cmd_copy_image(cb, src.image, vk::ImageLayout::GENERAL, dst, vk::ImageLayout::GENERAL, &[copy]);
+                put(src.image, dst);
                 // (Frame generation's inputs into the slot's own, the same way.)
                 if let (Some((hl, ui)), Some(slots)) = (fg, self.share.as_ref().and_then(|s| s.fg.as_ref())) {
                     let old = if slots.written[slot] { vk::ImageLayout::GENERAL } else { vk::ImageLayout::UNDEFINED };
@@ -389,8 +402,8 @@ impl Exec {
                         .map(|&i| vk::ImageMemoryBarrier::default().image(i).subresource_range(range).old_layout(old).new_layout(vk::ImageLayout::GENERAL).src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_access_mask(vk::AccessFlags::TRANSFER_WRITE))
                         .collect();
                     d.cmd_pipeline_barrier(cb, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &to);
-                    d.cmd_copy_image(cb, hl, vk::ImageLayout::GENERAL, slots.hudless[slot], vk::ImageLayout::GENERAL, &[copy]);
-                    d.cmd_copy_image(cb, ui, vk::ImageLayout::GENERAL, slots.ui[slot], vk::ImageLayout::GENERAL, &[copy]);
+                    put(hl, slots.hudless[slot]);
+                    put(ui, slots.ui[slot]);
                 }
                 // (AMD frame generation's depth and motion vectors from their buffers, the frame's
                 // render size at the slots' corner.)

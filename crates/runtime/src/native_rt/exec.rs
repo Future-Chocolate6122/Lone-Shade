@@ -8389,6 +8389,14 @@ fn mirror_compact_on() -> bool {
     *ON.get_or_init(|| std::env::var("DS_NATIVE_MIRROR_COMPACT").ok().as_deref() != Some("0"))
 }
 
+/// The pages of the mirror's emptiest block moved at each of its rounds under video memory's
+/// pressure (every 15 flips, `mirror_rounds`), so that the block's memory goes within seconds
+/// without a long stall. `DS_NATIVE_MIRROR_SQUEEZE=<pages>`; 0: only nearly empty blocks, whole.
+fn mirror_squeeze() -> usize {
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_NATIVE_MIRROR_SQUEEZE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(128))
+}
+
 /// `DS_NATIVE_WS_CENSUS=1` (diagnosis): with each memory line, this process's working set by
 /// part: the guest's span (its shared pages apart), the modules' images, mapped files and the
 /// other private memory, with its largest allocations by resident MiB (`K32QueryWorkingSet`,
@@ -21352,15 +21360,20 @@ impl Run {
                             }
                             // (Under video memory's pressure the emptiest block emptied too, its
                             // pages moved on the GPU, `DS_NATIVE_MIRROR_COMPACT=0` not: while more
-                            // than two blocks' worth of slots is free. Only one of 64 pages or
-                            // fewer (`Exec::mirror_compact`) and every 120 flips at most, each page
-                            // moved a bind the GPU waits for: rounds of ~760 pages until
-                            // 2026-12-16. While video memory is critical two blocks a round,
+                            // than two blocks' worth of slots is free. A few pages of it a round
+                            // (`mirror_squeeze`), each page moved a bind the GPU waits for: rounds of
+                            // ~760 pages until 2026-12-16, then only blocks of 64 pages or fewer,
+                            // which left 410-480 MiB of free slots for minutes after a level's load
+                            // (2026-12-24). While video memory is critical two blocks a round,
                             // however full: the stall is shorter than the frames at the budget.)
-                            let (gap, blocks, most) = if critical { (5, 2, u32::MAX) } else { (120, 1, ::native::gpu::COMPACT_PAGES) };
+                            let (gap, blocks, most, limit) = match mirror_squeeze() {
+                                _ if critical => (5, 2, u32::MAX, usize::MAX),
+                                0 => (120, 1, ::native::gpu::COMPACT_PAGES, usize::MAX),
+                                pages => (1, 1, u32::MAX, pages),
+                            };
                             if mirror_compact_on() && self.flips >= self.stats.last_mirror_compact + gap && VRAM_PRESSURE.load(Ordering::Relaxed) && !VRAM_COMMIT_ONLY.load(Ordering::Relaxed) && self.k.sync().ex.mirror.holes() >= 2 * ::native::gpu::MIRROR_BLOCK {
                                 self.stats.last_mirror_compact = self.flips;
-                                match self.k.sync().ex.mirror_compact(blocks, most) {
+                                match self.k.sync().ex.mirror_compact(blocks, most, limit) {
                                     Ok((n, _)) if n > 0 => self.stats.mirror_compact_rounds += 1,
                                     Ok(_) => {}
                                     Err(e) => crate::warn!("native exec: the mirror's compaction: {e}"),
@@ -23009,7 +23022,8 @@ impl Lister {
                 // (Native on its own: its own presenter, NATIVE-DESIGN.md 7o. Without one the
                 // window shows nothing: the host form's pictures need main's presenter.)
                 let (w, h, f) = self.img.display_image(a).map(|i| (i.desc.width, i.desc.height, i.desc.format)).unwrap_or_default();
-                match self.own_open(w, h, f) {
+                let (sw, sh) = super::present::slot_size((w, h));
+                match self.own_open(sw, sh, f) {
                     Ok(()) => self.share_form = 1,
                     Err(e) => {
                         crate::error!("native present: no presenter of its own ({e}): the window shows nothing");
@@ -23070,8 +23084,11 @@ impl Lister {
             let _ = self.ex.wait_idle();
         }
         let Some(img) = self.img.display_image(a) else { return };
-        // (Native on its own: the pictures' size or format changed, the slots made again.)
-        let want = (img.desc.width, img.desc.height, img.desc.format);
+        // (Native on its own: the pictures' size or format changed, or the window's, the slots made
+        // again.)
+        let pic = (img.desc.width, img.desc.height);
+        let (kw, kh) = if super::own() { super::present::slot_size(pic) } else { pic };
+        let want = (kw, kh, img.desc.format);
         if super::own() && self.ex.share_desc() != Some(want) {
             crate::info!("native present: the pictures now {}x{} {:?}: the slots made again", want.0, want.1, want.2);
             super::present::own_retire();
@@ -23086,7 +23103,7 @@ impl Lister {
             }
         }
         // (Frame generation's inputs of this picture: copied beside it.)
-        let fg = if super::own() { self.fg_inputs_for(a) } else { None };
+        let fg = if super::own() { self.fg_inputs_for(a, pic) } else { None };
         let fgx = if super::own() { self.fgx_inputs_for(flip) } else { None };
         let Some(img) = self.img.display_image(a) else { return };
         match self.ex.share_copy(img, slot, fg, fgx) {
@@ -25186,10 +25203,10 @@ impl Lister {
     /// Frame generation's inputs of display buffer `a`'s picture (drawn with it, `fg_hudless`):
     /// their images, for its copy into its slot beside it. The slots beside the pictures' are
     /// opened, and given to the presenter, at the first.
-    fn fg_inputs_for(&mut self, a: u64) -> Option<(ash::vk::Image, ash::vk::Image)> {
+    fn fg_inputs_for(&mut self, a: u64, pic: (u32, u32)) -> Option<(ash::vk::Image, ash::vk::Image)> {
         let (hl, ui, size, hl_format, ui_format) = super::upscale::fg_in_take(a)?;
-        if self.ex.share_desc() != Some((size.0, size.1, hl_format)) {
-            super::framegen::inputs_note(format!("frame generation's inputs at {}x{} {hl_format:?} for pictures of {:?}: not copied", size.0, size.1, self.ex.share_desc()));
+        if size != pic || self.ex.share_desc().map(|d| d.2) != Some(hl_format) {
+            super::framegen::inputs_note(format!("frame generation's inputs at {}x{} {hl_format:?} for pictures of {pic:?} in slots of {:?}: not copied", size.0, size.1, self.ex.share_desc()));
             return None;
         }
         match self.ex.share_fg_ui_format() {

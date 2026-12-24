@@ -1755,6 +1755,51 @@ pub fn own_why_not(gpu: &::native::gpu::Gpu) -> String {
     why.join(", ")
 }
 
+/// The size to keep a `pic`ture at for a `win`dow: the part of the window it fills, where that is
+/// smaller and one blit brings it there (`own_chain` halves it first beyond 2:1), else its own.
+fn kept_size(pic: (u32, u32), win: (u32, u32)) -> (u32, u32) {
+    if win.0 < 64 || win.1 < 64 {
+        return pic;
+    }
+    let (_, _, w, h) = crate::gpu::vk::present::fit(pic.0, pic.1, win.0, win.1);
+    if w <= pic.0 && h <= pic.1 && pic.0 <= 2 * w && pic.1 <= 2 * h { (w, h) } else { pic }
+}
+
+/// Flips a new window size must last before the slots are made again for it (a window being
+/// dragged changes at each).
+const KEPT_AFTER: u32 = 30;
+
+/// The size of the slots for the executor's `pic`tures: the window's, no larger than it shows
+/// (`kept_size`). The title draws its picture at 3840x2160 for every window: five of them, and with
+/// frame generation as many without the HUD and of its alpha, held 400 MiB for a 2560x1440 one
+/// (2026-12-24). Whole with FSR's frame generation, whose depth and motion vectors take the slots'
+/// size. `DS_NATIVE_SLOT_FIT=0`: always whole.
+pub fn slot_size(pic: (u32, u32)) -> (u32, u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("DS_NATIVE_SLOT_FIT").map_or(true, |v| v.trim() != "0"));
+    // (The window size in use, and the one seen since with how many flips.)
+    static WIN: parking_lot::Mutex<((u32, u32), (u32, u32), u32)> = parking_lot::Mutex::new(((0, 0), (0, 0), 0));
+    if !*ON || super::fsrfg::on() {
+        return pic;
+    }
+    let now = (crate::gpu::vk::window::CLIENT_W.load(Relaxed), crate::gpu::vk::window::CLIENT_H.load(Relaxed));
+    let mut g = WIN.lock();
+    let (used, seen, n) = &mut *g;
+    if now == *used {
+        *n = 0;
+    } else if *used == (0, 0) {
+        *used = now;
+    } else if now == *seen {
+        *n += 1;
+        if *n >= KEPT_AFTER {
+            (*used, *n) = (now, 0);
+        }
+    } else {
+        (*seen, *n) = (now, 1);
+    }
+    kept_size(pic, *used)
+}
+
 /// The own presenter on the executor's device (`gpu`, its timeline `timeline`) for the pictures
 /// in `slots` (`width`x`height` `format`, numbered from `from_n`): made at the first picture; when
 /// the pictures' size or format changes, given the new slots (after `own_retire`).
@@ -3143,4 +3188,18 @@ fn own_show(p: Picture, hdr: bool) -> Option<Picture> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_size;
+
+    #[test]
+    fn pictures_are_kept_no_larger_than_the_window_shows_them() {
+        let k = |w, h| kept_size((3840, 2160), (w, h));
+        assert_eq!([k(2560, 1440), k(1920, 1080), k(3440, 1440), k(2560, 1600)], [(2560, 1440), (1920, 1080), (2560, 1440), (2560, 1440)]);
+        // Halved first by the presenter, as large as the window or larger, and minimized: whole.
+        assert_eq!([k(1280, 720), k(3840, 2160), k(5120, 2880), k(0, 0)], [(3840, 2160); 4]);
+        assert_eq!(kept_size((1920, 1080), (2560, 1440)), (1920, 1080));
+    }
 }

@@ -47,6 +47,8 @@ pub(crate) trait Cmds {
     unsafe fn cmd_copy_buffer_to_image(&self, cb: vk::CommandBuffer, buf: vk::Buffer, img: vk::Image, layout: vk::ImageLayout, regions: &[vk::BufferImageCopy]);
     unsafe fn cmd_copy_image_to_buffer(&self, cb: vk::CommandBuffer, img: vk::Image, layout: vk::ImageLayout, buf: vk::Buffer, regions: &[vk::BufferImageCopy]);
     unsafe fn cmd_copy_image(&self, cb: vk::CommandBuffer, src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, regions: &[vk::ImageCopy]);
+    /// (A linear one.)
+    unsafe fn cmd_blit_image(&self, cb: vk::CommandBuffer, src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, region: vk::ImageBlit);
     unsafe fn cmd_clear_color_image(&self, cb: vk::CommandBuffer, img: vk::Image, layout: vk::ImageLayout, color: &vk::ClearColorValue, ranges: &[vk::ImageSubresourceRange]);
     unsafe fn cmd_clear_depth_stencil_image(&self, cb: vk::CommandBuffer, img: vk::Image, layout: vk::ImageLayout, value: &vk::ClearDepthStencilValue, ranges: &[vk::ImageSubresourceRange]);
     unsafe fn cmd_write_timestamp(&self, cb: vk::CommandBuffer, stage: vk::PipelineStageFlags, pool: vk::QueryPool, query: u32);
@@ -89,6 +91,9 @@ impl Cmds for ash::Device {
     }
     unsafe fn cmd_copy_image(&self, cb: vk::CommandBuffer, src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, regions: &[vk::ImageCopy]) {
         ash::Device::cmd_copy_image(self, cb, src, sl, dst, dl, regions)
+    }
+    unsafe fn cmd_blit_image(&self, cb: vk::CommandBuffer, src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, region: vk::ImageBlit) {
+        ash::Device::cmd_blit_image(self, cb, src, sl, dst, dl, &[region], vk::Filter::LINEAR)
     }
     unsafe fn cmd_clear_color_image(&self, cb: vk::CommandBuffer, img: vk::Image, layout: vk::ImageLayout, color: &vk::ClearColorValue, ranges: &[vk::ImageSubresourceRange]) {
         ash::Device::cmd_clear_color_image(self, cb, img, layout, color, ranges)
@@ -144,6 +149,7 @@ enum DCmd {
     BufToImg { buf: vk::Buffer, img: vk::Image, layout: vk::ImageLayout, at: u32, n: u32 },
     ImgToBuf { img: vk::Image, layout: vk::ImageLayout, buf: vk::Buffer, at: u32, n: u32 },
     CopyImage { src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, at: u32, n: u32 },
+    BlitImage { src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, at: u32 },
     ClearColor { img: vk::Image, layout: vk::ImageLayout, color: vk::ClearColorValue, at: u32, n: u32 },
     ClearDepth { img: vk::Image, layout: vk::ImageLayout, value: vk::ClearDepthStencilValue, at: u32, n: u32 },
     Timestamp { stage: vk::PipelineStageFlags, pool: vk::QueryPool, query: u32 },
@@ -186,6 +192,7 @@ pub(crate) struct DList {
     words: Vec<u32>,
     bimgs: Vec<vk::BufferImageCopy>,
     icopies: Vec<vk::ImageCopy>,
+    blits: Vec<vk::ImageBlit>,
     ranges: Vec<vk::ImageSubresourceRange>,
     /// The hooks' work, each taken when the list is replayed.
     hooks: Vec<std::sync::Mutex<Option<Hook>>>,
@@ -242,6 +249,7 @@ impl DList {
                 DCmd::BufToImg { buf, img, layout, at, n } => d.cmd_copy_buffer_to_image(cb, buf, img, layout, sl(&self.bimgs, (at, n))),
                 DCmd::ImgToBuf { img, layout, buf, at, n } => d.cmd_copy_image_to_buffer(cb, img, layout, buf, sl(&self.bimgs, (at, n))),
                 DCmd::CopyImage { src, sl: sly, dst, dl, at, n } => d.cmd_copy_image(cb, src, sly, dst, dl, sl(&self.icopies, (at, n))),
+                DCmd::BlitImage { src, sl: sly, dst, dl, at } => Cmds::cmd_blit_image(d, cb, src, sly, dst, dl, self.blits[at as usize]),
                 DCmd::ClearColor { img, layout, color, at, n } => d.cmd_clear_color_image(cb, img, layout, &color, sl(&self.ranges, (at, n))),
                 DCmd::ClearDepth { img, layout, value, at, n } => d.cmd_clear_depth_stencil_image(cb, img, layout, &value, sl(&self.ranges, (at, n))),
                 DCmd::Timestamp { stage, pool, query } => d.cmd_write_timestamp(cb, stage, pool, query),
@@ -477,6 +485,15 @@ impl Cmds for Recorder {
         self.push(|l| {
             let (at, n) = span(&mut l.icopies, regions);
             DCmd::CopyImage { src, sl, dst, dl, at, n }
+        });
+    }
+    unsafe fn cmd_blit_image(&self, cb: vk::CommandBuffer, src: vk::Image, sl: vk::ImageLayout, dst: vk::Image, dl: vk::ImageLayout, region: vk::ImageBlit) {
+        if !is_deferred(cb) {
+            return Cmds::cmd_blit_image(&self.device, cb, src, sl, dst, dl, region);
+        }
+        self.push(|l| {
+            let (at, _) = span(&mut l.blits, &[region]);
+            DCmd::BlitImage { src, sl, dst, dl, at }
         });
     }
     unsafe fn cmd_clear_color_image(&self, cb: vk::CommandBuffer, img: vk::Image, layout: vk::ImageLayout, color: &vk::ClearColorValue, ranges: &[vk::ImageSubresourceRange]) {

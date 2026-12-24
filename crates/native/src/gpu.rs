@@ -1163,11 +1163,13 @@ impl Mirror {
     /// Moves for the pages of blocks `from` (`compact_blocks`) into the other blocks' free slots,
     /// the block filled last first, then the fullest: each new slot taken now (out of its block's
     /// free list, counted live there), so nothing else takes it; fewer when those run out. The
-    /// pages stay bound where they are until `commit_moves`, after the GPU's copies (`copies`).
-    pub fn plan_moves(&mut self, from: &[u32]) -> Vec<PageMove> {
+    /// pages stay bound where they are until `commit_moves`, after the GPU's copies (`copies`). At
+    /// most `limit` of them: the rest of a block at later rounds, which find it the emptiest still.
+    pub fn plan_moves(&mut self, from: &[u32], limit: usize) -> Vec<PageMove> {
         let mut moves = Vec::new();
         let mut pages: Vec<(u64, (u32, u64))> = self.slot.iter().filter(|(_, s)| from.contains(&s.0)).map(|(&p, &s)| (p, s)).collect();
         pages.sort_unstable();
+        pages.truncate(limit);
         for (page, at) in pages {
             if self.block_bufs.get(at.0 as usize).is_none_or(|b| *b == vk::Buffer::null()) {
                 continue;
