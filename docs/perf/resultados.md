@@ -2868,11 +2868,24 @@ nuestros en la tarjeta cuando pedimos 6.200-6.400: 500-600 MiB están en la RAM.
 - El arreglo del sonido no cuesta fps con FG: 48,2 / 48,2 con él y 47,9 / 48,4 sin él (`DS_JOB_NAP_SOUND=0`), y sin él 659-1.612 cortes por minuto.
 - El registro lleva cada 10 s la línea `the card:`: frecuencias, PCIe, vatios y nuestra memoria en la tarjeta y en la RAM.
 
-### Qué ocupa la memoria de los demás programas (2026-12-24)
+### Cuánto quitan los demás programas y cómo evitarlo (2026-12-24)
 
-- Escritorio vacío: ~570 MiB en la tarjeta (dwm ~200, la app de Claude 80-115, el Explorador ~45, ~120 del driver).
-- Firefox con dos o tres páginas normales: 215 MiB; con una página pesada a propósito, 1.660.
-- Minimizar o congelar un programa no devuelve nada (1.658 MiB antes y después); cerrarlo, todo.
+`local-data/vram-pulso.py 6800` hace de juego: pide 6.800 MiB y los usa cada 50 ms. Firefox con una página que dibuja sin parar:
+
+| Firefox | Retiene | Pasada |
+| --- | --- | --- |
+| A la vista | 757 MiB | 193 ms |
+| Tapado por una ventana a pantalla completa | 757 MiB | 188 ms |
+| Minimizado | 40 MiB | 17-27 ms |
+| Página quieta, a la vista | 30 MiB | 17 ms |
+| Cerrado | 0 | 17 ms |
+
+Paseo por 1-1 con FG, dos parejas: tapado 42,9 / 35,8 fps (fotogramas a 60 fps 7,6 / 2,0 %; peor ventana 33,9 / 21,3); minimizado
+47,9 / 48,1 (23,2 / 30,9 %; 39,2 / 38,1). Sin Firefox, 48,2. Parte de la diferencia puede ser la GPU que gasta la página, no solo su memoria.
+
+- Solo retienen memoria los programas que dibujan. A los quietos se la quita Windows en cuanto el juego la pide.
+- Minimizar no libera nada mientras nadie pide memoria (822 MiB minimizado): hay que medirlo con presión.
+- `IDXGIAdapter3::SetVideoMemoryReservation` da E_INVALIDARG con 3.600 y 5.000 MiB: no sirve aquí.
 - El contador fiable es `GPU Process Memory\Local Usage`. `Dedicated Usage` cuenta varias veces lo compartido (1.037 MiB con 568 en uso): el
-  número «of other programs'» del registro sale de él y exagera.
-- El launcher cierra los programas marcados (Restart Manager, sin forzar) y los reabre al salir. Sin medir aún los fps que da en una partida.
+  número «of other programs'» del registro sale de él y exagera. Escritorio vacío: ~570 MiB.
+- El launcher lo hace con un interruptor (`launcher-core/src/windows.rs`, `minimize_others` en `launch.txt`).

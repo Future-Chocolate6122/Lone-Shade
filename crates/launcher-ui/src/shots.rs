@@ -5,7 +5,7 @@ use crate::CLIENT;
 use crate::pages::{Page, Place};
 use crate::texts;
 use crate::options;
-use crate::view::{Dialog, Game, Gpu, List, Program, Shaders, View};
+use crate::view::{Dialog, Game, Gpu, List, Shaders, View};
 use eframe::egui::{self, ViewportCommand};
 use launcher_core::settings::AntiAliasing::{Dlss, Fsr, Off, Taa, Xess};
 use launcher_core::settings::FrameGeneration;
@@ -35,6 +35,7 @@ fn ready() -> View {
         frame_generation_missing: false,
         full_textures: false,
         skip_intro: true,
+        minimize_others: true,
         settings: options::SETTINGS.iter().map(|s| s.default).collect(),
         monitor: List { names: vec![texts::PRIMARY.into(), "MAG 274Q X24".into()], chosen: 0 },
         resolution: List { names: std::iter::once(texts::DESKTOP.to_string()).chain((0..24).map(|i| format!("{} x {}", 2560 - 64 * i, 1440 - 36 * i))).collect(), chosen: 0 },
@@ -42,18 +43,11 @@ fn ready() -> View {
         sound: List { names: vec![texts::SYSTEM_DEFAULT.into(), "Auriculares (Sound Blaster Z)".into()], chosen: 0 },
         more_frames: true,
         full_recommended: false,
-        close_programs: false,
-        programs: Some(Vec::new()),
-        closing_programs: false,
         running: false,
         download: None,
         note: None,
         dialog: None,
     }
-}
-
-fn programs() -> Vec<Program> {
-    [("Firefox", Some(655), true), ("Discord", Some(212), true), ("Steam", Some(97), false), ("Spotify", None, true)].map(|(n, mib, chosen)| Program { name: n.into(), mib, chosen }).into()
 }
 
 impl Shots {
@@ -82,7 +76,6 @@ impl Shots {
             ("11-jugar-150", 1.5, ready(), play),
             ("12-graficos-150", 1.5, ready(), advanced),
             ("16-ajustes", 1.0, ready(), settings.clone()),
-            ("18-programas", 1.0, View { close_programs: true, programs: Some(programs()), ..ready() }, settings.clone()),
             ("17-ajustes-en-juego", 1.0, View { skip_intro: false, running: true, ..ready() }, settings),
         ];
         Shots { dir, list, at: 0, frames: 0, since: std::time::Instant::now() }

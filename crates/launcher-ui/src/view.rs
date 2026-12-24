@@ -42,15 +42,6 @@ pub struct List {
     pub chosen: usize,
 }
 
-/// A program that holds video memory, or one chosen earlier that is not open now.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Program {
-    pub name: String,
-    /// What it holds now, in MiB (none: not open).
-    pub mib: Option<u64>,
-    pub chosen: bool,
-}
-
 #[derive(Clone, Debug)]
 pub struct View {
     /// The game's folder or archive, for its line.
@@ -80,13 +71,9 @@ pub struct View {
     pub more_frames: bool,
     /// The logos and the opening movie are skipped when the game starts.
     pub skip_intro: bool,
+    /// The other programs' windows are minimized while the game runs.
+    pub minimize_others: bool,
     pub full_recommended: bool,
-    /// The chosen programs are closed while the game runs.
-    pub close_programs: bool,
-    /// None: being read.
-    pub programs: Option<Vec<Program>>,
-    /// They are closing now, and the game opens after them.
-    pub closing_programs: bool,
     /// The game runs: it owns its settings file, and Play waits.
     pub running: bool,
     /// NVIDIA's files being downloaded: the part done.
@@ -99,7 +86,7 @@ pub struct View {
 impl View {
     /// Whether the folder and the settings can change now.
     pub fn idle(&self) -> bool {
-        !self.running && !self.closing_programs && self.download.is_none() && !matches!(self.shaders, Shaders::Preparing { .. })
+        !self.running && self.download.is_none() && !matches!(self.shaders, Shaders::Preparing { .. })
     }
 
     /// Whether Play does something now.
@@ -131,9 +118,7 @@ pub enum Action {
     FrameGeneration(FrameGeneration),
     FullTextures(bool),
     SkipIntro(bool),
-    ClosePrograms(bool),
-    /// A program of `View::programs` by its place: closed with the others, or not.
-    CloseProgram(usize),
+    MinimizeOthers(bool),
     /// A setting of `options::SETTINGS` by its place, and its value.
     Set(usize, u32),
     Preset(usize),

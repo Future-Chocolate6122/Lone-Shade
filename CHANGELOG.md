@@ -11,8 +11,9 @@ The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regali
 - With video memory about to run out, the game gives back what it holds unused much faster.
 - The log has the card's clocks, its PCIe link and how much of the game's memory Windows keeps in the card.
 - The game's window is black until its first picture; a white 1280x720 rectangle stood in the middle of it for some 15 s.
-- Ajustes can close other programs while the game runs, to leave it their video memory, and opens them again after
-  it. Off until turned on, and only the programs marked in its list; one that refuses to close stays open.
+- **Dar prioridad al juego**, in Ajustes, minimizes the other programs' windows while the game runs and puts them back
+  after it. A program that keeps drawing holds its video memory even behind the game; minimized, Windows takes it
+  for the game. Off until turned on.
 
 ## 0.4.1
 

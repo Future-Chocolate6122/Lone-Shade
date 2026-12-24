@@ -239,28 +239,6 @@ fn locked(ui: &mut Ui, v: &View) {
     }
 }
 
-/// The programs to close, each with a switch and what it holds.
-fn programs(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
-    let all = match &v.programs {
-        None => return drop(ui.label(RichText::new(texts::PROGRAMS_READING).font(text(14.0)).color(TEXT_2))),
-        Some(p) if p.is_empty() => return drop(ui.label(RichText::new(texts::PROGRAMS_NONE).font(text(14.0)).color(TEXT_2))),
-        Some(p) => p,
-    };
-    for (i, p) in all.iter().enumerate() {
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), Layout::right_to_left(Align::Center), |ui| {
-            let held = p.mib.map_or(texts::PROGRAM_NOT_OPEN.to_string(), |m| format!("{m} MB"));
-            ui.label(RichText::new(held).font(text(14.0)).color(TEXT_2));
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.push_id(i, |ui| {
-                    if widgets::switch(ui, p.chosen, &p.name).clicked() {
-                        acts.push(Action::CloseProgram(i));
-                    }
-                });
-            });
-        });
-    }
-}
-
 fn settings_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
     locked(ui, v);
     widgets::card(ui, texts::START, |ui| {
@@ -273,18 +251,14 @@ fn settings_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
         ui.label(RichText::new(texts::SKIP_INTRO_HINT).font(text(14.0)).color(TEXT_2));
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::PROGRAMS, |ui| {
+    widgets::card(ui, texts::MEMORY, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
-            if widgets::switch(ui, v.close_programs, texts::CLOSE_PROGRAMS).clicked() {
-                acts.push(Action::ClosePrograms(!v.close_programs));
+            if widgets::switch(ui, v.minimize_others, texts::MINIMIZE_OTHERS).clicked() {
+                acts.push(Action::MinimizeOthers(!v.minimize_others));
             }
         });
         ui.add_space(2.0);
-        ui.label(RichText::new(texts::CLOSE_PROGRAMS_HINT).font(text(14.0)).color(TEXT_2));
-        if v.close_programs {
-            ui.add_space(6.0);
-            ui.add_enabled_ui(v.idle(), |ui| programs(ui, v, acts));
-        }
+        ui.label(RichText::new(texts::MINIMIZE_OTHERS_HINT).font(text(14.0)).color(TEXT_2));
     });
     ui.add_space(8.0);
     widgets::card(ui, texts::INTERFACE, |ui| {
