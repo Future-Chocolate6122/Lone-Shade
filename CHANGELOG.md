@@ -2,6 +2,15 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
+## Unreleased
+
+- Every PC setting is in the launcher, in Gráficos and Ajustes, and no longer in the game's menu: changing the
+  picture's size during play could halve the frame rate for 15-20 s. SETTINGS > PC keeps the mouse and the key
+  and controller bindings.
+- Shift+F10 saves the next 60 frames again, at the window's size. It had saved nothing since the native renderer.
+- With video memory about to run out, the game gives back what it holds unused much faster.
+- The log has the card's clocks, its PCIe link and how much of the game's memory Windows keeps in the card.
+
 ## 0.4.1
 
 - The sound no longer breaks up. In 0.4.0 the game's threads that mix it could wake too late.

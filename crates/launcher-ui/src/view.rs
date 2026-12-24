@@ -36,6 +36,12 @@ pub enum Shaders {
     Preparing { part: f32, minutes: Option<u64>, stopping: bool },
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct List {
+    pub names: Vec<String>,
+    pub chosen: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct View {
     /// The game's folder or archive, for its line.
@@ -54,6 +60,15 @@ pub struct View {
     /// NVIDIA's is chosen and its files are still to be fetched.
     pub frame_generation_missing: bool,
     pub full_textures: bool,
+    /// The settings of `options::SETTINGS`, in its order.
+    pub settings: Vec<u32>,
+    /// The lists of this PC's devices: names, and the one chosen.
+    pub monitor: List,
+    pub resolution: List,
+    pub refresh: List,
+    pub sound: List,
+    /// The card generates more than one frame for each of the game's (RTX 50).
+    pub more_frames: bool,
     /// The logos and the opening movie are skipped when the game starts.
     pub skip_intro: bool,
     pub full_recommended: bool,
@@ -101,6 +116,13 @@ pub enum Action {
     FrameGeneration(FrameGeneration),
     FullTextures(bool),
     SkipIntro(bool),
+    /// A setting of `options::SETTINGS` by its place, and its value.
+    Set(usize, u32),
+    Preset(usize),
+    Monitor(usize),
+    Resolution(usize),
+    Refresh(usize),
+    Sound(usize),
     OpenLogs,
     /// The open dialog's answer.
     Answer(bool),

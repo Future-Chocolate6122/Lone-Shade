@@ -1023,11 +1023,18 @@ pub struct Burst {
     pub half: bool,
 }
 
-/// Shift+F10 (the window): the next 60 presented frames saved at half size as `f10_<time>_NNN.png` in
-/// the run directory, to show a glitch as it happens.
+/// Shift+F10 (the window): the next 60 presented frames saved as `f10_<time>_NNN.png` in the run
+/// directory, to show a glitch as it happens. The native renderer's own burst at the window's size
+/// (until 2026-12-24 the key asked the earlier renderer, which presents nothing beside it: no
+/// picture was saved); the earlier renderer's at half size.
 pub fn burst_hotkey() {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let name = format!("f10_{secs}");
+    if crate::native_rt::own() {
+        crate::info!("Shift+F10: the next 60 frames shown saved as {name}_NNN.png in the run directory");
+        crate::native_rt::present::request_burst(name, 60, 0);
+        return;
+    }
     crate::info!("Shift+F10: the next 60 frames saved at half size as {name}_NNN.png in the run directory");
     *BURST.lock() = Some(Burst { name, left: 60, index: 0, crop: None, half: true });
 }

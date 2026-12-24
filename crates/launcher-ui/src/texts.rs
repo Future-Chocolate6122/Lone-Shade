@@ -63,6 +63,21 @@ pub const DOWNLOAD_THEN_SHADERS: &str = "Después hay que preparar otra vez los 
 
 pub const FG: &str = "Frame Generation";
 pub const FG_HINT: &str = "Muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes.";
+pub const SCREEN: &str = "Pantalla";
+pub const MONITOR: &str = "Monitor";
+pub const PRIMARY: &str = "El principal";
+pub const RESOLUTION: &str = "Resolución de la pantalla";
+pub const RESOLUTION_HINT: &str = "Solo en pantalla completa.";
+pub const DESKTOP: &str = "La del escritorio";
+pub const REFRESH: &str = "Frecuencia";
+pub const REFRESH_HINT: &str = "Solo en pantalla completa. La automática mantiene el movimiento uniforme.";
+pub const AUTOMATIC: &str = "Automática";
+pub const INTERFACE: &str = "Interfaz";
+pub const SOUND: &str = "Sonido";
+pub const SOUND_DEVICE: &str = "Dispositivo";
+pub const SYSTEM_DEFAULT: &str = "El de Windows";
+pub const GAME_AND_SAVES: &str = "Partidas e idioma";
+
 pub const ADVANCED: &str = "Ajustes avanzados";
 pub const TEXTURES: &str = "Texturas";
 pub const REDUCED: &str = "Reducidas";

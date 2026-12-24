@@ -175,20 +175,23 @@ pub fn dropdown(ui: &mut Ui, name: &str, items: &[&str], chosen: usize) -> Optio
     hand(r);
     let mut clicked = None;
     popup.show(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for (i, item) in items.iter().enumerate() {
-            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-            let on = i == chosen;
-            r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, *item));
-            let p = ui.painter();
-            if on || r.hovered() || r.has_focus() {
-                p.rect_filled(rect, CornerRadius::same(6), if on { ACTIVE.gamma_multiply(0.6) } else { CARD_HOVER });
+        // (A long one, such as a screen's resolutions, scrolls.)
+        egui::ScrollArea::vertical().max_height(8.0 * 36.0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (i, item) in items.iter().enumerate() {
+                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                let on = i == chosen;
+                r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, *item));
+                let p = ui.painter();
+                if on || r.hovered() || r.has_focus() {
+                    p.rect_filled(rect, CornerRadius::same(6), if on { ACTIVE.gamma_multiply(0.6) } else { CARD_HOVER });
+                }
+                p.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, item, text(15.0), if on { TEXT } else { TEXT_2 });
+                if hand(r).clicked() {
+                    clicked = Some(i);
+                }
             }
-            p.text(pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, item, text(15.0), if on { TEXT } else { TEXT_2 });
-            if hand(r).clicked() {
-                clicked = Some(i);
-            }
-        }
+        });
     });
     clicked
 }

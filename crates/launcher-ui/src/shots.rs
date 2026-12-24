@@ -4,7 +4,8 @@
 use crate::CLIENT;
 use crate::pages::{Page, Place};
 use crate::texts;
-use crate::view::{Dialog, Game, Gpu, Shaders, View};
+use crate::options;
+use crate::view::{Dialog, Game, Gpu, List, Shaders, View};
 use eframe::egui::{self, ViewportCommand};
 use launcher_core::settings::AntiAliasing::{Dlss, Fsr, Off, Taa, Xess};
 use launcher_core::settings::FrameGeneration;
@@ -34,6 +35,12 @@ fn ready() -> View {
         frame_generation_missing: false,
         full_textures: false,
         skip_intro: true,
+        settings: options::SETTINGS.iter().map(|s| s.default).collect(),
+        monitor: List { names: vec![texts::PRIMARY.into(), "MAG 274Q X24".into()], chosen: 0 },
+        resolution: List { names: std::iter::once(texts::DESKTOP.to_string()).chain((0..24).map(|i| format!("{} x {}", 2560 - 64 * i, 1440 - 36 * i))).collect(), chosen: 0 },
+        refresh: List { names: vec![texts::AUTOMATIC.into(), "240 Hz".into(), "120 Hz".into(), "60 Hz".into()], chosen: 0 },
+        sound: List { names: vec![texts::SYSTEM_DEFAULT.into(), "Auriculares (Sound Blaster Z)".into()], chosen: 0 },
+        more_frames: true,
         full_recommended: false,
         running: false,
         download: None,

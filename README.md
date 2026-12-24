@@ -46,7 +46,7 @@ Ve a la [última versión](../../releases/latest) y descarga `LoneShade-<versió
 - **Frame Generation:** muestra un fotograma generado entre cada dos del juego. Se ve más fluido, pero el mando no responde antes. Viene activado: el de NVIDIA (DLSS) en las RTX 40 y 50, y el de AMD (FSR) en las demás. Se puede cambiar o desactivar en la lista. Los archivos de NVIDIA se descargan junto con los de DLSS.
 - **Texturas** (en Ajustes avanzados): *Reducidas* para tarjetas de 6 a 10 GB y *Completas* para las de 12 GB o más. El launcher marca la recomendada para la tuya.
 
-El resto de opciones está dentro del juego, en **SETTINGS > PC**: resolución, calidad del reescalado, límite de fps, controles y más. El juego se abre en pantalla completa; con Alt+Intro pasa a una ventana.
+Las opciones de PC están en el launcher: resolución, calidad del reescalado, límite de fps, sonido y más. Dentro del juego, en **SETTINGS > PC**, quedan el ratón y las teclas. El juego se abre en pantalla completa; con Alt+Intro pasa a una ventana.
 
 ## Qué cambia respecto a Regaliant 0.2.3
 

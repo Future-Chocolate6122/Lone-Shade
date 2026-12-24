@@ -1,8 +1,9 @@
 //! What the two launchers share: this PC (`sys`), Windows' shell (`shell`), downloads (`net`),
 //! NVIDIA's files (`nvidia`), the game's settings file (`settings`), the game's check of itself
-//! (`check`) and the shaders prepared ahead (`prepare`). No window in it.
+//! (`check`), its screens and sound outputs (`devices`) and the shaders prepared ahead (`prepare`). No window in it.
 
 pub mod check;
+pub mod devices;
 pub mod net;
 pub mod nvidia;
 pub mod prepare;

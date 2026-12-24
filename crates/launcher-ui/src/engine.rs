@@ -1,12 +1,14 @@
 //! The launcher behind its window: the game folder, the settings, the shaders prepared ahead and
 //! the game itself. What takes time runs on threads of its own; `tick` takes their answers.
 
+use crate::options;
 use crate::texts;
-use crate::view::{Action, Dialog, Game, Gpu, Shaders, View};
+use crate::view::{Action, Dialog, Game, Gpu, List, Shaders, View};
 use dsconfig::paths::{CACHE_ENV, Launch, Layout, Paths, game_exe_in};
 use launcher_core::prepare::{Cause, End, Identity, Plan, Preparation, log, outcome, state};
 use launcher_core::nvidia::Want;
 use launcher_core::settings::{AntiAliasing, FrameGeneration};
+use launcher_core::devices::{self, Devices, Screen};
 use launcher_core::{check, net, nvidia, settings, shell, sys};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -162,6 +164,13 @@ pub struct Engine {
     frame_generation: FrameGeneration,
     full_textures: bool,
     skip_intro: bool,
+    /// The settings of `options::SETTINGS`, in its order.
+    settings: Vec<u32>,
+    display: settings::Display,
+    sound: String,
+    /// This PC's screens and sound outputs, once read.
+    devices: Devices,
+    reading_devices: Option<Task<Devices>>,
     picking: Option<Task<Option<PathBuf>>>,
     checking_folder: Option<Task<Checked>>,
     reading_gpu: Option<Task<Result<sys::Gpu, String>>>,
@@ -198,6 +207,11 @@ impl Engine {
             frame_generation: FrameGeneration::Off,
             full_textures: false,
             skip_intro: false,
+            settings: Vec::new(),
+            display: settings::Display::default(),
+            sound: String::new(),
+            devices: Devices::default(),
+            reading_devices: Some(Task::start(&wake, devices::read)),
             picking: None,
             checking_folder: None,
             reading_gpu: Some(Task::start(&wake, sys::gpu)),
@@ -252,6 +266,11 @@ impl Engine {
         self.frame_generation = settings::frame_generation(&f, self.dlss_g_card()).unwrap_or(FrameGeneration::Off);
         self.full_textures = settings::full_textures(&f, self.vram());
         self.skip_intro = settings::skip_intro(&f);
+        // (A value the launcher does not know, or Frame Generation off: the default's row.)
+        let known = |s: &options::Setting| settings::get(&f, s.id).filter(|v| (s.first..s.first + s.values.len() as u32).contains(v)).unwrap_or(s.default);
+        self.settings = options::SETTINGS.iter().map(known).collect();
+        self.display = settings::display(&f);
+        self.sound = settings::sound_device(&f);
     }
 
     fn card(&self) -> Option<&sys::Gpu> {
@@ -423,6 +442,12 @@ impl Engine {
             frame_generation_missing: self.frame_generation_missing(),
             full_textures: self.full_textures,
             skip_intro: self.skip_intro,
+            settings: self.settings.clone(),
+            monitor: self.monitors(),
+            resolution: self.resolutions(),
+            refresh: self.rates(),
+            sound: self.sounds(),
+            more_frames: self.card().is_some_and(|g| g.name.contains("RTX 50")),
             full_recommended: settings::full_textures_recommended(self.vram()),
             running: self.running.is_some(),
             download: self.downloading.as_ref().map(|d| d.done.load(Relaxed) as f32 / d.total.max(1) as f32),
@@ -437,6 +462,9 @@ impl Engine {
             self.gpu = Some(g);
             self.default_anti_aliasing();
             self.read_settings();
+        }
+        if let Some(d) = take(&mut self.reading_devices) {
+            self.devices = d;
         }
         if let Some(n) = take(&mut self.sharing).filter(|&n| n > 0) {
             self.log(&format!("NVIDIA's files: {n} taken from an earlier version's"));
@@ -542,6 +570,26 @@ impl Engine {
                 let r = settings::set_skip_intro(&self.paths.settings_file(), on);
                 self.saved(r);
             }
+            Action::Set(i, value) => self.set(&[(options::SETTINGS[i].id, value)]),
+            Action::Preset(i) => self.set(&options::PRESETS[i].1),
+            Action::Monitor(i) => {
+                let screen = i.checked_sub(1).and_then(|i| self.devices.screens.get(i)).map(|s| s.device.clone()).unwrap_or_default();
+                // (Its own resolutions and rates: the desktop's until chosen.)
+                self.set_display(settings::Display { screen, ..Default::default() });
+            }
+            Action::Resolution(i) => {
+                let resolution = i.checked_sub(1).and_then(|i| self.sizes().get(i).copied());
+                self.set_display(settings::Display { resolution, hz: 0, ..self.display.clone() });
+            }
+            Action::Refresh(i) => {
+                let hz = i.checked_sub(1).and_then(|i| self.hertz().get(i).copied()).unwrap_or(0);
+                self.set_display(settings::Display { hz, ..self.display.clone() });
+            }
+            Action::Sound(i) => {
+                let id = i.checked_sub(1).and_then(|i| self.devices.sound.get(i)).map(|d| d.0.clone()).unwrap_or_default();
+                let r = settings::set_sound_device(&self.paths.settings_file(), &id);
+                self.saved(r);
+            }
             Action::OpenLogs => self.open_logs(),
             Action::OpenLink(url) => shell::open_url(url),
             Action::Dismiss => self.dialog = None,
@@ -551,6 +599,63 @@ impl Engine {
                 }
             }
         }
+    }
+
+    fn set(&mut self, values: &[(&str, u32)]) {
+        let r = settings::set(&self.paths.settings_file(), values);
+        self.saved(r);
+    }
+
+    fn set_display(&mut self, d: settings::Display) {
+        let r = settings::set_display(&self.paths.settings_file(), &d);
+        self.saved(r);
+    }
+
+    /// The screen chosen, else the primary one.
+    fn screen(&self) -> Option<&Screen> {
+        let all = &self.devices.screens;
+        all.iter().find(|s| s.device.eq_ignore_ascii_case(&self.display.screen)).or_else(|| all.iter().find(|s| s.primary)).or(all.first())
+    }
+
+    /// The chosen screen's resolutions, the largest first.
+    fn sizes(&self) -> Vec<(u32, u32)> {
+        let mut v: Vec<(u32, u32)> = self.screen().map(|s| s.modes.iter().map(|m| (m.0, m.1)).collect()).unwrap_or_default();
+        v.sort_unstable_by_key(|&(w, h)| std::cmp::Reverse((w * h, w)));
+        v.dedup();
+        v
+    }
+
+    /// Its rates at the resolution chosen (all of them at the desktop's), the highest first.
+    fn hertz(&self) -> Vec<u32> {
+        let size = self.display.resolution;
+        let mut v: Vec<u32> = self.screen().map(|s| s.modes.iter().filter(|m| size.is_none_or(|r| r == (m.0, m.1))).map(|m| m.2).collect()).unwrap_or_default();
+        v.sort_unstable_by_key(|&hz| std::cmp::Reverse(hz));
+        v.dedup();
+        v
+    }
+
+    fn monitors(&self) -> List {
+        let all = &self.devices.screens;
+        let chosen = all.iter().position(|s| s.device.eq_ignore_ascii_case(&self.display.screen)).map_or(0, |i| i + 1);
+        list(texts::PRIMARY, all.iter().map(|s| s.name.clone()), chosen)
+    }
+
+    fn resolutions(&self) -> List {
+        let all = self.sizes();
+        let chosen = self.display.resolution.and_then(|r| all.iter().position(|&s| s == r)).map_or(0, |i| i + 1);
+        list(texts::DESKTOP, all.iter().map(|(w, h)| format!("{w} x {h}")), chosen)
+    }
+
+    fn rates(&self) -> List {
+        let all = self.hertz();
+        let chosen = all.iter().position(|&hz| hz == self.display.hz).map_or(0, |i| i + 1);
+        list(texts::AUTOMATIC, all.iter().map(|hz| format!("{hz} Hz")), chosen)
+    }
+
+    fn sounds(&self) -> List {
+        let all = &self.devices.sound;
+        let chosen = all.iter().position(|d| d.0 == self.sound).map_or(0, |i| i + 1);
+        list(texts::SYSTEM_DEFAULT, all.iter().map(|d| d.1.clone()), chosen)
     }
 
     fn saved(&mut self, r: std::io::Result<()>) {
@@ -793,6 +898,11 @@ impl Engine {
 /// Whether the card has DLSS: NVIDIA's RTX ones.
 fn dlss_card(g: &sys::Gpu) -> bool {
     g.vendor == sys::VENDOR_NVIDIA && g.name.contains("RTX")
+}
+
+/// A list of devices after its first item, which leaves the choice to Windows.
+fn list(first: &str, others: impl Iterator<Item = String>, chosen: usize) -> List {
+    List { names: std::iter::once(first.to_string()).chain(others).collect(), chosen }
 }
 
 /// Whether the card has DLSS Frame Generation: GeForce RTX 40 and 50.

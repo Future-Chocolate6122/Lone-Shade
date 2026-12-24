@@ -1,10 +1,12 @@
 //! The window's drawing: the side bar, the pages, the bottom bar and the dialogs, from a
 //! `View`; what the player does comes back as `Action`s.
 
+use crate::options::{self, Card};
 use crate::texts;
 use crate::theme::*;
 use crate::view::{Action, Dialog, Game, Gpu, Shaders, View};
 use crate::widgets::{self, Icon, Kind};
+use launcher_core::settings::{AntiAliasing, FrameGeneration};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -193,6 +195,42 @@ fn play_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
     });
 }
 
+/// A setting's row: its name and what it is for, and its list at the right; the one clicked.
+fn row(ui: &mut Ui, label: &str, hint: &str, names: &[&str], chosen: usize) -> Option<usize> {
+    let mut picked = None;
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
+        picked = widgets::dropdown(ui, label, names, chosen).filter(|&i| i != chosen);
+        ui.add_space(12.0);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add_space(if hint.is_empty() { 12.0 } else { 3.0 });
+                ui.label(RichText::new(label).font(text(15.0)).color(TEXT));
+                if !hint.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(hint).font(text(13.0)).color(TEXT_2)).truncate());
+                }
+            });
+        });
+    });
+    picked
+}
+
+/// The rows of a card's settings (`options::SETTINGS`), those `shown` allows.
+fn rows(ui: &mut Ui, v: &View, card: Card, shown: impl Fn(&str) -> bool, acts: &mut Vec<Action>) {
+    for (i, s) in options::SETTINGS.iter().enumerate().filter(|(_, s)| s.card == card && shown(s.id)) {
+        let chosen = v.settings[i].saturating_sub(s.first) as usize;
+        if let Some(n) = row(ui, s.label, s.hint, s.values, chosen) {
+            acts.push(Action::Set(i, s.first + n as u32));
+        }
+    }
+}
+
+/// A row of this PC's devices.
+fn devices(ui: &mut Ui, label: &str, hint: &str, list: &crate::view::List) -> Option<usize> {
+    let names: Vec<&str> = list.names.iter().map(String::as_str).collect();
+    row(ui, label, hint, &names, list.chosen)
+}
+
 /// Why a page's settings cannot change now.
 fn locked(ui: &mut Ui, v: &View) {
     if !v.idle() {
@@ -212,6 +250,23 @@ fn settings_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
         ui.add_space(2.0);
         ui.label(RichText::new(texts::SKIP_INTRO_HINT).font(text(14.0)).color(TEXT_2));
     });
+    ui.add_space(8.0);
+    widgets::card(ui, texts::INTERFACE, |ui| {
+        ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::Interface, |_| true, acts));
+    });
+    ui.add_space(8.0);
+    widgets::card(ui, texts::SOUND, |ui| {
+        ui.add_enabled_ui(v.idle(), |ui| {
+            if let Some(i) = devices(ui, texts::SOUND_DEVICE, "", &v.sound) {
+                acts.push(Action::Sound(i));
+            }
+            rows(ui, v, Card::Sound, |_| true, acts);
+        });
+    });
+    ui.add_space(8.0);
+    widgets::card(ui, texts::GAME_AND_SAVES, |ui| {
+        ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::Game, |_| true, acts));
+    });
 }
 
 fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) {
@@ -229,6 +284,15 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         if v.dlss_missing {
             ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
         }
+        ui.add_space(6.0);
+        // (An upscaler sets the size the game draws at by its mode.)
+        let upscaler = !matches!(v.anti_aliasing, AntiAliasing::Taa | AntiAliasing::Off);
+        let shown = |id: &str| match id {
+            "UpscaleMode" => upscaler,
+            "DlssModel" => v.anti_aliasing == AntiAliasing::Dlss,
+            _ => !upscaler,
+        };
+        ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::Upscaler, shown, acts));
     });
     ui.add_space(8.0);
     widgets::card(ui, "", |ui| {
@@ -249,6 +313,24 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         if v.frame_generation_missing {
             ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
         }
+        if v.more_frames && v.frame_generation == FrameGeneration::Nvidia {
+            ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::FrameGeneration, |_| true, acts));
+        }
+    });
+    ui.add_space(8.0);
+    widgets::card(ui, texts::SCREEN, |ui| {
+        ui.add_enabled_ui(v.idle(), |ui| {
+            for (label, hint, list, act) in [
+                (texts::MONITOR, "", &v.monitor, Action::Monitor as fn(usize) -> Action),
+                (texts::RESOLUTION, texts::RESOLUTION_HINT, &v.resolution, Action::Resolution),
+                (texts::REFRESH, texts::REFRESH_HINT, &v.refresh, Action::Refresh),
+            ] {
+                if let Some(i) = devices(ui, label, hint, list) {
+                    acts.push(act(i));
+                }
+            }
+            rows(ui, v, Card::Screen, |_| true, acts);
+        });
     });
     ui.add_space(8.0);
     widgets::card(ui, "", |ui| {
@@ -257,7 +339,20 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         }
         if at.advanced {
             ui.add_space(8.0);
-            ui.add_enabled_ui(v.idle(), |ui| textures(ui, v, acts));
+            ui.add_enabled_ui(v.idle(), |ui| {
+                textures(ui, v, acts);
+                ui.add_space(8.0);
+                // (Custom: shown where the settings match no preset, not to be chosen.)
+                let at = options::preset(&v.settings);
+                let mut names: Vec<&str> = options::PRESETS.iter().map(|p| p.0).collect();
+                if at.is_none() {
+                    names.push(options::PRESET_CUSTOM);
+                }
+                if let Some(i) = row(ui, options::PRESET, options::PRESET_HINT, &names, at.unwrap_or(names.len() - 1)).filter(|&i| i < options::PRESETS.len()) {
+                    acts.push(Action::Preset(i));
+                }
+                rows(ui, v, Card::Quality, |_| true, acts);
+            });
         }
     });
 }

@@ -136,6 +136,23 @@ pub const RENDER_SCALES: [u32; 9] = [50, 60, 67, 75, 85, 100, 125, 150, 200];
 /// vendors' own: Native AA 1, Quality 1.5, Balanced 1.72, Performance 2, Ultra Performance 3).
 pub const UPSCALE_FACTORS: [u32; 5] = [100, 150, 172, 200, 300];
 
+/// Whether the game's own menu has every PC setting (`DS_PC_MENU=full`, diagnosis). By default the
+/// launcher alone has them (the user, 2026-12-24: a render size changed in play makes the game's
+/// images again, 15-20 s at half the rate on an 8 GB card); the tab keeps the mouse, the bindings
+/// and Save and Quit.
+fn full_menu() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("DS_PC_MENU").ok().as_deref() == Some("full"))
+}
+
+/// The PC tab's rows: `items` with `DS_PC_MENU=full`, else the mouse's.
+fn menu_items() -> Vec<Item> {
+    if full_menu() {
+        return items();
+    }
+    items().into_iter().chain(game_items()).filter(|i| matches!(i.id.as_str(), "MouseSensitivity" | "InvertMouseY")).collect()
+}
+
 /// The PC tab's items, in order (each one works: what it changes is in `apply`). The tab shows
 /// 11 rows (rows past them are reached but never drawn: the four list openers were, 2026-11-13):
 /// these 7, then the openers of the Graphics & Display, Controls, Sound & Saves, Key Bindings
@@ -706,8 +723,8 @@ pub fn tabs() -> Vec<Tab> {
         id: "PCTab",
         scene: "PCSettings",
         label: ("PC_SETTINGS_HEADING", "PC"),
-        tooltip: ("PC_SETTINGS_TOOLTIP_TAB", "Settings of the PC version."),
-        items: items(),
+        tooltip: ("PC_SETTINGS_TOOLTIP_TAB", "Mouse and bindings. The other PC settings are in the launcher."),
+        items: menu_items(),
     }];
     let trophies = trophy_items();
     if !trophies.is_empty() {
@@ -772,8 +789,7 @@ pub fn init(path: std::path::PathBuf, safe: bool) {
             crate::audio::set_output_device(Some(id));
         }
     }
-    let mut defs: Vec<store::Def> = tabs().iter().flat_map(|t| t.items.iter().map(Item::def)).collect();
-    defs.extend(graphics_items().iter().chain(game_items().iter()).map(Item::def));
+    let mut defs: Vec<store::Def> = items().iter().chain(trophy_items().iter()).chain(graphics_items().iter()).chain(game_items().iter()).map(Item::def).collect();
     // (The launcher's: `native_rt::framegen::set_kind`; no row in the menu.)
     defs.push(store::Def { name: "Setting_PC_FrameGenerationKind".into(), kind: store::Kind::Int, default: 0, live: None });
     defs.extend(binding_items().iter().map(Item::def));
@@ -827,7 +843,7 @@ fn setting_name(hash: u32) -> Option<String> {
     if let Some(n) = TITLE.iter().find(|n| setting_hash(n) == hash) {
         return Some(n.to_string());
     }
-    tabs().iter().flat_map(|t| t.items.iter().map(Item::key)).find(|k| setting_hash(k) == hash)
+    items().iter().chain(trophy_items().iter()).map(Item::key).find(|k| setting_hash(k) == hash)
 }
 
 /// Hook at the entry of the title's handler of a changed setting (eboot+0xb4700, an observer
@@ -1517,7 +1533,9 @@ fn start_menu(orig: &[u8]) -> Result<Vec<u8>, String> {
         page.at_mut(&contents_rel).kids = kids;
         if tab.id == "PCTab" {
             let tpl = f.roots[ri].at(&page_path).at(&contents_rel).kids[ti_choice].clone();
-            for (names, items) in [(&GRAPHICS_LIST, graphics_items()), (&GAME_LIST, game_items()), (&KEY_LIST, binding_items()), (&PAD_LIST, pad_binding_items())] {
+            let mut lists = if full_menu() { vec![(&GRAPHICS_LIST, graphics_items()), (&GAME_LIST, game_items())] } else { Vec::new() };
+            lists.extend([(&KEY_LIST, binding_items()), (&PAD_LIST, pad_binding_items())]);
+            for (names, items) in lists {
                 match bindings_browser(&mut f, &tpl, names, &items) {
                     Ok(opener) => page.at_mut(&contents_rel).kids.push(opener),
                     Err(e) => crate::warn!("pc settings: no {} list ({e})", names.screen),
@@ -1658,6 +1676,23 @@ fn text(orig: &[u8]) -> Vec<u8> {
         out.extend_from_slice(format!("{k}:{:X}={v}\n", cgpr::fnv1a(k.as_bytes())).as_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod menu_tests {
+    /// The game's menu keeps the mouse's rows alone, and every setting the launcher writes is
+    /// still one the game reads.
+    #[test]
+    fn the_menu_keeps_the_mouse() {
+        if !super::full_menu() {
+            let ids: Vec<String> = super::menu_items().into_iter().map(|i| i.id).collect();
+            assert_eq!(ids, ["MouseSensitivity", "InvertMouseY"]);
+        }
+        let known: Vec<String> = super::items().into_iter().chain(super::graphics_items()).chain(super::game_items()).map(|i| i.id).collect();
+        for id in ["WindowMode", "UpscaleMode", "RenderScale", "FrameRateLimit", "PerfOverlay", "SaveFolder", "SkipIntro"] {
+            assert!(known.iter().any(|k| k == id), "{id}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ pub fn set(path: &Path, values: &[(&str, u32)]) -> std::io::Result<()> {
     // (A file that is there but cannot be read is left as it is: its settings would be lost.)
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# PC settings (the game's SETTINGS screen, PC tab); written by the port\n".into(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# PC settings, written by the launcher and the game\n".into(),
         Err(e) => return Err(e),
     };
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -158,6 +158,56 @@ pub fn frame_generation_offered(upscalers: &Path, dlss_card: bool) -> Vec<FrameG
     v
 }
 
+/// The screen the game shows on and its mode in fullscreen, as display.txt beside the settings
+/// keeps them (`crate::display` in the runtime): the primary screen, the desktop's resolution and
+/// the automatic rate where nothing was chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Display {
+    /// Windows' name of it; empty: the primary one.
+    pub screen: String,
+    pub resolution: Option<(u32, u32)>,
+    /// 0: automatic.
+    pub hz: u32,
+}
+
+fn display_file(settings: &Path) -> std::path::PathBuf {
+    settings.with_file_name("display.txt")
+}
+
+pub fn display(settings: &Path) -> Display {
+    let mut d = Display::default();
+    for (k, v) in dsconfig::paths::read_kv(&display_file(settings)) {
+        match k.as_str() {
+            "monitor" => d.screen = v,
+            "resolution" => d.resolution = v.split_once('x').and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?))),
+            "refresh" => d.hz = v.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    d
+}
+
+pub fn set_display(settings: &Path, d: &Display) -> std::io::Result<()> {
+    let resolution = d.resolution.map(|(w, h)| format!("{w}x{h}")).unwrap_or_default();
+    if let Some(dir) = settings.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(display_file(settings), format!("# Display choices, written by the launcher\nmonitor={}\nresolution={resolution}\nrefresh={}\n", d.screen, d.hz))
+}
+
+/// The sound output's id, as audio-device.txt beside the settings keeps it (empty: Windows'
+/// default).
+pub fn sound_device(settings: &Path) -> String {
+    std::fs::read_to_string(settings.with_file_name("audio-device.txt")).map(|t| t.trim().to_string()).unwrap_or_default()
+}
+
+pub fn set_sound_device(settings: &Path, id: &str) -> std::io::Result<()> {
+    if let Some(dir) = settings.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(settings.with_file_name("audio-device.txt"), format!("{id}\n"))
+}
+
 const SKIP_INTRO: &str = "SkipIntro";
 
 /// Whether the logos and the opening movie are skipped when the game starts.
@@ -230,6 +280,23 @@ mod tests {
         set_frame_generation(&f, false, Amd).unwrap();
         assert_eq!(frame_generation(&f, true), Some(Nvidia));
         let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn the_screen_and_the_sound_output_are_kept() {
+        let dir = std::env::temp_dir().join(format!("launcher-core-{}-devices", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = dir.join("pcsettings.txt");
+        assert_eq!(display(&f), Display::default());
+        assert_eq!(sound_device(&f), "");
+        let d = Display { screen: r"\\.\DISPLAY2".into(), resolution: Some((1920, 1080)), hz: 120 };
+        set_display(&f, &d).unwrap();
+        assert_eq!(display(&f), d);
+        set_display(&f, &Display::default()).unwrap();
+        assert_eq!(display(&f), Display::default());
+        set_sound_device(&f, "{0.0.0}.{ab}").unwrap();
+        assert_eq!(sound_device(&f), "{0.0.0}.{ab}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
