@@ -2932,3 +2932,22 @@ preparación («not in the preparation»): es la tarea de los pipelines hechos e
 
 Confirmado: repetida con los ahorros y la VRAM llena (-103507), 2-1 carga en 17,1 s y va a 47-49 fps. La carga lenta era la primera compilación
 del driver en la carpeta de desarrollo.
+
+## Port original frente a la versión actual, el mismo día (2026-12-24)
+
+| Paseo de 2 min por 1-1, sin FG, 2026-12-24 (2 sesiones de cada) | fps medios | Peor ventana | Fotogramas de menos de 25 ms | Fotogramas a 60 fps |
+| --- | --- | --- | --- | --- |
+| Port original (v0.2.3), texturas completas, como venía | 18,8 / 14,2 | 4,0 / 3,4 | 18 / 22 % | sin dato |
+| Port original con texturas reducidas | 48,4 / 47,7 | 38,3 / 37,4 | 78 / 78 % | sin dato |
+| **Versión actual** | **54,7 / 54,8** | **40,3 / 41,0** | **91 / 91 %** | **78,0 / 78,6 %** |
+
+- Sesiones alternadas (-134112, -134726, -135059, -135456, -140110, -140442), DLSS Equilibrado a 2560x1440, monitor simulado a 240 Hz, el
+  límite de 60 puesto, el juego solo. `local-data/original-vs-actual.ps1`.
+- El original es 30470540 (v0.2.3 recién fusionada) con `DS_NATIVE_SLAB_CLASSES=0`, que quita la separación de slabs, ya nuestra. La
+  segunda fila añade `DS_NATIVE_TEX_LESS=1`. La versión antigua no cuenta los fotogramas de 18,75 ms: de ahí el "sin dato".
+- Tal cual, el original pierde DLSS por falta de memoria a los 87-88 s (`eWarnOutOfVRAM`) y se queda a 3-6 fps.
+- Con las mismas texturas, la versión actual gana 6,7 fps. Tirones de más de 50 ms en juego: 15 / 14 frente a 17 / 19, casi igual.
+- 0-1 cortes de sonido por minuto en las seis.
+
+**Tirones de las partidas del usuario** (`local-data/tirones-tipo.py`): de 913 en cinco partidas (21 a 23 de diciembre), 9 llevan 8 ms o más de
+pipelines. La tarea de los pipelines hechos en partida se cierra; el orden nuevo está en `plan-3.md`.
