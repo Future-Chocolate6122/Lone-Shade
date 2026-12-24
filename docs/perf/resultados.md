@@ -2920,3 +2920,7 @@ Los dos juntos, con 1.300 MiB ocupados por `vram-ballast.py`:
 Siguiente, sin medir: hoja de la interfaz en BC7 (-240 MiB), sombras en D16 (-160, riesgo de defectos), huecos de los slabs de imágenes.
 
 Comprobado: seis cambios de ventana en partida (-095128) y FG de AMD con dos (-095401), sin errores; imagen equivalente (nitidez 4,08 / 4,01).
+
+- **Imágenes de la GPU con memoria propia desde 4 MiB** (`gpu_own_min`, `DS_NATIVE_GPU_OWN_MIB=16` como antes). Las que el juego crea al arrancar y
+  luego sustituye dejaban bloques de 64 MiB retenidos por 1 MiB en uso. Dos parejas, 1-1 con FG: huecos 83 / 107 frente a 254 / 260 MiB; pico
+  6.163 / 6.224 frente a 6.343 / 6.403 MiB; 47,7 / 47,4 frente a 47,3 / 46,9 fps.

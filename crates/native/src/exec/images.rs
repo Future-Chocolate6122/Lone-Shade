@@ -115,7 +115,7 @@ const SPARSE_RANGE: u64 = 4 << 20;
 /// textures took ~6 GiB of video memory beside main's copies of them).
 const DEDICATED_MIN: u64 = 1 << 20;
 
-/// Video memory of images in slabs (2026-12-06): an image of less than `OWN_MIN` is a range of a
+/// Video memory of images in slabs (2026-12-06): an image of less than `OWN_MIN` (`gpu_own_min`) is a range of a
 /// slab, so making one costs no `vkAllocateMemory` on the executor's thread (an allocation of its
 /// own took 2-4 ms at an image's first use in a new player's walk, the hitch census's image kind
 /// 0.58 s in its windows, run -011538; main's records on this card: 2-17 ms each at arrivals,
@@ -130,6 +130,15 @@ const DEDICATED_MIN: u64 = 1 << 20;
 /// generation was over its budget for it (docs/perf/resultados.md).
 const SLAB: u64 = 64 << 20;
 const OWN_MIN: u64 = SLAB / 4;
+
+/// `OWN_MIN` of the images the GPU writes: smaller, as they are few, live for the session and
+/// cannot be moved out of a slab while in use. Those of the title's first size, given back once
+/// the render size is set, left some 250 MiB of holes in their slabs, two of them 64 MiB for one in
+/// use (2026-12-24). `DS_NATIVE_GPU_OWN_MIB=<n>`; 16: as before.
+fn gpu_own_min() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("DS_NATIVE_GPU_OWN_MIB").ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(4 << 20, |m| (m << 20).clamp(DEDICATED_MIN, OWN_MIN)))
+}
 /// A sparse texture's largest level of one layer (its parts lie in ranges of `SPARSE_RANGE`).
 const SPARSE_LEVEL_MAX: u64 = 128 << 20;
 /// The holes in the slabs from which the registry drains the emptiest (`Reg::evict_slabs`): a slab's
@@ -1345,7 +1354,8 @@ impl Exec {
             let mt = self.gpu.device_memory_type(req.memory_type_bits).ok_or("no device memory type for an image")?;
             let sys = self.gpu.system_memory_type(req.memory_type_bits);
             let need = req.size;
-            if slabs_on() && need < OWN_MIN && !must_alone && !self.images.own_next {
+            let own_min = if self.images.texture_next || !slab_classes() { OWN_MIN } else { gpu_own_min() };
+            if slabs_on() && need < own_min && !must_alone && !self.images.own_next {
                 let (i, at, memory) = self.images.place(&self.gpu.device, mt, sys, need, req.alignment, !self.images.texture_next)?;
                 if let Err(e) = vkr(unsafe { self.gpu.device.bind_image_memory(image, memory, at) }, "bind image") {
                     self.images.give_back((i, at, need));
