@@ -2,7 +2,9 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
-## Unreleased
+## 0.9.0
+
+The first release since 0.4.0: it has the changes of 0.4.1 and 0.4.2 below too, which had none.
 
 - NVIDIA cards with Frame Generation on: the game's shaders run faster, as they already did without it. About 0.5 ms
   less a frame in 1-1 on an RTX 5060 Ti; 36 to 41 % of the frames hold 60 fps.

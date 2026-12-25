@@ -33,7 +33,12 @@ Opciones
 - Texturas (Ajustes avanzados): Reducidas para tarjetas de 6 a 10 GB, Completas
   para las de 12 GB o más.
 - El juego se abre en pantalla completa. Con Alt+Intro pasa a una ventana.
-- Todos los ajustes de PC están en el launcher. Dentro del juego, en SETTINGS > PC, quedan el ratón y las teclas.
+- Dar prioridad al juego (Ajustes): minimiza las demás ventanas mientras juegas,
+  para que no le quiten memoria de vídeo. Viene apagado.
+- F10 muestra y oculta el rendimiento. Mayús+F10 guarda 60 fotogramas, para
+  informar de un fallo de imagen.
+- Todos los ajustes de PC están en el launcher. Dentro del juego, en
+  SETTINGS > PC, quedan el ratón y las teclas.
 
 
 Dónde se guarda todo

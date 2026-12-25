@@ -28,29 +28,24 @@ Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emul
 
 ## Rendimiento
 
-| Caminando por el nivel 1-1 | Regaliant 0.2.3 | Lone Shade 0.4.2 |
+| Caminando por el nivel 1-1 | Regaliant 0.2.3 | Lone Shade 0.9.0 |
 | :--- | :---: | :---: |
-| Fps medios | 48 | **55** |
-| Fps en el peor tramo | 38 | **41** |
-| Fotogramas de menos de 25 ms | 78 % | **91 %** |
+| Fps medios | 48 | **54** |
+| Fps en el peor tramo | 37 | **40** |
+| Fotogramas de menos de 25 ms | 78 % | **90 %** |
 
-<sub>Ryzen 7 5800X y RTX 5060 Ti de 8 GB, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation. Media de dos recorridos; Regaliant, compilado desde su código.</sub>
+<sub>Ryzen 7 5800X y RTX 5060 Ti de 8 GB, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation. Media de tres recorridos con Regaliant, compilado desde su código, y cuatro con Lone Shade.</sub>
 
 ## Novedades
 
-**Versión 0.4.2**
+**Versión 0.9.0**, con todo lo que ha cambiado desde la 0.4.0:
 
+- **Más fluido con Frame Generation en tarjetas NVIDIA:** la memoria del juego se copia a la tarjeta a la vez que se dibuja, y los shaders van más rápido.
 - **Sonido sin cortes**, como los que había en la 0.4.0.
 - **Unos 400 MB menos de memoria de vídeo** a 1440p, con las mismas texturas. En las pruebas con 8 GB ya no hay caídas fuertes de fps al cambiar de mapa.
 - **Dar prioridad al juego:** minimiza las demás ventanas mientras juegas para dejarle la memoria de vídeo.
-- **Todas las opciones de PC en el launcher.**
+- **Todas las opciones de PC en el launcher**, y cambiar Frame Generation ya no obliga a preparar otra vez los shaders.
 - **F10** muestra y oculta el rendimiento durante la partida.
-
-**En camino** (ya en el código, para la próxima versión)
-
-- Shaders más rápidos con Frame Generation en tarjetas NVIDIA: unos 0,5 ms menos por fotograma.
-- La imagen final se dibuja directamente al tamaño de la ventana: unos 0,2 ms menos a 1440p.
-- Activar o quitar Frame Generation ya no obliga a preparar otra vez los shaders.
 
 Todos los cambios están en el [registro de cambios](CHANGELOG.md) (en inglés).
 

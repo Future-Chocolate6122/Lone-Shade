@@ -3069,3 +3069,20 @@ lo retrasaban. Rellenar en la GPU las páginas que son todo ceros (`local-data/p
 los fps (20,92 frente a 21,01 con FG, 20,15 frente a 20,11 sin ella).
 
 `-RouteAbShots` acepta ahora interruptores de `native set` (`copyahead=0/1`), además de las formas de shaders.
+
+## Versión 0.9.0: comprobación del paquete (2026-12-25)
+
+Paseo de 2 min por 1-1 con `regaliant.exe` del zip (build 4E2B4FF4), DLSS Equilibrado a 1440p, límite de 60:
+
+| Sesión | fps medios | Peor ventana | Menos de 25 ms | A 60 fps |
+| --- | --- | --- | --- | --- |
+| 0.9.0 sin FG (-233227, -234018, -235127, -000158) | 54,0 / 54,2 / 55,1 / 54,1 | 38,7 / 40,6 / 39,8 / 40,5 | 90 / 90 / 91 / 90 % | 71,7 / 72,2 / 78,4 / 70,3 % |
+| 0.4.2 sin FG (-234752, -235825) | 54,6 / 55,3 | 40,1 / 41,8 | 92 / 93 % | 77,5 / 81,3 % |
+| Port original, texturas reducidas (-233616) | 47,5 | 35,2 | 77 % | sin dato |
+| 0.9.0 con FG (-234356) | 53,4 | 42,3 | 91 % | 66,8 % |
+
+**No es una regresión.** Las sesiones bajas pierden todo en un bache de 20-25 s a ~47 fps, cada vez en otro tramo y con 5.000-10.000 dibujos por fotograma;
+el resto va igual en las dos versiones (~58,8 fps). El paseo no es determinista y ±5 puntos entre sesiones es ruido. En las vistas fijas, con el
+mismo límite y sin FG (-000952 / -001328): 20,58 y 20,57 ms, 52,9 y 53,5 % a 60 fps.
+
+**Sin FG y con el límite de 60, la 0.9.0 no mejora a la 0.4.2:** el ahorro de GPU se nota sin límite o con FG.
