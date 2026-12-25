@@ -26,7 +26,7 @@ Reúne todos los cambios desde la 0.4.2, también los de la 0.9.0. Si vienes de 
 
 - Los 60 fps propios no son estables en las zonas más cargadas.
 - La primera vez que llegas a una zona puede haber tirones breves.
-- Al volver a DLSS durante la partida, los fps pueden bajar unos 15-20 segundos.
+- Algunos defectos visuales en tarjetas gráficas con poca memoria de vídeo (10 GB o menos).
 - La niebla de la pantalla de carga puede verse a saltos o parpadear.
 - A veces la niebla tiñe la pantalla de negro, blanco, verde o azul. Se quita al reiniciar el juego.
 - No se ha probado en tarjetas AMD ni Intel, ni una partida completa.
@@ -63,7 +63,7 @@ All the changes since 0.4.2, including those of 0.9.0. If you come from an earli
 
 - The game's own 60 fps are not steady in the heaviest areas.
 - The first time you reach an area there can be brief stutters.
-- Going back to DLSS during play can lower the frame rate for 15-20 seconds.
+- Some visual glitches on graphics cards with little video memory (10 GB or less).
 - The fog of the loading screen can jump or flicker.
 - Sometimes the fog tints the screen black, white, green or blue. Restarting the game clears it.
 - It has not been tested on AMD or Intel cards, nor through a whole playthrough.
