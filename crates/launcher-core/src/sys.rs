@@ -404,6 +404,16 @@ pub fn free_space(p: &std::path::Path) -> Option<u64> {
     (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(free)
 }
 
+/// Windows' display language, as its language id (what the game's own language starts from too).
+pub fn display_language() -> u16 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // SAFETY: it takes nothing and only answers.
+    unsafe { GetUserDefaultUILanguage() }
+}
+
 /// Bytes as GB with one decimal.
 pub fn gb(b: u64) -> String {
     format!("{:.1} GB", b as f64 / (1u64 << 30) as f64)

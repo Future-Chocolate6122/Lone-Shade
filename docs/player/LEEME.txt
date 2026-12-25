@@ -26,6 +26,8 @@ Cómo se usa
 
 Opciones
 --------
+- Idioma: el launcher usa el de Windows si es español, inglés, francés o alemán, e
+  inglés en los demás casos. Se cambia en Ajustes.
 - Antialiasing y reescalado: DLSS (por defecto en las NVIDIA RTX), FSR, XeSS, el
   TAA del juego o ninguno.
 - Frame Generation: se ve más fluido, pero el mando no responde antes. Viene
@@ -64,10 +66,11 @@ Copyright (C) 2026 SulphurS16 y los contribuyentes de Regaliant.
 Copyright (C) 2026 Future-Chocolate6122 (los cambios de Lone Shade).
 
 Es una versión modificada de Regaliant 0.2.3. Es software libre bajo la GNU GPL
-versión 3 o posterior, SIN NINGUNA GARANTÍA. El texto está en LICENSE.txt, con el
-permiso adicional para DLSS y XeSS al final de este archivo. Los avisos de las
-partes de terceros están en THIRD_PARTY_NOTICES.txt. El código fuente está en el
-repositorio de GitHub de donde has descargado este programa.
+versión 3 o posterior, SIN NINGUNA GARANTÍA. El texto completo, en inglés, está en
+LICENSE.txt y es el único que vale legalmente. El permiso adicional del final de este
+archivo, también en inglés, permite distribuir el programa junto con DLSS y XeSS. Los
+avisos de las partes de terceros están en THIRD_PARTY_NOTICES.txt. El código fuente
+está en el repositorio de GitHub de donde has descargado este programa.
 
 No está afiliado a Sony Interactive Entertainment, Bluepoint Games ni
 FromSoftware, ni cuenta con su aprobación. Tampoco tiene relación con Lone Hunter.

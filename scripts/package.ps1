@@ -1,9 +1,10 @@
 # Builds the player package:
-#   dist\LoneShade-<version>\     LoneShade.exe, regaliant.exe, README.txt, LICENSE.txt,
-#                                 CONTRIBUTORS.txt, THIRD_PARTY_NOTICES.txt, upscalers\
+#   dist\LoneShade-<version>\     LoneShade.exe, regaliant.exe, README.txt (LEEME.txt, LISEZMOI.txt
+#                                 and LIESMICH.txt: the same in Spanish, French and German),
+#                                 LICENSE.txt, CONTRIBUTORS.txt, THIRD_PARTY_NOTICES.txt, upscalers\
 #   dist\LoneShade-<version>.zip  (the same files, no top folder)
 # (regaliant.exe is the runtime the build names dsport.exe.)
-# README.txt is the player README (with the port's copyright and license notice), LICENSE.txt the
+# README.txt is the player README, from docs\player (with the port's copyright and license notice), LICENSE.txt the
 # text of the port's license, the GNU GPL version 3, CONTRIBUTORS.txt who made each part, and
 # THIRD_PARTY_NOTICES.txt the two programs' third-party notices (made by scripts\notices.py from
 # what was just built).
@@ -155,15 +156,18 @@ foreach ($f in $programs.Keys) {
     if ($skipped) { Write-Host "${f}: $skipped matches of the machine's name are addresses into its code (tables), not text" }
   }
 }
-# README.txt, LICENSE.txt, CONTRIBUTORS.txt and THIRD_PARTY_NOTICES.txt (CRLF, UTF-8).
+# The player README in its four languages, LICENSE.txt, CONTRIBUTORS.txt and THIRD_PARTY_NOTICES.txt (CRLF, UTF-8).
 $read = { param($p) ([IO.File]::ReadAllText($p)).Replace("`r`n", "`n").TrimEnd() }
 $license = Join-Path $root 'release\LICENSE'
 if (-not (Test-Path $license)) { $license = Join-Path $root 'LICENSE' }
 # (The README's title line carries this version, its underline as long: until 0.1.9 it said 0.1.2.)
-$player = (& $read (Join-Path $root 'docs\PLAYER_README.txt')).Replace('{VERSION}', $ver) -split "`n"
-$player[1] = '=' * $player[0].Length
-$texts = [ordered]@{
-  'README.txt' = $player -join "`n"
+$texts = [ordered]@{}
+foreach ($f in 'README.txt', 'LEEME.txt', 'LISEZMOI.txt', 'LIESMICH.txt') {
+  $player = (& $read (Join-Path $root "docs\player\$f")).Replace('{VERSION}', $ver) -split "`n"
+  $player[1] = '=' * $player[0].Length
+  $texts[$f] = $player -join "`n"
+}
+$texts += [ordered]@{
   'LICENSE.txt' = & $read $license
   'CONTRIBUTORS.txt' = & $read (Join-Path $root 'CONTRIBUTORS.md')
   'THIRD_PARTY_NOTICES.txt' = & $read (Join-Path $root 'THIRD_PARTY_NOTICES.txt')

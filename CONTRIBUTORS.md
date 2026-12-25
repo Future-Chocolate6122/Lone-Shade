@@ -1,48 +1,48 @@
-# Contribuyentes y licencias
+# Contributors and licenses
 
-Lone Shade es una versión modificada de Regaliant. Aquí está quién ha hecho cada parte y con qué licencia.
+Lone Shade is a modified version of Regaliant. This is who made each part, and under which license.
 
-## Código del port
+## The port's code
 
-| Quién | Qué | Licencia |
+| Who | What | License |
 | --- | --- | --- |
-| [SulphurS16](https://github.com/SulphurS16) | Autor de [Regaliant](https://github.com/SulphurS16/Regaliant), el port en el que se basa este proyecto: ejecución del juego, sistema, gráficos, sonido, controles y el primer launcher | GPL-3.0 o posterior, con el permiso adicional de [docs/license.md](docs/license.md) |
-| Contribuyentes de Regaliant | Pruebas, informes de fallos y aportaciones a Regaliant | GPL-3.0 o posterior, con el mismo permiso |
-| SulphurS16 y los contribuyentes del port nativo de Bloodborne | El port anterior del que deriva buena parte de `crates/runtime`, `crates/sce-elf` y `crates/rdna` | MIT |
-| [Future-Chocolate6122](https://github.com/Future-Chocolate6122) | Lone Shade: el launcher nuevo (`crates/launcher-ui`, `crates/launcher-core`), las mejoras de rendimiento y de memoria de vídeo, y las herramientas de medición, desde diciembre de 2026 | GPL-3.0 o posterior, con el mismo permiso |
+| [SulphurS16](https://github.com/SulphurS16) | Author of [Regaliant](https://github.com/SulphurS16/Regaliant), the port this project is based on: running the game, system, graphics, sound, controls and the first launcher | GPL-3.0 or later, with the additional permission in [docs/license.md](docs/license.md) |
+| Regaliant contributors | Testing, bug reports and contributions to Regaliant | GPL-3.0 or later, with the same permission |
+| SulphurS16 and the contributors to the native Bloodborne port | The earlier port that much of `crates/runtime`, `crates/sce-elf` and `crates/rdna` derives from | MIT |
+| [Future-Chocolate6122](https://github.com/Future-Chocolate6122) | Lone Shade: the new launcher (`crates/launcher-ui`, `crates/launcher-core`), the performance and video memory improvements, and the measuring tools, since December 2026 | GPL-3.0 or later, with the same permission |
 
-El logo de Lone Shade parte del de Regaliant.
+The Lone Shade logo is based on Regaliant's.
 
-Buena parte del código se ha escrito con ayuda de Claude, la IA de Anthropic. Figura como coautora en los commits correspondientes.
+Much of the code was written with the help of Claude, Anthropic's AI. It is credited as co-author in the corresponding commits.
 
-## Código de terceros incluido en el repositorio
+## Third-party code included in the repository
 
-| Proyecto | Autoría | Uso | Licencia |
+| Project | Author | Use | License |
 | --- | --- | --- | --- |
-| [LibAtrac9](third_party/libatrac9) | Alex Barney | Sonido ATRAC9 | MIT |
-| [minimp3](third_party/minimp3) | lieff | Sonido MP3 | CC0-1.0 |
-| Mesa addrlib | Advanced Micro Devices, Inc. | Tablas de formato de texturas | MIT |
-| Cinzel | The Cinzel Project Authors | Letra de los títulos del launcher | SIL OFL 1.1 |
-| Inter | The Inter Project Authors | Letra del texto del launcher | SIL OFL 1.1 |
+| [LibAtrac9](third_party/libatrac9) | Alex Barney | ATRAC9 sound | MIT |
+| [minimp3](third_party/minimp3) | lieff | MP3 sound | CC0-1.0 |
+| Mesa addrlib | Advanced Micro Devices, Inc. | Texture format tables | MIT |
+| Cinzel | The Cinzel Project Authors | Font of the launcher's titles | SIL OFL 1.1 |
+| Inter | The Inter Project Authors | Font of the launcher's text | SIL OFL 1.1 |
 
-## Bibliotecas usadas al compilar
+## Libraries used by the build
 
-Las principales son [egui](https://github.com/emilk/egui) (Emil Ernerfeldt, MIT o Apache-2.0), [wgpu](https://github.com/gfx-rs/wgpu) (The gfx-rs developers, MIT o Apache-2.0), [ash](https://github.com/ash-rs/ash) (Vulkan, MIT o Apache-2.0), [iced](https://github.com/icedland/iced) (MIT), [windows-rs](https://github.com/microsoft/windows-rs) (Microsoft, MIT o Apache-2.0), [mimalloc](https://github.com/microsoft/mimalloc) (Microsoft, MIT), [zstd](https://github.com/facebook/zstd) (Meta, BSD) y [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) (The Khronos Group, Apache-2.0).
+The main ones are [egui](https://github.com/emilk/egui) (Emil Ernerfeldt, MIT or Apache-2.0), [wgpu](https://github.com/gfx-rs/wgpu) (The gfx-rs developers, MIT or Apache-2.0), [ash](https://github.com/ash-rs/ash) (Vulkan, MIT or Apache-2.0), [iced](https://github.com/icedland/iced) (MIT), [windows-rs](https://github.com/microsoft/windows-rs) (Microsoft, MIT or Apache-2.0), [mimalloc](https://github.com/microsoft/mimalloc) (Microsoft, MIT), [zstd](https://github.com/facebook/zstd) (Meta, BSD) and [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) (The Khronos Group, Apache-2.0).
 
-La lista completa, con el texto de cada licencia, está en [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Todas son compatibles con la GPL versión 3.
+The full list, with the text of each license, is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). All are compatible with the GPL version 3.
 
-## Archivos que acompañan al programa
+## Files that come with the program
 
-Van en la carpeta `upscalers` de la descarga, sin modificar y con su licencia al lado. No están bajo la GPL.
+They are in the download's `upscalers` folder, unmodified and with their licenses beside them. They are not under the GPL.
 
-| Componente | Empresa | Licencia |
+| Component | Company | License |
 | --- | --- | --- |
 | Streamline | NVIDIA | MIT |
 | FSR SDK | AMD | MIT |
 | XeSS | Intel | Intel Simplified Software License |
 
-Los archivos de DLSS y Reflex de NVIDIA no se incluyen. El launcher los descarga de los repositorios de NVIDIA si aceptas sus licencias.
+NVIDIA's DLSS and Reflex files are not included. The launcher downloads them from NVIDIA's repositories if you accept their licenses.
 
-## El juego
+## The game
 
-Demon's Souls es © Sony Interactive Entertainment Inc. Este proyecto no contiene datos ni código del juego.
+Demon's Souls is © Sony Interactive Entertainment Inc. This project contains no data or code from the game.

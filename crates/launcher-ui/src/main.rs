@@ -2,7 +2,7 @@
 //! what it needs, Settings, with the start's movies, and Graphics, with Frame Generation and the textures. `engine` does the work,
 //! `pages` draws it, `view` is what passes between them.
 //!
-//! `--shots <folder>` writes a picture of each state on made-up data and ends.
+//! `--shots <folder> [es|en|fr|de]` writes a picture of each state on made-up data and ends.
 
 #![windows_subsystem = "windows"]
 
@@ -106,10 +106,17 @@ impl eframe::App for App {
 }
 
 fn main() {
+    // (Windows' language until the options file is read; a third argument sets the pictures'.)
     let mut args = std::env::args().skip(1);
     let shots = match (args.next().as_deref(), args.next()) {
-        (Some("--shots"), Some(dir)) => Some(shots::Shots::new(dir.into())),
-        _ => None,
+        (Some("--shots"), Some(dir)) => {
+            texts::choose(&args.next().unwrap_or_default());
+            Some(shots::Shots::new(dir.into()))
+        }
+        _ => {
+            texts::choose("");
+            None
+        }
     };
     // One launcher at a time (two could prepare the shaders twice): a second start brings the
     // first one to the front. (`DS_SECOND_LAUNCHER=1`: a test beside the player's.)
@@ -128,6 +135,6 @@ fn main() {
     let wgpu_options = egui_wgpu::WgpuConfiguration { wgpu_setup: setup.into(), ..Default::default() };
     let options = eframe::NativeOptions { viewport, centered: true, renderer: eframe::Renderer::Wgpu, wgpu_options, ..Default::default() };
     if let Err(e) = eframe::run_native("LoneShade", options, Box::new(|cc| Ok(Box::new(App::new(cc, shots))))) {
-        shell::error_box(texts::APP, &format!("{}\n\n{e}", texts::NO_WINDOW));
+        shell::error_box(texts::APP, &format!("{}\n\n{e}", texts::t().no_window));
     }
 }

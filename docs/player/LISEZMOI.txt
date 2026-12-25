@@ -1,0 +1,88 @@
+Lone Shade {VERSION} - portage non officiel de Demon's Souls pour Windows
+=============================================================================
+
+Basé sur Regaliant, de SulphurS16. Il vous faut votre propre copie du jeu : il n'y
+a ici ni fichiers du jeu ni clés.
+
+
+Configuration requise
+---------------------
+- Windows 10 ou 11 64 bits.
+- Une carte graphique avec Vulkan 1.3 et au moins 6 Go de mémoire.
+- Un processeur avec AVX2 : AMD Ryzen, ou Intel depuis 2013.
+- 32 Go de RAM recommandés et environ 5 Go libres pour les shaders.
+- Demon's Souls pour PS5 (PPSA01341 ou PPSA01342), version 01.007.000, dans un
+  dossier, avec eboot.bin, libc.prx et libSceNpCppWebApi.prx déchiffrés.
+
+
+Utilisation
+-----------
+1. Extrayez le zip dans un dossier, par exemple C:\Jeux\LoneShade.
+2. Ouvrez LoneShade.exe. Si Windows affiche un avertissement, cliquez sur
+   « Informations complémentaires » puis sur « Exécuter quand même » : le
+   programme n'est pas signé.
+3. Cliquez sur « Choisir... » et sélectionnez le dossier du jeu.
+4. Cliquez sur « Jouer ». La première fois, les shaders sont préparés : environ
+   25 minutes ou plus.
+
+
+Options
+-------
+- Langue : le launcher prend celle de Windows s'il est en français, en anglais, en
+  espagnol ou en allemand, et l'anglais sinon. Elle se change dans Paramètres.
+- Anticrénelage et mise à l'échelle : DLSS (par défaut sur les NVIDIA RTX), FSR,
+  XeSS, le TAA du jeu ou aucun.
+- Frame Generation : le rendu est plus fluide, mais les commandes ne répondent pas
+  plus vite. Activé par défaut : celui de NVIDIA sur les RTX 40 et 50, celui d'AMD
+  sur les autres cartes.
+- Textures (Paramètres avancés) : Réduites pour les cartes de 6 à 10 Go, Complètes
+  pour celles de 12 Go ou plus.
+- Le jeu s'ouvre en plein écran. Alt+Entrée passe en fenêtre.
+- Donner la priorité au jeu (Paramètres) : réduit les autres fenêtres pendant que
+  vous jouez, pour qu'elles ne lui prennent pas de mémoire vidéo. Désactivé par
+  défaut.
+- F10 affiche et masque les performances. Maj+F10 enregistre 60 images, pour
+  signaler un défaut d'affichage.
+- Tous les réglages PC sont dans le launcher. Dans le jeu, SETTINGS > PC garde la
+  souris et les touches.
+
+
+Où tout est enregistré
+----------------------
+- Sauvegardes et réglages : %APPDATA%\Regaliant
+- Shaders et journaux : %LOCALAPPDATA%\Regaliant
+- Avec un fichier vide nommé portable.txt à côté de LoneShade.exe, tout va dans un
+  dossier « user » au même endroit.
+
+
+En cas de problème
+------------------
+- Si le jeu ne démarre pas, ouvrez un terminal dans ce dossier et tapez :
+  .\regaliant.exe --safe-mode
+- Pour signaler un bug, cliquez sur « Ouvrir les journaux » dans le launcher et
+  joignez le dossier de la dernière session dans le dépôt de Lone Shade. Ne le
+  signalez pas au projet d'origine : ses auteurs ne maintiennent pas cette version.
+
+
+Licence
+-------
+Copyright (C) 2026 SulphurS16 et les contributeurs de Regaliant.
+Copyright (C) 2026 Future-Chocolate6122 (les modifications de Lone Shade).
+
+Ceci est une version modifiée de Regaliant 0.2.3. C'est un logiciel libre sous GNU
+GPL version 3 ou ultérieure, SANS AUCUNE GARANTIE. Le texte complet, en anglais, est
+dans LICENSE.txt ; seul ce texte fait foi. L'autorisation supplémentaire à la fin de
+ce fichier, elle aussi en anglais, permet de distribuer le programme avec DLSS et
+XeSS. Les avis des composants tiers sont dans THIRD_PARTY_NOTICES.txt. Le code source
+est dans le dépôt GitHub d'où vous avez téléchargé ce programme.
+
+Ce projet n'est ni affilié à Sony Interactive Entertainment, Bluepoint Games ou
+FromSoftware, ni approuvé par eux. Il n'a pas non plus de lien avec Lone Hunter.
+
+Additional permission under GNU GPL version 3 section 7: If you modify this
+program, or any covered work, by linking or combining it with NVIDIA DLSS (the NGX
+runtime nvngx_dlss.dll and the NVIDIA Streamline libraries) or Intel XeSS
+(libxess.dll), or modified versions of those libraries, containing parts covered by
+the terms of their own licenses, the licensors of this program grant you additional
+permission to convey the resulting work. The Corresponding Source for a non-source
+form of such a combination need not include the source code of those libraries.

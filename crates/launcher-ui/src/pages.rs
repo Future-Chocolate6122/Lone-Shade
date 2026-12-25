@@ -2,7 +2,7 @@
 //! `View`; what the player does comes back as `Action`s.
 
 use crate::options::{self, Card};
-use crate::texts;
+use crate::texts::{self, Language, t};
 use crate::theme::*;
 use crate::view::{Action, Dialog, Game, Gpu, Shaders, View};
 use crate::widgets::{self, Icon, Kind};
@@ -65,17 +65,17 @@ fn side_bar(ctx: &egui::Context, at: &mut Place, logo: &egui::TextureHandle, act
             ui.vertical(|ui| {
                 ui.add_space(2.0);
                 ui.label(RichText::new(texts::APP).font(title(20.0)).color(TEXT));
-                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), texts::BASED_ON)).font(text(11.5)).color(TEXT_2));
+                ui.label(RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), t().based_on)).font(text(11.5)).color(TEXT_2));
             });
         });
         ui.add_space(22.0);
-        for (page, icon, label) in [(Page::Play, Icon::Play, texts::NAV_PLAY), (Page::Settings, Icon::Gear, texts::NAV_SETTINGS), (Page::Graphics, Icon::Sliders, texts::NAV_GRAPHICS)] {
+        for (page, icon, label) in [(Page::Play, Icon::Play, t().nav_play), (Page::Settings, Icon::Gear, t().nav_settings), (Page::Graphics, Icon::Sliders, t().nav_graphics)] {
             if widgets::nav(ui, icon, label, at.page == page).clicked() {
                 at.page = page;
             }
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            if widgets::nav(ui, Icon::Lines, texts::OPEN_LOGS, false).clicked() {
+            if widgets::nav(ui, Icon::Lines, t().open_logs, false).clicked() {
                 acts.push(Action::OpenLogs);
             }
         });
@@ -105,8 +105,8 @@ fn header(ui: &mut Ui, v: &View, page: Page, banner: &egui::TextureHandle) {
     // The page's name over a lower picture; Play has the game's.
     let name = match page {
         Page::Play => None,
-        Page::Settings => Some(texts::NAV_SETTINGS),
-        Page::Graphics => Some(texts::NAV_GRAPHICS),
+        Page::Settings => Some(t().nav_settings),
+        Page::Graphics => Some(t().nav_graphics),
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if name.is_some() { 150.0 } else { 250.0 }), Sense::hover());
     // The picture covers the header, cut to its shape round its lamps.
@@ -133,61 +133,61 @@ fn header(ui: &mut Ui, v: &View, page: Page, banner: &egui::TextureHandle) {
     }
     p.text(pos2(left, rect.center().y - 22.0), Align2::LEFT_CENTER, texts::GAME, title(50.0), TEXT);
     let (label, edge) = match (&v.game, &v.shaders) {
-        _ if v.running => (texts::RUNNING, SOUL),
-        (Game::None, _) => (texts::CHOOSE_FOLDER, ERROR),
-        (Game::Bad(_), _) => (texts::BAD_FOLDER, ERROR),
-        (_, Shaders::Preparing { .. }) => (texts::PREPARING, SOUL),
-        (Game::Checking, _) | (_, Shaders::Checking) => (texts::CHECKING, CONTROL_EDGE),
-        _ => (texts::READY, SOUL),
+        _ if v.running => (t().running, SOUL),
+        (Game::None, _) => (t().choose_folder, ERROR),
+        (Game::Bad(_), _) => (t().bad_folder, ERROR),
+        (_, Shaders::Preparing { .. }) => (t().preparing, SOUL),
+        (Game::Checking, _) | (_, Shaders::Checking) => (t().checking, CONTROL_EDGE),
+        _ => (t().ready, SOUL),
     };
     widgets::pill(&p, pos2(left, rect.center().y + 34.0), label, TEXT, edge);
 }
 
 fn play_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
-    widgets::card(ui, texts::FOLDER, |ui| {
+    widgets::card(ui, t().folder, |ui| {
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::right_to_left(Align::Center), |ui| {
-            let label = if v.folder.is_some() { texts::CHANGE } else { texts::CHOOSE };
+            let label = if v.folder.is_some() { t().change } else { t().choose };
             if widgets::button(ui, label, vec2(120.0, 38.0), Kind::Plain, v.idle()).clicked() {
                 acts.push(Action::ChooseFolder);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (shown, colour) = match &v.folder {
                     Some(f) => (f.as_str(), TEXT),
-                    None => (texts::NO_FOLDER, TEXT_2),
+                    None => (t().no_folder, TEXT_2),
                 };
                 ui.add(egui::Label::new(RichText::new(shown).font(text(15.0)).color(colour)).truncate());
             });
         });
-        ui.label(RichText::new(texts::FOLDER_HINT).font(text(13.0)).color(TEXT_2));
+        ui.label(RichText::new(t().folder_hint).font(text(13.0)).color(TEXT_2));
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::CHECKS, |ui| {
+    widgets::card(ui, t().checks, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let mut line = |icon, colour, label, state: &str| widgets::check_line(ui, icon, colour, label, state);
         match &v.game {
-            Game::None => line(Icon::Cross, ERROR, texts::CHECK_GAME, texts::GAME_MISSING),
-            Game::Checking => line(Icon::Info, TEXT_2, texts::CHECK_GAME, texts::CHECKING),
-            Game::Ready { version, tested: true } => line(Icon::Check, SOUL, texts::CHECK_GAME, &texts::version(version, true)),
-            Game::Ready { version, tested: false } => line(Icon::Warning, EMBER, texts::CHECK_GAME, &texts::version(version, false)),
-            Game::Bad(why) => line(Icon::Cross, ERROR, texts::CHECK_GAME, why),
+            Game::None => line(Icon::Cross, ERROR, t().check_game, t().game_missing),
+            Game::Checking => line(Icon::Info, TEXT_2, t().check_game, t().checking),
+            Game::Ready { version, tested: true } => line(Icon::Check, SOUL, t().check_game, &texts::version(version, true)),
+            Game::Ready { version, tested: false } => line(Icon::Warning, EMBER, t().check_game, &texts::version(version, false)),
+            Game::Bad(why) => line(Icon::Cross, ERROR, t().check_game, why),
         }
         match &v.gpu {
-            Gpu::Reading => line(Icon::Info, TEXT_2, texts::CHECK_GPU, texts::CHECKING),
-            Gpu::Ready(g) => line(Icon::Check, SOUL, texts::CHECK_GPU, g),
-            Gpu::Bad => line(Icon::Cross, ERROR, texts::CHECK_GPU, texts::GPU_BAD),
+            Gpu::Reading => line(Icon::Info, TEXT_2, t().check_gpu, t().checking),
+            Gpu::Ready(g) => line(Icon::Check, SOUL, t().check_gpu, g),
+            Gpu::Bad => line(Icon::Cross, ERROR, t().check_gpu, t().gpu_bad),
         }
         match &v.shaders {
-            Shaders::Unknown => line(Icon::Info, TEXT_2, texts::CHECK_SHADERS, texts::SHADERS_UNKNOWN),
-            Shaders::Checking => line(Icon::Info, TEXT_2, texts::CHECK_SHADERS, texts::CHECKING),
-            Shaders::Ready => line(Icon::Check, SOUL, texts::CHECK_SHADERS, texts::SHADERS_OK),
-            Shaders::Pending(why) => line(Icon::Info, TEXT_2, texts::CHECK_SHADERS, why),
-            Shaders::GivenUp => line(Icon::Warning, EMBER, texts::CHECK_SHADERS, texts::SHADERS_GIVEN_UP),
-            Shaders::Preparing { part, .. } => line(Icon::Info, TEXT_2, texts::CHECK_SHADERS, &format!("{}, {:.0} %", texts::PREPARING, part * 100.0)),
+            Shaders::Unknown => line(Icon::Info, TEXT_2, t().check_shaders, t().shaders_unknown),
+            Shaders::Checking => line(Icon::Info, TEXT_2, t().check_shaders, t().checking),
+            Shaders::Ready => line(Icon::Check, SOUL, t().check_shaders, t().shaders_ok),
+            Shaders::Pending(why) => line(Icon::Info, TEXT_2, t().check_shaders, why),
+            Shaders::GivenUp => line(Icon::Warning, EMBER, t().check_shaders, t().shaders_given_up),
+            Shaders::Preparing { part, .. } => line(Icon::Info, TEXT_2, t().check_shaders, &format!("{}, {}", t().preparing, texts::percent(*part))),
         }
         if v.shaders == Shaders::GivenUp {
             ui.horizontal(|ui| {
                 ui.add_space(170.0);
-                if widgets::button(ui, texts::PREPARE_AGAIN, vec2(110.0, 32.0), Kind::Plain, v.can_play()).clicked() {
+                if widgets::button(ui, t().prepare_again, vec2(110.0, 32.0), Kind::Plain, v.can_play()).clicked() {
                     acts.push(Action::PrepareAgain);
                 }
             });
@@ -219,7 +219,8 @@ fn row(ui: &mut Ui, label: &str, hint: &str, names: &[&str], chosen: usize) -> O
 fn rows(ui: &mut Ui, v: &View, card: Card, shown: impl Fn(&str) -> bool, acts: &mut Vec<Action>) {
     for (i, s) in options::SETTINGS.iter().enumerate().filter(|(_, s)| s.card == card && shown(s.id)) {
         let chosen = v.settings[i].saturating_sub(s.first) as usize;
-        if let Some(n) = row(ui, s.label, s.hint, s.values, chosen) {
+        let x = &t().settings[i];
+        if let Some(n) = row(ui, x.label, x.hint, x.values, chosen) {
             acts.push(Action::Set(i, s.first + n as u32));
         }
     }
@@ -234,54 +235,62 @@ fn devices(ui: &mut Ui, label: &str, hint: &str, list: &crate::view::List) -> Op
 /// Why a page's settings cannot change now.
 fn locked(ui: &mut Ui, v: &View) {
     if !v.idle() {
-        ui.label(RichText::new(texts::LOCKED).font(text(14.0)).color(TEXT_2));
+        ui.label(RichText::new(t().locked).font(text(14.0)).color(TEXT_2));
         ui.add_space(4.0);
     }
 }
 
 fn settings_page(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
+    // (The launcher's own: it can change at any time.)
+    widgets::card(ui, t().language, |ui| {
+        let names: Vec<&str> = std::iter::once(t().language_automatic).chain(Language::ALL.iter().map(|l| l.name())).collect();
+        if let Some(i) = row(ui, t().launcher_language, t().launcher_language_hint, &names, v.language) {
+            acts.push(Action::Language(i));
+        }
+    });
+    ui.add_space(8.0);
     locked(ui, v);
-    widgets::card(ui, texts::START, |ui| {
+    widgets::card(ui, t().start, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
-            if widgets::switch(ui, v.skip_intro, texts::SKIP_INTRO).clicked() {
+            if widgets::switch(ui, v.skip_intro, t().skip_intro).clicked() {
                 acts.push(Action::SkipIntro(!v.skip_intro));
             }
         });
         ui.add_space(2.0);
-        ui.label(RichText::new(texts::SKIP_INTRO_HINT).font(text(14.0)).color(TEXT_2));
+        ui.label(RichText::new(t().skip_intro_hint).font(text(14.0)).color(TEXT_2));
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::MEMORY, |ui| {
+    widgets::card(ui, t().memory, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
-            if widgets::switch(ui, v.minimize_others, texts::MINIMIZE_OTHERS).clicked() {
+            if widgets::switch(ui, v.minimize_others, t().minimize_others).clicked() {
                 acts.push(Action::MinimizeOthers(!v.minimize_others));
             }
         });
         ui.add_space(2.0);
-        ui.label(RichText::new(texts::MINIMIZE_OTHERS_HINT).font(text(14.0)).color(TEXT_2));
+        ui.label(RichText::new(t().minimize_others_hint).font(text(14.0)).color(TEXT_2));
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::INTERFACE, |ui| {
+    widgets::card(ui, t().interface, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::Interface, |_| true, acts));
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::SOUND, |ui| {
+    widgets::card(ui, t().sound, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
-            if let Some(i) = devices(ui, texts::SOUND_DEVICE, "", &v.sound) {
+            if let Some(i) = devices(ui, t().sound_device, "", &v.sound) {
                 acts.push(Action::Sound(i));
             }
             rows(ui, v, Card::Sound, |_| true, acts);
         });
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::GAME_AND_SAVES, |ui| {
+    widgets::card(ui, t().game_and_saves, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::Game, |_| true, acts));
     });
 }
 
 fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) {
     locked(ui, v);
-    widgets::card(ui, texts::AA, |ui| {
+    widgets::card(ui, t().aa, |ui| {
         let names: Vec<&str> = v.anti_aliasing_offered.iter().map(|&a| texts::anti_aliasing(a).0).collect();
         let chosen = v.anti_aliasing_offered.iter().position(|&a| a == v.anti_aliasing).unwrap_or(0);
         ui.add_enabled_ui(v.idle(), |ui| {
@@ -292,7 +301,7 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
         ui.add_space(2.0);
         ui.label(RichText::new(texts::anti_aliasing(v.anti_aliasing).1).font(text(14.0)).color(TEXT_2));
         if v.dlss_missing {
-            ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
+            ui.label(RichText::new(t().nvidia_missing).font(text(14.0)).color(TEXT));
         }
         ui.add_space(6.0);
         // (An upscaler sets the size the game draws at by its mode.)
@@ -310,30 +319,30 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), Layout::right_to_left(Align::Center), |ui| {
                 let names: Vec<&str> = v.frame_generation_offered.iter().map(|&f| texts::frame_generation(f)).collect();
                 let chosen = v.frame_generation_offered.iter().position(|&f| f == v.frame_generation).unwrap_or(0);
-                if let Some(i) = widgets::dropdown(ui, texts::FG, &names, chosen).filter(|&i| i != chosen) {
+                if let Some(i) = widgets::dropdown(ui, t().fg, &names, chosen).filter(|&i| i != chosen) {
                     acts.push(Action::FrameGeneration(v.frame_generation_offered[i]));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new(texts::FG).font(title(17.0)).color(TITLE));
+                    ui.label(RichText::new(t().fg).font(title(17.0)).color(TITLE));
                 });
             });
         });
         ui.add_space(2.0);
-        ui.label(RichText::new(texts::FG_HINT).font(text(14.0)).color(TEXT_2));
+        ui.label(RichText::new(t().fg_hint).font(text(14.0)).color(TEXT_2));
         if v.frame_generation_missing {
-            ui.label(RichText::new(texts::NVIDIA_MISSING).font(text(14.0)).color(TEXT));
+            ui.label(RichText::new(t().nvidia_missing).font(text(14.0)).color(TEXT));
         }
         if v.more_frames && v.frame_generation == FrameGeneration::Nvidia {
             ui.add_enabled_ui(v.idle(), |ui| rows(ui, v, Card::FrameGeneration, |_| true, acts));
         }
     });
     ui.add_space(8.0);
-    widgets::card(ui, texts::SCREEN, |ui| {
+    widgets::card(ui, t().screen, |ui| {
         ui.add_enabled_ui(v.idle(), |ui| {
             for (label, hint, list, act) in [
-                (texts::MONITOR, "", &v.monitor, Action::Monitor as fn(usize) -> Action),
-                (texts::RESOLUTION, texts::RESOLUTION_HINT, &v.resolution, Action::Resolution),
-                (texts::REFRESH, texts::REFRESH_HINT, &v.refresh, Action::Refresh),
+                (t().monitor, "", &v.monitor, Action::Monitor as fn(usize) -> Action),
+                (t().resolution, t().resolution_hint, &v.resolution, Action::Resolution),
+                (t().refresh, t().refresh_hint, &v.refresh, Action::Refresh),
             ] {
                 if let Some(i) = devices(ui, label, hint, list) {
                     acts.push(act(i));
@@ -344,7 +353,7 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
     });
     ui.add_space(8.0);
     widgets::card(ui, "", |ui| {
-        if widgets::fold(ui, texts::ADVANCED, at.advanced).clicked() {
+        if widgets::fold(ui, t().advanced, at.advanced).clicked() {
             at.advanced = !at.advanced;
         }
         if at.advanced {
@@ -354,11 +363,11 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
                 ui.add_space(8.0);
                 // (Custom: shown where the settings match no preset, not to be chosen.)
                 let at = options::preset(&v.settings);
-                let mut names: Vec<&str> = options::PRESETS.iter().map(|p| p.0).collect();
+                let mut names: Vec<&str> = t().presets.to_vec();
                 if at.is_none() {
-                    names.push(options::PRESET_CUSTOM);
+                    names.push(t().preset_custom);
                 }
-                if let Some(i) = row(ui, options::PRESET, options::PRESET_HINT, &names, at.unwrap_or(names.len() - 1)).filter(|&i| i < options::PRESETS.len()) {
+                if let Some(i) = row(ui, t().preset, t().preset_hint, &names, at.unwrap_or(names.len() - 1)).filter(|&i| i < options::PRESETS.len()) {
                     acts.push(Action::Preset(i));
                 }
                 rows(ui, v, Card::Quality, |_| true, acts);
@@ -368,14 +377,14 @@ fn graphics_page(ui: &mut Ui, v: &View, at: &mut Place, acts: &mut Vec<Action>) 
 }
 
 fn textures(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
-    ui.label(RichText::new(texts::TEXTURES).font(text(15.5)).color(TEXT));
+    ui.label(RichText::new(t().textures).font(text(15.5)).color(TEXT));
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         let gap = 16.0;
         ui.spacing_mut().item_spacing.x = gap;
         let width = (ui.available_width() - gap) / 2.0;
-        for (full, name, hint) in [(false, texts::REDUCED, texts::REDUCED_HINT), (true, texts::FULL, texts::FULL_HINT)] {
-            let badge = (full == v.full_recommended).then_some(texts::RECOMMENDED);
+        for (full, name, hint) in [(false, t().reduced, t().reduced_hint), (true, t().full, t().full_hint)] {
+            let badge = (full == v.full_recommended).then_some(t().recommended);
             if widgets::choice(ui, width, name, hint, badge, v.full_textures == full).clicked() && v.full_textures != full {
                 acts.push(Action::FullTextures(full));
             }
@@ -386,7 +395,7 @@ fn textures(ui: &mut Ui, v: &View, acts: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             widgets::icon(ui.painter(), r.center(), Icon::Warning, EMBER);
-            ui.add(egui::Label::new(RichText::new(texts::FULL_WARNING).font(text(14.0)).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(t().full_warning).font(text(14.0)).color(TEXT)).wrap());
         });
     }
 }
@@ -399,16 +408,16 @@ fn bottom_bar(ctx: &egui::Context, v: &View, acts: &mut Vec<Action>) {
             // What goes on, with its bar: the shaders, or NVIDIA's files.
             let going = match (&v.shaders, v.download) {
                 (&Shaders::Preparing { part, minutes, stopping }, _) => {
-                    if widgets::button(ui, texts::STOP, size, Kind::Plain, !stopping).clicked() {
+                    if widgets::button(ui, t().stop, size, Kind::Plain, !stopping).clicked() {
                         acts.push(Action::StopPreparing);
                     }
-                    Some((part, if stopping { texts::STATUS_STOPPING.to_string() } else { texts::preparing(part, minutes) }))
+                    Some((part, if stopping { t().status_stopping.to_string() } else { texts::preparing(part, minutes) }))
                 }
                 (_, d) => {
-                    if widgets::button(ui, texts::PLAY, size, Kind::Main, v.can_play()).clicked() {
+                    if widgets::button(ui, t().play, size, Kind::Main, v.can_play()).clicked() {
                         acts.push(Action::Play);
                     }
-                    d.map(|part| (part, format!("{}: {:.0} %", texts::STATUS_DOWNLOAD, part * 100.0)))
+                    d.map(|part| (part, format!("{}: {}", t().status_download, texts::percent(part))))
                 }
             };
             if let Some((part, label)) = going {
@@ -423,15 +432,15 @@ fn bottom_bar(ctx: &egui::Context, v: &View, acts: &mut Vec<Action>) {
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let usual = match (&v.game, &v.shaders) {
-                    _ if v.running => texts::RUNNING,
-                    (Game::None | Game::Bad(_), _) => texts::STATUS_NO_GAME,
-                    (Game::Checking, _) | (_, Shaders::Checking) => texts::CHECKING,
-                    (_, Shaders::Pending(_)) => texts::STATUS_PREPARE,
-                    _ => texts::STATUS_READY,
+                    _ if v.running => t().running,
+                    (Game::None | Game::Bad(_), _) => t().status_no_game,
+                    (Game::Checking, _) | (_, Shaders::Checking) => t().checking,
+                    (_, Shaders::Pending(_)) => t().status_prepare,
+                    _ => t().status_ready,
                 };
                 let shown = v.note.as_deref().unwrap_or(usual);
                 ui.add(egui::Label::new(RichText::new(shown).font(text(14.0)).color(TEXT_2)).truncate());
-                if v.note.as_deref() == Some(texts::NOTE_LAST_CRASHED) && widgets::button(ui, texts::OPEN_LOGS, vec2(130.0, 34.0), Kind::Plain, true).clicked() {
+                if v.note.as_deref() == Some(t().note_last_crashed) && widgets::button(ui, t().open_logs, vec2(130.0, 34.0), Kind::Plain, true).clicked() {
                     acts.push(Action::OpenLogs);
                 }
             });

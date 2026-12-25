@@ -1,122 +1,127 @@
 <div align="center">
 
-<img src="assets/lone-shade-logo.png" alt="Logo de Lone Shade" width="160">
+<img src="assets/lone-shade-logo.png" alt="Lone Shade logo" width="160">
 
 # Lone Shade
 
-**Demon's Souls de PS5, en tu PC**
+**Demon's Souls for PS5, on your PC**
 
-Port no oficial para Windows con launcher en español, más fps y mejoras para tarjetas de 8 GB.
+Unofficial port for Windows with more fps, a launcher in four languages and improvements for 8 GB cards.
 
-[![Descargar](https://img.shields.io/badge/Descargar-%C3%BAltima_versi%C3%B3n-d9743f?style=for-the-badge)](../../releases/latest)
-[![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-1f4e5f?style=for-the-badge)](#requisitos)
-[![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-1f4e5f?style=for-the-badge)](#requisitos)
-[![Licencia GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-1f4e5f?style=for-the-badge)](LICENSE)
+[![Download](https://img.shields.io/badge/Download-latest_version-d9743f?style=for-the-badge)](../../releases/latest)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10_and_11-1f4e5f?style=for-the-badge)](#requirements)
+[![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-1f4e5f?style=for-the-badge)](#requirements)
+[![License GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1f4e5f?style=for-the-badge)](LICENSE)
 
-[Novedades](#novedades) · [Requisitos](#requisitos) · [Empezar](#empezar) · [Opciones](#opciones) · [Problemas conocidos](#problemas-conocidos) · [Documentación](#documentación)
+**English** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
 
-<img src="docs/images/launcher-jugar.png" alt="Pantalla de inicio del launcher" width="820">
+[News](#news) · [Requirements](#requirements) · [Getting started](#getting-started) · [Options](#options) · [Known issues](#known-issues) · [Documentation](#documentation)
+
+<img src="docs/images/en/launcher-play.png" alt="The launcher's main page" width="820">
 
 </div>
 
 <br>
 
 > [!IMPORTANT]
-> **No incluye el juego.** Necesitas tu propia copia volcada (PPSA01341 o PPSA01342).
+> **The game is not included.** You need your own dumped copy (PPSA01341 or PPSA01342).
 
-Lone Shade ejecuta el programa original del juego a partir de tu copia, sin emular el procesador, y lo dibuja con Vulkan. Es una versión modificada de [Regaliant](https://github.com/SulphurS16/Regaliant) 0.2.3, de SulphurS16.
+Lone Shade runs the game's original program from your copy, without emulating the processor, and draws it with Vulkan. It is a modified version of [Regaliant](https://github.com/SulphurS16/Regaliant) 0.2.3, by SulphurS16.
 
-## Rendimiento
+## Performance
 
-| Caminando por el nivel 1-1 | Regaliant 0.2.3 | Lone Shade 0.9.0 |
+| Walking through level 1-1 | Regaliant 0.2.3 | Lone Shade 0.9.0 |
 | :--- | :---: | :---: |
-| Fps medios | 48 | **54** |
-| Fps en el peor tramo | 37 | **40** |
-| Fotogramas de menos de 25 ms | 78 % | **90 %** |
+| Average fps | 48 | **54** |
+| Fps in the worst stretch | 37 | **40** |
+| Frames under 25 ms | 78% | **90%** |
 
-<sub>Ryzen 7 5800X y RTX 5060 Ti de 8 GB, a 1440p con DLSS Equilibrado, texturas reducidas y sin Frame Generation. Media de tres recorridos con Regaliant, compilado desde su código, y cuatro con Lone Shade.</sub>
+<sub>Ryzen 7 5800X and 8 GB RTX 5060 Ti, at 1440p with DLSS Balanced, reduced textures and no Frame Generation. Average of three runs with Regaliant, built from its source, and four with Lone Shade.</sub>
 
-## Novedades
+## News
 
-**Versión 0.9.0**, con todo lo que ha cambiado desde la 0.4.0:
+**Version 0.9.1:** the launcher and its documents in English, French and German too.
 
-- **Más fluido con Frame Generation en tarjetas NVIDIA:** la memoria del juego se copia a la tarjeta a la vez que se dibuja, y los shaders van más rápido.
-- **Sonido sin cortes**, como los que había en la 0.4.0.
-- **Unos 400 MB menos de memoria de vídeo** a 1440p, con las mismas texturas. En las pruebas con 8 GB ya no hay caídas fuertes de fps al cambiar de mapa.
-- **Dar prioridad al juego:** minimiza las demás ventanas mientras juegas para dejarle la memoria de vídeo.
-- **Todas las opciones de PC en el launcher**, y cambiar Frame Generation ya no obliga a preparar otra vez los shaders.
-- **F10** muestra y oculta el rendimiento durante la partida.
+**Version 0.9.0**, with everything that has changed since 0.4.0:
 
-Todos los cambios están en el [registro de cambios](CHANGELOG.md) (en inglés).
+- **Smoother with Frame Generation on NVIDIA cards:** the game's memory is copied to the card while it draws, and the shaders run faster.
+- **No more sound cuts** like those in 0.4.0.
+- **About 400 MB less video memory** at 1440p, with the same textures. In the 8 GB tests there are no more large fps drops when changing maps.
+- **Give the game priority:** minimizes the other windows while you play to leave it the video memory.
+- **Every PC option in the launcher**, and changing Frame Generation no longer means preparing the shaders again.
+- **F10** shows and hides the performance figures during play.
 
-## Requisitos
+All the changes are in the [changelog](CHANGELOG.md).
+
+## Requirements
 
 | | |
 | :--- | :--- |
-| **Sistema** | Windows 10 u 11 de 64 bits, actualizado |
-| **Tarjeta gráfica** | Vulkan 1.3 y 6 GB de memoria o más |
-| **Procesador** | Con AVX2: AMD Ryzen, o Intel desde 2013 |
-| **Memoria RAM** | 32 GB recomendados |
-| **Disco** | Unos 5 GB para los shaders, además del juego |
-| **Juego** | Demon's Souls de PS5, versión 01.007.000, descifrado ([detalles](docs/install.md)) |
+| **System** | 64-bit Windows 10 or 11, up to date |
+| **Graphics card** | Vulkan 1.3 and 6 GB of memory or more |
+| **Processor** | With AVX2: AMD Ryzen, or Intel from 2013 on |
+| **RAM** | 32 GB recommended |
+| **Disk** | About 5 GB for the shaders, plus the game |
+| **Game** | Demon's Souls for PS5, version 01.007.000, decrypted ([details](docs/install.md)) |
 
-## Empezar
+## Getting started
 
-1. **Descarga** `LoneShade-<versión>.zip` de la [última versión](../../releases/latest) y descomprímelo en una carpeta.
-2. **Abre** `LoneShade.exe`. Si Windows avisa, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
-3. **Elige** la carpeta del juego.
-4. **Pulsa Jugar.**
+1. **Download** `LoneShade-<version>.zip` from the [latest release](../../releases/latest) and extract it to a folder.
+2. **Open** `LoneShade.exe`. If Windows warns you, click **More info** and **Run anyway**: the program is not signed.
+3. **Choose** the game folder.
+4. **Click Play.**
 
 > [!NOTE]
-> La primera vez se preparan los shaders: unos 25 minutos o más, según el PC. Después el juego se abre directamente.
+> The first time, the shaders are prepared: about 25 minutes or more, depending on the PC. After that the game opens straight away.
 
-## Opciones
+## Options
 
 <div align="center">
-<img src="docs/images/launcher-graficos.png" alt="Página Gráficos del launcher" width="49%">
-<img src="docs/images/launcher-ajustes.png" alt="Página Ajustes del launcher" width="49%">
+<img src="docs/images/en/launcher-graphics.png" alt="The launcher's Graphics page" width="49%">
+<img src="docs/images/en/launcher-settings.png" alt="The launcher's Settings page" width="49%">
 </div>
 
 <br>
 
-| Opción | Qué hace | De serie |
+| Option | What it does | Default |
 | :--- | :--- | :--- |
-| **Antialiasing y reescalado** | DLSS, FSR, XeSS, el TAA del juego o ninguno | DLSS en las RTX |
-| **Frame Generation** | Añade fotogramas generados. Se ve más fluido, pero el mando no responde antes | Activado: NVIDIA en las RTX 40 y 50, AMD en las demás |
-| **Texturas** | Reducidas para 6 a 10 GB, Completas desde 12 GB | Según tu tarjeta |
-| **Dar prioridad al juego** | Minimiza las demás ventanas al jugar y las recupera al salir | Apagado |
-| **Saltar las cinemáticas de inicio** | Quita los logos y corta el vídeo de introducción | Apagado |
+| **Launcher language** | English, Spanish, French or German | Windows' |
+| **Anti-aliasing and upscaling** | DLSS, FSR, XeSS, the game's TAA or none | DLSS on RTX cards |
+| **Frame Generation** | Adds generated frames. It looks smoother, but the controls do not respond any sooner | On: NVIDIA's on RTX 40 and 50, AMD's on the rest |
+| **Textures** | Reduced for 6 to 10 GB, Full from 12 GB | Depends on your card |
+| **Give the game priority** | Minimizes the other windows when you play and restores them when you quit | Off |
+| **Skip the opening movies** | Skips the logos and cuts the opening movie | Off |
 
-Los archivos de DLSS no se incluyen: el launcher ofrece descargarlos de NVIDIA si aceptas su licencia. El ratón y las teclas se cambian dentro del juego, en **SETTINGS > PC**.
+The DLSS files are not included: the launcher offers to download them from NVIDIA if you accept their license. The mouse and keys are changed in the game, in **SETTINGS > PC**.
 
-| Tecla | En el juego |
+| Key | In the game |
 | :--- | :--- |
-| **F10** | Muestra u oculta el rendimiento |
-| **Mayús + F10** | Guarda 60 fotogramas, para informar de un fallo de imagen |
-| **Alt + Intro** | Cambia entre ventana y pantalla completa |
+| **F10** | Shows or hides the performance figures |
+| **Shift + F10** | Saves 60 frames, to report a picture fault |
+| **Alt + Enter** | Switches between a window and fullscreen |
 
-## Problemas conocidos
+## Known issues
 
-- Los 60 fps no son estables en las zonas más cargadas.
-- Puede haber tirones breves la primera vez que llegas a una zona.
-- La niebla puede parpadear en la pantalla de carga y, a veces, teñir la imagen de un color. Esto último se quita al reiniciar el juego.
-- No se ha probado en tarjetas AMD ni Intel, ni en una partida completa.
-- No hay juego en línea.
+- 60 fps is not steady in the heaviest areas.
+- There may be brief stutters the first time you reach an area.
+- The fog may flicker on the loading screen and sometimes tint the picture. Restarting the game removes the tint.
+- Not tested on AMD or Intel cards, nor through a whole playthrough.
+- There is no online play.
 
-Hay más en la [lista completa](docs/known-issues.md) (en inglés). ¿Has encontrado otro? Mira [cómo informar](docs/report-a-bug.md) y ábrelo en este repositorio, no en el de Regaliant.
+There are more in the [full list](docs/known-issues.md). Found another? See [how to report it](docs/report-a-bug.md) and open it in this repository, not in Regaliant's.
 
-## Documentación
+## Documentation
 
 | | |
 | :--- | :--- |
-| [Instalar, actualizar y desinstalar](docs/install.md) | [Compilar el proyecto](docs/building.md) (en inglés) |
-| [Controles](docs/controls.md) (en inglés) | [Ajustes](docs/settings.md) (en inglés) |
-| [Requisitos detallados](docs/requirements.md) (en inglés) | [Cómo funciona](docs/how-it-works.md) (en inglés) |
+| [Install, update and uninstall](docs/install.md) | [Build the project](docs/building.md) |
+| [Controls](docs/controls.md) | [Settings](docs/settings.md) |
+| [Detailed requirements](docs/requirements.md) | [How it works](docs/how-it-works.md) |
 
-## Créditos y licencia
+## Credits and license
 
-El mérito del port es de **SulphurS16** y de quienes han contribuido a Regaliant. Todas las personas y proyectos, con sus licencias, están en [CONTRIBUTORS.md](CONTRIBUTORS.md).
+The credit for the port goes to **SulphurS16** and those who contributed to Regaliant. Everyone involved, with their licenses, is in [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
-Lone Shade es software libre bajo la [GNU GPL versión 3](LICENSE) o posterior, con un permiso adicional para DLSS y XeSS ([detalles](docs/license.md)).
+Lone Shade is free software under the [GNU GPL version 3](LICENSE) or later, with an additional permission for DLSS and XeSS ([details](docs/license.md)).
 
-<sub>Proyecto sin relación con Sony Interactive Entertainment, Bluepoint Games ni FromSoftware, y sin su aprobación. Tampoco tiene relación con Lone Hunter. Demon's Souls es una marca de Sony Interactive Entertainment.</sub>
+<sub>Not affiliated with or endorsed by Sony Interactive Entertainment, Bluepoint Games or FromSoftware. It has no connection with Lone Hunter either. Demon's Souls is a trademark of Sony Interactive Entertainment.</sub>

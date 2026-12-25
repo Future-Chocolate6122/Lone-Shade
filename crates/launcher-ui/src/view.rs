@@ -62,6 +62,8 @@ pub struct View {
     pub full_textures: bool,
     /// The settings of `options::SETTINGS`, in its order.
     pub settings: Vec<u32>,
+    /// The launcher's language: 0 Windows', else its place in `Language::ALL` from 1.
+    pub language: usize,
     /// The lists of this PC's devices: names, and the one chosen.
     pub monitor: List,
     pub resolution: List,
@@ -119,6 +121,8 @@ pub enum Action {
     FullTextures(bool),
     SkipIntro(bool),
     MinimizeOthers(bool),
+    /// 0: Windows'; else its place in `Language::ALL` from 1.
+    Language(usize),
     /// A setting of `options::SETTINGS` by its place, and its value.
     Set(usize, u32),
     Preset(usize),

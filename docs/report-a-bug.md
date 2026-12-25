@@ -1,12 +1,12 @@
-# Cómo informar de un fallo
+# How to report a bug
 
-[Volver a la página principal](../README.md)
+[Back to the main page](../README.md) · [Español](report-a-bug.es.md)
 
-1. Mira antes los [problemas conocidos](known-issues.md).
-2. Si el juego se queda colgado pero sigue dibujando, por ejemplo en una carga que no termina, pulsa Ctrl+F10 en su ventana y espera unos segundos antes de cerrarlo. Así el registro dice qué estaba esperando.
-3. En el launcher, pulsa **Ver registros**. Se abre la carpeta de registros con la última sesión seleccionada. Comprímela en un zip junto con `launcher.log`. Los registros no incluyen tu nombre de usuario ni el de tu PC.
-4. Abre un [informe nuevo](../../../issues/new/choose) en este repositorio. Di qué pasó y dónde, añade las características de tu PC y adjunta el zip.
+1. Look at the [known issues](known-issues.md) first.
+2. If the game hangs but keeps drawing, for example in a load that never ends, press Ctrl+F10 in its window and wait a few seconds before closing it. The log then says what it was waiting for.
+3. In the launcher, click **Open logs**. The logs folder opens with the last session selected. Compress it into a zip together with `launcher.log`. The logs do not include your user name or your PC's.
+4. Open a [new report](../../../issues/new/choose) in this repository. Say what happened and where, add your PC's specifications and attach the zip.
 
-No informes de fallos de Lone Shade en el proyecto original, Regaliant: sus autores no mantienen esta versión.
+Do not report Lone Shade's bugs to the original project, Regaliant: its authors do not maintain this version.
 
-No compartas archivos del juego, claves ni enlaces de descarga.
+Do not share game files, keys or download links.

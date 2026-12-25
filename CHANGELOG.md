@@ -2,6 +2,12 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
+## 0.9.1
+
+- The launcher is in English, Spanish, French and German. It takes Windows' display language, and English where it has
+  none of them; Settings has a list to choose another.
+- The download has its README in the four languages. The project's page has them too, with English first.
+
 ## 0.9.0
 
 The first release since 0.4.0: it has the changes of 0.4.1 and 0.4.2 below too, which had none.

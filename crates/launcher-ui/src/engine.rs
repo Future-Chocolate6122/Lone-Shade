@@ -2,7 +2,7 @@
 //! the game itself. What takes time runs on threads of its own; `tick` takes their answers.
 
 use crate::options;
-use crate::texts;
+use crate::texts::{self, Language, t};
 use crate::view::{Action, Dialog, Game, Gpu, List, Shaders, View};
 use dsconfig::paths::{CACHE_ENV, Launch, Layout, Paths, game_exe_in};
 use launcher_core::prepare::{Cause, End, Identity, Plan, Preparation, log, outcome, state};
@@ -199,6 +199,7 @@ impl Engine {
     pub fn new(wake: Wake, window: usize) -> Engine {
         let paths = Paths::current();
         let launch = Launch::load(&paths);
+        texts::choose(&launch.language);
         let mut e = Engine {
             launch,
             folder: None,
@@ -238,7 +239,7 @@ impl Engine {
             e.sharing = Some(Task::start(&e.wake, move || nvidia::share(&dir, &shared)));
         }
         if e.paths.cache_problem().is_some() {
-            e.say(texts::CACHE_TITLE, texts::CACHE_TEXT);
+            e.say(t().cache_title, t().cache_text);
         } else if e.paths.layout == Layout::Installed {
             // (One folder for every process this launcher starts: `CACHE_ENV`.)
             // SAFETY: Windows guards the environment block with its own lock, and nothing here
@@ -270,7 +271,7 @@ impl Engine {
         self.full_textures = settings::full_textures(&f, self.vram());
         self.skip_intro = settings::skip_intro(&f);
         // (A value the launcher does not know, or Frame Generation off: the default's row.)
-        let known = |s: &options::Setting| settings::get(&f, s.id).filter(|v| (s.first..s.first + s.values.len() as u32).contains(v)).unwrap_or(s.default);
+        let known = |s: &options::Setting| settings::get(&f, s.id).filter(|v| (s.first..s.first + s.values as u32).contains(v)).unwrap_or(s.default);
         self.settings = options::SETTINGS.iter().map(known).collect();
         self.display = settings::display(&f);
         self.sound = settings::sound_device(&f);
@@ -355,11 +356,11 @@ impl Engine {
     }
 
     fn say(&mut self, title: &str, text: &str) {
-        self.dialog = Some((Dialog { title: title.into(), text: text.into(), links: Vec::new(), accept: texts::ACCEPT, cancel: None }, Asked::Nothing));
+        self.dialog = Some((Dialog { title: title.into(), text: text.into(), links: Vec::new(), accept: t().accept, cancel: None }, Asked::Nothing));
     }
 
     fn ask(&mut self, asked: Asked, title: &str, text: String, accept: &'static str) {
-        self.dialog = Some((Dialog { title: title.into(), text, links: Vec::new(), accept, cancel: Some(texts::CANCEL) }, asked));
+        self.dialog = Some((Dialog { title: title.into(), text, links: Vec::new(), accept, cancel: Some(t().cancel) }, asked));
     }
 
     /// A game left running by an earlier launcher, or a session that did not end well.
@@ -371,7 +372,7 @@ impl Engine {
             Some(pid) => self.running = Some(Running::Found { pid, looked: Instant::now() }),
             None => {
                 let _ = std::fs::remove_file(&marker);
-                self.note = Some(texts::NOTE_LAST_CRASHED.into());
+                self.note = Some(texts::t().note_last_crashed.into());
             }
         }
     }
@@ -433,7 +434,7 @@ impl Engine {
             game: self.game.clone(),
             gpu: match &self.gpu {
                 None => Gpu::Reading,
-                Some(Ok(g)) => Gpu::Ready(format!("{}, {} GB", g.name, (g.vram as f64 / (1u64 << 30) as f64).round())),
+                Some(Ok(g)) => Gpu::Ready(format!("{}, {}", g.name, texts::gb(&(g.vram as f64 / (1u64 << 30) as f64).round().to_string()))),
                 Some(Err(_)) => Gpu::Bad,
             },
             shaders: self.shaders(),
@@ -447,6 +448,7 @@ impl Engine {
             skip_intro: self.skip_intro,
             minimize_others: self.launch.minimize_others,
             settings: self.settings.clone(),
+            language: Language::from_code(&self.launch.language).and_then(|l| Language::ALL.iter().position(|&a| a == l)).map_or(0, |i| i + 1),
             monitor: self.monitors(),
             resolution: self.resolutions(),
             refresh: self.rates(),
@@ -455,7 +457,7 @@ impl Engine {
             full_recommended: settings::full_textures_recommended(self.vram()),
             running: self.running.is_some(),
             download: self.downloading.as_ref().map(|d| d.done.load(Relaxed) as f32 / d.total.max(1) as f32),
-            note: if self.play_wanted { Some(texts::STATUS_WAIT_CHECK.into()) } else { self.note.clone() },
+            note: if self.play_wanted { Some(t().status_wait_check.into()) } else { self.note.clone() },
             dialog: self.dialog.as_ref().map(|(d, _)| d.clone()),
         }
     }
@@ -520,7 +522,7 @@ impl Engine {
             Ok((app, version, tested)) => {
                 if c.chosen {
                     if let Err(e) = self.paths.set_game(&app) {
-                        self.say(texts::NOT_SAVED, &e.to_string());
+                        self.say(t().not_saved, &e.to_string());
                         return;
                     }
                 }
@@ -530,7 +532,7 @@ impl Engine {
                 self.check_game();
             }
             // (A folder that does not serve leaves the one before in its place.)
-            Err(why) if c.chosen => self.say(texts::FOLDER_REFUSED, &why),
+            Err(why) if c.chosen => self.say(t().folder_refused, &why),
             Err(why) => {
                 self.folder = Some(c.path);
                 self.game = Game::Bad(why);
@@ -550,7 +552,7 @@ impl Engine {
         match a {
             Action::ChooseFolder if self.picking.is_none() && self.checking_folder.is_none() => {
                 let window = self.window;
-                self.picking = Some(Task::start(&self.wake, move || shell::pick_folder_apart(window as _, texts::PICK_FOLDER)));
+                self.picking = Some(Task::start(&self.wake, move || shell::pick_folder_apart(window as _, t().pick_folder)));
             }
             Action::ChooseFolder => {}
             Action::Play => self.play(),
@@ -579,8 +581,9 @@ impl Engine {
                 let r = self.launch.save(&self.paths);
                 self.saved(r);
             }
+            Action::Language(i) => self.set_language(i.checked_sub(1).and_then(|i| Language::ALL.get(i)).map_or("", |l| l.code())),
             Action::Set(i, value) => self.set(&[(options::SETTINGS[i].id, value)]),
-            Action::Preset(i) => self.set(&options::PRESETS[i].1),
+            Action::Preset(i) => self.set(&options::PRESETS[i]),
             Action::Monitor(i) => {
                 let screen = i.checked_sub(1).and_then(|i| self.devices.screens.get(i)).map(|s| s.device.clone()).unwrap_or_default();
                 // (Its own resolutions and rates: the desktop's until chosen.)
@@ -608,6 +611,20 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// The launcher in another language (`code`; empty: Windows'), with what it had written in the
+    /// one before.
+    fn set_language(&mut self, code: &str) {
+        let crashed = self.note.as_deref() == Some(t().note_last_crashed);
+        self.launch.language = code.into();
+        texts::choose(code);
+        self.note = crashed.then(|| t().note_last_crashed.into());
+        if let (Game::Bad(_), Some(dir)) = (&self.game, self.folder.clone()) {
+            self.check_folder(dir, false);
+        }
+        let r = self.launch.save(&self.paths);
+        self.saved(r);
     }
 
     fn set(&mut self, values: &[(&str, u32)]) {
@@ -646,30 +663,30 @@ impl Engine {
     fn monitors(&self) -> List {
         let all = &self.devices.screens;
         let chosen = all.iter().position(|s| s.device.eq_ignore_ascii_case(&self.display.screen)).map_or(0, |i| i + 1);
-        list(texts::PRIMARY, all.iter().map(|s| s.name.clone()), chosen)
+        list(t().primary, all.iter().map(|s| s.name.clone()), chosen)
     }
 
     fn resolutions(&self) -> List {
         let all = self.sizes();
         let chosen = self.display.resolution.and_then(|r| all.iter().position(|&s| s == r)).map_or(0, |i| i + 1);
-        list(texts::DESKTOP, all.iter().map(|(w, h)| format!("{w} x {h}")), chosen)
+        list(t().desktop, all.iter().map(|(w, h)| format!("{w} x {h}")), chosen)
     }
 
     fn rates(&self) -> List {
         let all = self.hertz();
         let chosen = all.iter().position(|&hz| hz == self.display.hz).map_or(0, |i| i + 1);
-        list(texts::AUTOMATIC, all.iter().map(|hz| format!("{hz} Hz")), chosen)
+        list(t().automatic, all.iter().map(|hz| format!("{hz} Hz")), chosen)
     }
 
     fn sounds(&self) -> List {
         let all = &self.devices.sound;
         let chosen = all.iter().position(|d| d.0 == self.sound).map_or(0, |i| i + 1);
-        list(texts::SYSTEM_DEFAULT, all.iter().map(|d| d.1.clone()), chosen)
+        list(t().system_default, all.iter().map(|d| d.1.clone()), chosen)
     }
 
     fn saved(&mut self, r: std::io::Result<()>) {
         if let Err(e) = r {
-            self.say(texts::NOT_SAVED, &e.to_string());
+            self.say(t().not_saved, &e.to_string());
         }
         self.read_settings();
     }
@@ -715,7 +732,7 @@ impl Engine {
         let missing = nvidia::missing(&self.paths.upscalers(), want);
         let bytes: u64 = missing.iter().map(|f| f.size).sum();
         let mut links = Vec::new();
-        for (name, url) in [(texts::LICENSE_DLSS, nvidia::LICENSE), (texts::LICENSE_REFLEX, nvidia::REFLEX_LICENSE)] {
+        for (name, url) in [(t().license_dlss, nvidia::LICENSE), (t().license_reflex, nvidia::REFLEX_LICENSE)] {
             if missing.iter().any(|f| f.license == url) {
                 links.push((name.to_string(), url));
             }
@@ -725,11 +742,11 @@ impl Engine {
             _ => "",
         };
         let text = texts::download_text(want == Want::FrameGeneration, bytes.div_ceil(1_000_000), links.len(), after);
-        self.ask(Asked::Download(then, want), texts::DOWNLOAD_TITLE, text, texts::DOWNLOAD);
+        self.ask(Asked::Download(then, want), t().download_title, text, t().download);
         if let Some((d, _)) = &mut self.dialog {
             d.links = links;
             if matches!(then, Then::Open | Then::Play) {
-                d.cancel = Some(texts::NO_DOWNLOAD);
+                d.cancel = Some(t().no_download);
             }
         }
     }
@@ -747,7 +764,7 @@ impl Engine {
     fn download(&mut self, then: Then, want: Want) {
         let dir = self.paths.upscalers();
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| net::writable(&dir)) {
-            self.say(texts::DOWNLOAD_FAILED, &e.to_string());
+            self.say(t().download_failed, &e.to_string());
             return;
         }
         let done = Arc::new(AtomicU64::new(0));
@@ -773,7 +790,7 @@ impl Engine {
                 Then::Dlss => self.set_anti_aliasing(AntiAliasing::Dlss),
                 Then::Play => self.play(),
             },
-            Err(e) => self.say(texts::DOWNLOAD_FAILED, &e),
+            Err(e) => self.say(t().download_failed, &e),
         }
     }
 
@@ -783,7 +800,7 @@ impl Engine {
             return;
         }
         if self.paths.cache_problem().is_some() {
-            self.say(texts::CACHE_TITLE, texts::CACHE_TEXT);
+            self.say(t().cache_title, t().cache_text);
             return;
         }
         // (Never in silence: without its files the game would take FSR's frame generation.)
@@ -797,7 +814,7 @@ impl Engine {
         }
         self.note = None;
         if let Some(v) = self.answer.as_ref().and_then(|a| a.game.as_ref()).map(|g| g.version.clone()).filter(|v| v != env!("CARGO_PKG_VERSION")) {
-            self.say(texts::NOT_STARTED, &texts::versions_differ(&v));
+            self.say(t().not_started, &texts::versions_differ(&v));
             return;
         }
         // (Not prepared for the game's check without an answer either: the game then says
@@ -808,13 +825,13 @@ impl Engine {
         }
         // (On battery the game comes first: preparing takes an hour of full load there.)
         if sys::battery().is_some() {
-            self.note = Some(texts::NOTE_BATTERY.into());
+            self.note = Some(t().note_battery.into());
             self.start_game();
             return;
         }
         let shaders = self.paths.shaders();
         if let Some(free) = sys::free_space(&shaders).filter(|&f| f < 5 << 30 && !self.low_disk_ok) {
-            self.ask(Asked::LowDisk, texts::DISK_TITLE, texts::low_disk(&sys::gb(free)), texts::PREPARE);
+            self.ask(Asked::LowDisk, t().disk_title, texts::low_disk(free), t().prepare);
             return;
         }
         let plan = Plan::native(&self.exe(), &shaders, &self.paths.logs(), self.identity());
@@ -824,11 +841,11 @@ impl Engine {
     fn prepared(&mut self, end: End) {
         match end {
             End::Done => self.start_game(),
-            End::Stopped => self.note = Some(texts::NOTE_STOPPED.into()),
-            End::BatteryLow => self.note = Some(texts::NOTE_BATTERY.into()),
-            End::GameRunning => self.note = Some(texts::RUNNING.into()),
-            End::Failed(Cause::Stuck) => self.say(texts::FAILED_TITLE, &texts::failed(&Cause::Stuck)),
-            End::Failed(c) => self.ask(Asked::PlayAnyway, texts::FAILED_TITLE, texts::failed(&c), texts::PLAY_ANYWAY),
+            End::Stopped => self.note = Some(t().note_stopped.into()),
+            End::BatteryLow => self.note = Some(t().note_battery.into()),
+            End::GameRunning => self.note = Some(t().running.into()),
+            End::Failed(Cause::Stuck) => self.say(t().failed_title, &texts::failed(&Cause::Stuck)),
+            End::Failed(c) => self.ask(Asked::PlayAnyway, t().failed_title, texts::failed(&c), t().play_anyway),
         }
         if self.running.is_none() {
             shell::bring_back(self.window as _);
@@ -849,7 +866,7 @@ impl Engine {
             }
             Err(e) => {
                 let name = exe.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                self.say(texts::NOT_STARTED, &format!("{name}: {e}"));
+                self.say(t().not_started, &format!("{name}: {e}"));
                 self.put_windows_back();
             }
         }
@@ -872,9 +889,9 @@ impl Engine {
             let _ = std::fs::remove_file(self.paths.running_marker());
             if code != 0 {
                 let errors = newest_log(&self.paths.logs()).map(|d| last_errors(&d)).unwrap_or_default();
-                self.ask(Asked::OpenLogs, texts::GAME_ERROR, texts::game_error(code, &errors), texts::OPEN_LOGS);
+                self.ask(Asked::OpenLogs, t().game_error, texts::game_error(code, &errors), t().open_logs);
                 if let Some((d, _)) = &mut self.dialog {
-                    d.cancel = Some(texts::CLOSE);
+                    d.cancel = Some(t().close);
                 }
             }
             shell::bring_back(self.window as _);
@@ -895,7 +912,7 @@ impl Engine {
         if self.preparing.is_none() || self.closing {
             return true;
         }
-        self.ask(Asked::Close, texts::CLOSE_TITLE, texts::CLOSE_TEXT.into(), texts::CLOSE);
+        self.ask(Asked::Close, t().close_title, t().close_text.into(), t().close);
         false
     }
 

@@ -341,20 +341,22 @@ pub struct Launch {
     pub check_updates: bool,
     /// Minimize the other programs' windows while the game runs (`launcher-core`'s `windows`).
     pub minimize_others: bool,
+    /// The launcher's language (`es`, `en`, `fr`, `de`); empty: Windows'.
+    pub language: String,
 }
 
 impl Launch {
     pub fn load(p: &Paths) -> Launch {
         let kv = read_kv(&p.launch_file());
         let get = |k: &str| kv.iter().find(|(x, _)| x == k).map(|(_, v)| v.as_str());
-        Launch { safe_mode: get("safe_mode") == Some("1"), prepare_shaders: get("prepare_shaders") != Some("0"), check_updates: get("check_updates") != Some("0"), minimize_others: get("minimize_others") == Some("1") }
+        Launch { safe_mode: get("safe_mode") == Some("1"), prepare_shaders: get("prepare_shaders") != Some("0"), check_updates: get("check_updates") != Some("0"), minimize_others: get("minimize_others") == Some("1"), language: get("language").unwrap_or_default().to_string() }
     }
 
     pub fn save(&self, p: &Paths) -> std::io::Result<()> {
         std::fs::create_dir_all(&p.user)?;
         let t = format!(
-            "# The launcher's options for the next start; written by the launcher\nsafe_mode = {}\nprepare_shaders = {}\ncheck_updates = {}\nminimize_others = {}\n",
-            self.safe_mode as u8, self.prepare_shaders as u8, self.check_updates as u8, self.minimize_others as u8
+            "# The launcher's options for the next start; written by the launcher\nsafe_mode = {}\nprepare_shaders = {}\ncheck_updates = {}\nminimize_others = {}\nlanguage = {}\n",
+            self.safe_mode as u8, self.prepare_shaders as u8, self.check_updates as u8, self.minimize_others as u8, self.language
         );
         std::fs::write(p.launch_file(), t)
     }
@@ -448,8 +450,8 @@ mod tests {
     fn launch_options() {
         let tmp = std::env::temp_dir().join(format!("dsconfig-launch-{}", std::process::id()));
         let p = Paths { layout: Layout::Portable, exe_dir: tmp.clone(), user: tmp.clone(), cache: tmp.clone(), root: None };
-        assert_eq!(Launch::load(&p), Launch { safe_mode: false, prepare_shaders: true, check_updates: true, minimize_others: false });
-        let l = Launch { safe_mode: true, prepare_shaders: false, check_updates: false, minimize_others: true };
+        assert_eq!(Launch::load(&p), Launch { safe_mode: false, prepare_shaders: true, check_updates: true, minimize_others: false, language: String::new() });
+        let l = Launch { safe_mode: true, prepare_shaders: false, check_updates: false, minimize_others: true, language: "fr".into() };
         l.save(&p).unwrap();
         assert_eq!(Launch::load(&p), l);
         let _ = std::fs::remove_dir_all(&tmp);

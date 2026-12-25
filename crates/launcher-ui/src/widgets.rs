@@ -2,7 +2,7 @@
 //! for screen readers.
 
 use crate::theme::*;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, FontId, Margin, Painter, Pos2, Rect, Response, Sense, Shape, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Margin, Painter, Pos2, Rect, Response, Sense, Shape, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
@@ -126,16 +126,20 @@ pub enum Kind {
     Plain,
 }
 
+/// A button of `size`, wider where its name needs it.
 pub fn button(ui: &mut Ui, label: &str, size: Vec2, kind: Kind, enabled: bool) -> Response {
+    let font = if kind == Kind::Main { title(20.0) } else { text(14.5) };
+    let name = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), TEXT).size().x;
+    let size = vec2(size.x.max(name + 32.0), size.y);
     let (rect, r) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
     let over = enabled && (r.hovered() || r.has_focus());
-    let (fill, edge, ink, font): (_, _, _, FontId) = match kind {
-        Kind::Main if enabled => (if over { EMBER_HOVER } else { EMBER }, Color32::TRANSPARENT, BG, title(20.0)),
-        Kind::Main => (CARD, EDGE, CONTROL_EDGE, title(20.0)),
-        Kind::Accept => (ACTIVE, if over { SOUL } else { Color32::TRANSPARENT }, TEXT, text(14.5)),
-        Kind::Plain if !enabled => (CARD, EDGE, CONTROL_EDGE, text(14.5)),
-        Kind::Plain => (if over { CARD_HOVER } else { CARD }, CONTROL_EDGE, TEXT, text(14.5)),
+    let (fill, edge, ink) = match kind {
+        Kind::Main if enabled => (if over { EMBER_HOVER } else { EMBER }, Color32::TRANSPARENT, BG),
+        Kind::Main => (CARD, EDGE, CONTROL_EDGE),
+        Kind::Accept => (ACTIVE, if over { SOUL } else { Color32::TRANSPARENT }, TEXT),
+        Kind::Plain if !enabled => (CARD, EDGE, CONTROL_EDGE),
+        Kind::Plain => (if over { CARD_HOVER } else { CARD }, CONTROL_EDGE, TEXT),
     };
     let p = ui.painter();
     p.rect(rect, CornerRadius::same(8), fill, stroke(1.0, edge), StrokeKind::Inside);

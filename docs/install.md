@@ -1,51 +1,51 @@
-# Instalar, actualizar y desinstalar
+# Install, update and uninstall
 
-[Volver a la página principal](../README.md)
+[Back to the main page](../README.md) · [Español](install.es.md)
 
-## La carpeta del juego
+## The game folder
 
-Necesitas tu propia copia de Demon's Souls de PS5 (PPSA01341, o la versión de Estados Unidos, PPSA01342), actualizada a la 01.007.000. La carpeta debe contener:
+You need your own copy of Demon's Souls for PS5 (PPSA01341, or the United States version, PPSA01342), updated to 01.007.000. The folder must contain:
 
-- `eboot.bin`, descifrado.
-- `sce_module`, con `libc.prx` y `libSceNpCppWebApi.prx` descifrados.
-- `sce_sys` y las carpetas de datos del juego.
+- `eboot.bin`, decrypted.
+- `sce_module`, with `libc.prx` and `libSceNpCppWebApi.prx` decrypted.
+- `sce_sys` and the game's data folders.
 
-Los archivos descifrados también pueden estar en una subcarpeta llamada `decrypted`. El launcher comprueba todo esto al elegir la carpeta y dice qué falta.
+The decrypted files can also be in a subfolder called `decrypted`. The launcher checks all this when you choose the folder and says what is missing.
 
-## Instalar
+## Install
 
-1. Descarga `LoneShade-<versión>.zip` de la [última versión](../../../releases/latest).
-2. Haz clic derecho en el zip, pulsa **Extraer todo...** y elige una carpeta, por ejemplo `C:\Juegos\LoneShade`. No uses "Archivos de programa": Windows no deja escribir ahí al launcher.
-3. Abre `LoneShade.exe`. Si Windows muestra un aviso, pulsa **Más información** y **Ejecutar de todas formas**: el programa no está firmado.
-4. Pulsa **Elegir...** y selecciona la carpeta del juego.
-5. Pulsa **Jugar**.
+1. Download `LoneShade-<version>.zip` from the [latest release](../../../releases/latest).
+2. Right-click the zip, choose **Extract All...** and pick a folder, for example `C:\Games\LoneShade`. Do not use "Program Files": Windows does not let the launcher write there.
+3. Open `LoneShade.exe`. If Windows shows a warning, click **More info** and **Run anyway**: the program is not signed.
+4. Click **Choose...** and select the game folder.
+5. Click **Play**.
 
-La primera vez se preparan los shaders antes de abrir el juego. En el PC de pruebas (Ryzen 7 5800X y RTX 5060 Ti) tarda unos 25 minutos. Puedes detenerlo: la próxima vez sigue por donde iba. En un portátil con batería el juego se abre sin prepararlos, así que enchúfalo la primera vez.
+The first time, the shaders are prepared before the game opens. On the test PC (Ryzen 7 5800X and RTX 5060 Ti) this takes about 25 minutes. You can stop it: next time it picks up where it left off. On a laptop running on battery the game opens without preparing them, so plug it in the first time.
 
-Los shaders se preparan otra vez si cambias de tarjeta, actualizas su controlador o instalas otra versión de Lone Shade.
+The shaders are prepared again if you change cards, update its driver or install another version of Lone Shade.
 
-## Si ya usas Regaliant
+## If you already use Regaliant
 
-Lone Shade usa las mismas carpetas, así que conserva tus partidas y ajustes. Los shaders son distintos: cada vez que cambies de uno a otro se prepararán de nuevo.
+Lone Shade uses the same folders, so it keeps your saves and settings. The shaders are different: every time you switch from one to the other they are prepared again.
 
-Para tenerlos separados, crea un archivo vacío llamado `portable.txt` junto a `LoneShade.exe` antes de abrirlo. Todo se guardará entonces en una carpeta `user` a su lado.
+To keep them apart, create an empty file called `portable.txt` beside `LoneShade.exe` before opening it. Everything is then kept in a `user` folder next to it.
 
-## Actualizar
+## Update
 
-Cierra el juego y el launcher, y descomprime la versión nueva encima de la anterior. Las partidas y los ajustes se conservan. El launcher no busca actualizaciones por su cuenta.
+Close the game and the launcher, and extract the new version over the old one. Saves and settings are kept. The launcher does not look for updates by itself.
 
-## Dónde se guarda todo
+## Where everything is kept
 
-- Partidas y ajustes: `%APPDATA%\Regaliant`.
-- Shaders y registros: `%LOCALAPPDATA%\Regaliant`.
-- Archivos de NVIDIA: junto al programa, en `upscalers`, con una copia en `%APPDATA%\Regaliant\nvidia` para no descargarlos otra vez con cada versión.
+- Saves and settings: `%APPDATA%\Regaliant`.
+- Shaders and logs: `%LOCALAPPDATA%\Regaliant`.
+- NVIDIA's files: beside the program, in `upscalers`, with a copy in `%APPDATA%\Regaliant\nvidia` so they are not downloaded again with every version.
 
-El juego copia cada partida en `%APPDATA%\Regaliant\save-backups` antes de cambiarla por primera vez en cada sesión.
+The game copies each save to `%APPDATA%\Regaliant\save-backups` before changing it for the first time in each session.
 
-## Si el juego no arranca
+## If the game does not start
 
-Abre un terminal en la carpeta de Lone Shade y escribe `.\regaliant.exe --safe-mode`. Esa vez usa los ajustes básicos, en una ventana y sin DLSS, FSR ni XeSS.
+Open a terminal in the Lone Shade folder and type `.\regaliant.exe --safe-mode`. That time it uses the basic settings, in a window and without DLSS, FSR or XeSS.
 
-## Desinstalar
+## Uninstall
 
-Borra la carpeta de Lone Shade. Si tampoco quieres conservar las partidas, los ajustes y los shaders, borra las dos carpetas `Regaliant` de arriba.
+Delete the Lone Shade folder. If you do not want to keep the saves, settings and shaders either, delete the two `Regaliant` folders above.

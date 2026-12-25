@@ -3,7 +3,7 @@
 
 use crate::CLIENT;
 use crate::pages::{Page, Place};
-use crate::texts;
+use crate::texts::{self, t};
 use crate::options;
 use crate::view::{Dialog, Game, Gpu, List, Shaders, View};
 use eframe::egui::{self, ViewportCommand};
@@ -23,9 +23,9 @@ pub struct Shots {
 
 fn ready() -> View {
     View {
-        folder: Some(r"D:\Juegos\Demon's Souls\PPSA01341-app0".into()),
+        folder: Some(r"D:\Demon's Souls\PPSA01341-app0".into()),
         game: Game::Ready { version: "01.007.000".into(), tested: true },
-        gpu: Gpu::Ready("NVIDIA GeForce RTX 5060 Ti, 8 GB".into()),
+        gpu: Gpu::Ready(format!("NVIDIA GeForce RTX 5060 Ti, {}", texts::gb("8"))),
         shaders: Shaders::Ready,
         anti_aliasing: Dlss,
         anti_aliasing_offered: vec![Dlss, Fsr, Xess, Taa, Off],
@@ -36,11 +36,12 @@ fn ready() -> View {
         full_textures: false,
         skip_intro: true,
         minimize_others: true,
+        language: 0,
         settings: options::SETTINGS.iter().map(|s| s.default).collect(),
-        monitor: List { names: vec![texts::PRIMARY.into(), "MAG 274Q X24".into()], chosen: 0 },
-        resolution: List { names: std::iter::once(texts::DESKTOP.to_string()).chain((0..24).map(|i| format!("{} x {}", 2560 - 64 * i, 1440 - 36 * i))).collect(), chosen: 0 },
-        refresh: List { names: vec![texts::AUTOMATIC.into(), "240 Hz".into(), "120 Hz".into(), "60 Hz".into()], chosen: 0 },
-        sound: List { names: vec![texts::SYSTEM_DEFAULT.into(), "Auriculares (Sound Blaster Z)".into()], chosen: 0 },
+        monitor: List { names: vec![t().primary.into(), "MAG 274Q X24".into()], chosen: 0 },
+        resolution: List { names: std::iter::once(t().desktop.to_string()).chain((0..24).map(|i| format!("{} x {}", 2560 - 64 * i, 1440 - 36 * i))).collect(), chosen: 0 },
+        refresh: List { names: vec![t().automatic.into(), "240 Hz".into(), "120 Hz".into(), "60 Hz".into()], chosen: 0 },
+        sound: List { names: vec![t().system_default.into(), "Sound Blaster Z".into()], chosen: 0 },
         more_frames: true,
         full_recommended: false,
         running: false,
@@ -56,9 +57,9 @@ impl Shots {
         let settings = Place { page: Page::Settings, advanced: false };
         let graphics = Place { page: Page::Graphics, advanced: false };
         let advanced = Place { page: Page::Graphics, advanced: true };
-        let pending = || Shaders::Pending("Se prepararán al pulsar Jugar");
-        let ask = |title: &str, text: String, links, accept| Some(Dialog { title: title.into(), text, links, accept, cancel: Some(texts::CANCEL) });
-        let licences = || vec![(texts::LICENSE_DLSS.to_string(), ""), (texts::LICENSE_REFLEX.to_string(), "")];
+        let pending = || Shaders::Pending(t().stale_never);
+        let ask = |title: &str, text: String, links, accept| Some(Dialog { title: title.into(), text, links, accept, cancel: Some(t().cancel) });
+        let licences = || vec![(t().license_dlss.to_string(), ""), (t().license_reflex.to_string(), "")];
         let list = vec![
             ("1-jugar", 1.0, ready(), play.clone()),
             ("2-sin-carpeta", 1.0, View { folder: None, game: Game::None, shaders: Shaders::Unknown, ..ready() }, play.clone()),
@@ -66,12 +67,12 @@ impl Shots {
             ("4-sin-preparar", 1.0, View { shaders: Shaders::GivenUp, ..ready() }, play.clone()),
             ("5-graficos", 1.0, ready(), advanced.clone()),
             ("6-completas", 1.0, View { full_textures: true, ..ready() }, advanced.clone()),
-            ("8-descargar", 1.0, View { frame_generation: FrameGeneration::Off, dialog: ask(texts::DOWNLOAD_TITLE, texts::download_text(true, 67, 2, ""), licences(), texts::DOWNLOAD), ..ready() }, graphics),
+            ("8-descargar", 1.0, View { frame_generation: FrameGeneration::Off, dialog: ask(t().download_title, texts::download_text(true, 67, 2, ""), licences(), t().download), ..ready() }, graphics),
             ("13-taa", 1.0, View { anti_aliasing: Taa, anti_aliasing_offered: vec![Fsr, Xess, Taa, Off], frame_generation: FrameGeneration::Amd, frame_generation_offered: vec![FrameGeneration::Off, FrameGeneration::Amd], ..ready() }, advanced.clone()),
             ("14-falta-dlss", 1.0, View { dlss_missing: true, frame_generation_missing: true, ..ready() }, advanced.clone()),
-            ("15-descargar-dlss", 1.0, View { dialog: Some(Dialog { title: texts::DOWNLOAD_TITLE.into(), text: texts::download_text(true, 67, 2, texts::without_nvidia(true, true)), links: licences(), accept: texts::DOWNLOAD, cancel: Some(texts::NO_DOWNLOAD) }), ..ready() }, play.clone()),
+            ("15-descargar-dlss", 1.0, View { dialog: Some(Dialog { title: t().download_title.into(), text: texts::download_text(true, 67, 2, texts::without_nvidia(true, true)), links: licences(), accept: t().download, cancel: Some(t().no_download) }), ..ready() }, play.clone()),
             ("9-descargando", 1.0, View { download: Some(0.6), shaders: pending(), ..ready() }, advanced.clone()),
-            ("10-error", 1.0, View { dialog: ask(texts::GAME_ERROR, texts::game_error(5, &[]), Vec::new(), texts::OPEN_LOGS), ..ready() }, play.clone()),
+            ("10-error", 1.0, View { dialog: ask(t().game_error, texts::game_error(5, &[]), Vec::new(), t().open_logs), ..ready() }, play.clone()),
             ("11-jugar-150", 1.5, ready(), play),
             ("12-graficos-150", 1.5, ready(), advanced),
             ("16-ajustes", 1.0, ready(), settings.clone()),
