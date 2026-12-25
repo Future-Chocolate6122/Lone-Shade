@@ -40,6 +40,8 @@ Lone Shade führt das Originalprogramm des Spiels aus deiner Kopie aus, ohne den
 
 ## Neuigkeiten
 
+**Version 0.9.2:** Der Launcher nimmt dem Spiel keine 300 MB Grafikspeicher mehr weg.
+
 **Version 0.9.1:** Launcher und Texte jetzt auch auf Deutsch, Englisch und Französisch.
 
 **Version 0.9.0** mit allem, was sich seit 0.4.0 geändert hat:

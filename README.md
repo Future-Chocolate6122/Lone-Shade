@@ -40,6 +40,8 @@ Lone Shade runs the game's original program from your copy, without emulating th
 
 ## News
 
+**Version 0.9.2:** the launcher no longer keeps 300 MB of the graphics card's memory from the game.
+
 **Version 0.9.1:** the launcher and its documents in English, French and German too.
 
 **Version 0.9.0**, with everything that has changed since 0.4.0:

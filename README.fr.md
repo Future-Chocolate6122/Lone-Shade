@@ -40,6 +40,8 @@ Lone Shade exécute le programme d'origine du jeu à partir de votre copie, sans
 
 ## Nouveautés
 
+**Version 0.9.2 :** le launcher ne prive plus le jeu de 300 Mo de mémoire de la carte graphique.
+
 **Version 0.9.1 :** le launcher et ses textes, aussi en français, en anglais et en allemand.
 
 **Version 0.9.0**, avec tout ce qui a changé depuis la 0.4.0 :

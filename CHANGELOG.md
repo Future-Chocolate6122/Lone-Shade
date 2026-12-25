@@ -2,6 +2,12 @@
 
 The changes of Lone Shade are those of 0.4.0 on. The earlier versions are Regaliant's, by SulphurS16.
 
+## 0.9.2
+
+- The launcher takes 78 MB of video memory, not 382. It kept them through the whole game, minimized too, and an 8 GB card
+  with other programs open could run short.
+- The log has how much of the card's memory is in use by everything, and the programs that hold the most.
+
 ## 0.9.1
 
 - The launcher is in English, Spanish, French and German. It takes Windows' display language, and English where it has
