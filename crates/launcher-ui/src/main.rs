@@ -131,7 +131,11 @@ fn main() {
         .with_icon(egui::IconData::default());
     // (DirectX 12, which Windows 10 and 11 have: with OpenGL the window stayed white on the test
     // PC, an RTX 5060 Ti.)
-    let setup = egui_wgpu::WgpuSetupCreateNew { instance_descriptor: wgpu::InstanceDescriptor { backends: wgpu::Backends::DX12, ..Default::default() }, power_preference: wgpu::PowerPreference::LowPower, ..Default::default() };
+    let mut setup = egui_wgpu::WgpuSetupCreateNew { instance_descriptor: wgpu::InstanceDescriptor { backends: wgpu::Backends::DX12, ..Default::default() }, power_preference: wgpu::PowerPreference::LowPower, ..Default::default() };
+    // (Video memory in blocks of 8 MiB, not of 256: the window kept 382 MiB of the card through
+    // the whole game, minimized and with the game short of memory, 2026-12-25.)
+    let device = setup.device_descriptor.clone();
+    setup.device_descriptor = std::sync::Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..device(a) });
     let wgpu_options = egui_wgpu::WgpuConfiguration { wgpu_setup: setup.into(), ..Default::default() };
     let options = eframe::NativeOptions { viewport, centered: true, renderer: eframe::Renderer::Wgpu, wgpu_options, ..Default::default() };
     if let Err(e) = eframe::run_native("LoneShade", options, Box::new(|cc| Ok(Box::new(App::new(cc, shots))))) {
