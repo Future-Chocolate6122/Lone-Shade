@@ -341,12 +341,13 @@ pub fn card_line() -> Option<String> {
     let text = |v: Option<u32>| v.map_or("?".into(), |v| v.to_string());
     let heat = card.heat.and_then(|f| { let mut v = 0u32; (unsafe { f(dev, 0, &mut v) } == 0).then_some(v) });
     let held = card.held.and_then(|f| { let mut v = 0u64; (unsafe { f(dev, &mut v) } == 0).then_some(v) });
+    let (use_, _, mem) = card.nvml.read();
     // (NVML_CLOCK_GRAPHICS 0, NVML_CLOCK_MEM 2; the reasons' bits: 0x4 power, 0x8, 0x40 and 0x80
     // hardware, 0x20 heat.)
     Some(format!(
-        "core {} MHz, memory {} MHz, P{}, PCIe gen{} x{}, {} W, {} C, clocks held by {:#x}, in use {}%",
+        "core {} MHz, memory {} MHz, P{}, PCIe gen{} x{}, {} W, {} C, clocks held by {:#x}, in use {}%, {} MiB of its memory in use by everything",
         text(clock(0)), text(clock(2)), text(one(card.state)), text(one(card.link)), text(one(card.width)),
-        one(card.power).map_or("?".into(), |v| (v / 1000).to_string()), text(heat), held.unwrap_or(0), text(card.nvml.read().0)
+        one(card.power).map_or("?".into(), |v| (v / 1000).to_string()), text(heat), held.unwrap_or(0), text(use_), mem.map_or("?".into(), |(used, total)| format!("{} of {}", used >> 20, total >> 20))
     ))
 }
 

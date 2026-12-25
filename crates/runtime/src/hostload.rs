@@ -61,13 +61,19 @@ static OURS_VRAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 /// bytes at the last sample: video memory Windows moved there shows as the second one's growth.
 static OURS_SHARED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+/// What the other programs hold in the card now (`Local Usage`), bytes, and those that hold the
+/// most, by name. Their `Dedicated Usage` counts what several share once each: the desktop's read
+/// 3,322 MiB with 278 in the card and 1,621 in use by everything (2026-12-25).
+static OTHERS_LOCAL: Mutex<Option<(u64, String)>> = Mutex::new(None);
+
 /// The card's memory as Windows counts it at the last sample, for the log: this process's in the
 /// card, shared and not local, and the other programs'; None before the first.
 pub fn memory_clause() -> Option<String> {
     use std::sync::atomic::Ordering::Relaxed;
     let ours = ours_vram()?;
     let others = OTHERS_VRAM.load(Relaxed);
-    Some(format!("Windows counts {} MiB of ours in the card, {} shared, {} not local, and {} of other programs'", ours >> 20, OURS_SHARED[0].load(Relaxed) >> 20, OURS_SHARED[1].load(Relaxed) >> 20, others >> 20))
+    let held = OTHERS_LOCAL.lock().as_ref().map_or(String::new(), |(b, top)| format!(" ({} of them in the card now{}{top})", b >> 20, if top.is_empty() { "" } else { ": " }));
+    Some(format!("Windows counts {} MiB of ours in the card, {} shared, {} not local, and {} of other programs'{}", ours >> 20, OURS_SHARED[0].load(Relaxed) >> 20, OURS_SHARED[1].load(Relaxed) >> 20, others >> 20, held))
 }
 
 /// `OURS_VRAM`, None before the first sample.
@@ -183,6 +189,15 @@ unsafe fn values(c: windows_sys::Win32::System::Performance::PDH_HCOUNTER, forma
     out
 }
 
+/// The sum of what the programs hold, bytes, and the four that hold the most, in MiB.
+fn most(by_name: HashMap<String, f64>) -> (u64, String) {
+    let sum: f64 = by_name.values().sum();
+    let mut top: Vec<(String, f64)> = by_name.into_iter().filter(|x| x.1 >= (16 << 20) as f64).collect();
+    top.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let list: Vec<String> = top.iter().take(4).map(|(n, v)| format!("{n} {}", *v as u64 >> 20)).collect();
+    (sum as u64, list.join(", "))
+}
+
 /// The process id in a GPU counter instance name (`pid_1234_luid_...`).
 fn pid_of(instance: &str) -> Option<u32> {
     instance.strip_prefix("pid_")?.split('_').next()?.parse().ok()
@@ -262,6 +277,7 @@ fn sampler() {
     let gpu = add("\\GPU Engine(*engtype_3D)\\Utilization Percentage");
     let vram = add("\\GPU Process Memory(*)\\Dedicated Usage");
     let shared = [add("\\GPU Process Memory(*)\\Shared Usage"), add("\\GPU Process Memory(*)\\Non Local Usage")];
+    let local = add("\\GPU Process Memory(*)\\Local Usage");
     let cpu = add("\\Process(*)\\% Processor Time");
     // Rates need two collections.
     unsafe { PdhCollectQueryData(q) };
@@ -323,6 +339,15 @@ fn sampler() {
                 let Some(c) = *c else { continue };
                 let sum: f64 = unsafe { values(c, PDH_FMT_DOUBLE) }.into_iter().filter(|(i, _)| pid_of(i) == Some(me) && i.to_ascii_uppercase().contains(want)).map(|(_, v)| v).sum();
                 to.store(sum as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if let Some(c) = local {
+                let mut by_name: HashMap<String, f64> = HashMap::new();
+                for (inst, v) in unsafe { values(c, PDH_FMT_DOUBLE) } {
+                    if let Some(pid) = pid_of(&inst).filter(|&p| p != me && v > 0.0 && inst.to_ascii_uppercase().contains(want)) {
+                        *by_name.entry(names.entry(pid).or_insert_with(|| name_of(pid)).clone()).or_default() += v;
+                    }
+                }
+                *OTHERS_LOCAL.lock() = Some(most(by_name));
             }
             OTHERS_VRAM.store(vram_other as u64, std::sync::atomic::Ordering::Relaxed);
             OURS_VRAM.store(vram_ours as u64, std::sync::atomic::Ordering::Relaxed);
@@ -410,5 +435,18 @@ fn sampler() {
             *w.cpu_by.entry(k).or_default() += v;
         }
         w.cost_us += cost;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_programs_that_hold_the_most_come_first_and_all_are_summed() {
+        let mib = |n: u64| (n << 20) as f64;
+        let by: HashMap<String, f64> = [("dwm", 278), ("firefox", 757), ("a", 40), ("b", 30), ("c", 20), ("tiny", 1)].map(|(n, m)| (n.to_string(), mib(m))).into();
+        assert_eq!(most(by), (1126 << 20, "firefox 757, dwm 278, a 40, b 30".to_string()));
+        assert_eq!(most(HashMap::new()), (0, String::new()));
     }
 }
