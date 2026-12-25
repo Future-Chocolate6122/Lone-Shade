@@ -3086,3 +3086,49 @@ el resto va igual en las dos versiones (~58,8 fps). El paseo no es determinista 
 mismo límite y sin FG (-000952 / -001328): 20,58 y 20,57 ms, 52,9 y 53,5 % a 60 fps.
 
 **Sin FG y con el límite de 60, la 0.9.0 no mejora a la 0.4.2:** el ahorro de GPU se nota sin límite o con FG.
+
+## Memoria de vídeo con otros programas abiertos (2026-12-25)
+
+En dos partidas del usuario con la 0.9.1 (-141658 y -152547, con otros programas abiertos) la GPU pasó de ~16 a ~50 ms por fotograma durante
+minutos, con 120-385 MiB nuestros fuera de la tarjeta y el límite de Windows en 6,3-6,5 GB. Con los programas cerrados y «Dar prioridad al juego» (-153545), 14-17 ms.
+
+**Qué respeta Windows** (`local-data/vram-prior.py`: uno pide 6.016 MiB y a los 4 s otro pide 2.496, una pasada de cada variante):
+
+| Variante | Conserva el primero |
+| --- | --- |
+| Sin nada | 4.845 MiB |
+| `SetVideoMemoryReservation` con todo lo reservable (3.689 MiB; más da error) | 4.845 |
+| `D3DKMTSetProcessSchedulingPriorityClass` alta | 4.845 |
+| `VK_EXT_memory_priority` a 1,0 | 4.845 |
+| Ventana delante a pantalla completa / todo junto | 4.813 / 4.813 |
+
+- Gana el último que pide. Ninguna opción da prioridad al juego.
+- Al irse el otro, Windows tarda 4-9 s o más en devolver la memoria con 2,5 GB libres; rehacer los bloques la devuelve al momento. Mientras el otro la usa, rehacer no sirve.
+
+**El launcher retenía 382 MiB** (`local-data/vram-launcher.py`), también minimizado y con el juego pidiendo 7.040 MiB: su biblioteca de dibujo reserva bloques de
+256 MiB. Con `MemoryHints::MemoryUsage`, 78 MiB, y el que hace de juego pasa de 6.731 a 7.050 MiB en la tarjeta. Las 16 pantallas, idénticas.
+
+Paseo por 1-1 con FG, el launcher minimizado detrás y 1.500 MiB ocupados, **una sola pareja**:
+
+| Launcher | fps medios | Peor ventana | Tirones | A 60 fps |
+| --- | --- | --- | --- | --- |
+| De antes (-184059) | 45,0 | 27,0 | 173 | 26,3 % |
+| Nuevo (-184528) | 46,6 | 38,8 | 153 | 19,1 % |
+
+**Descartado: limitarse a lo que cabe en la tarjeta** (`local-data/patches/vram-held.patch` y `held.rs`). Tres versiones, comparando lo que pide el proceso con lo que
+Windows cuenta en la tarjeta, y con el total de NVML:
+
+| Una pareja de cada, sin / con | fps medios | Tirones | A 60 fps |
+| --- | --- | --- | --- |
+| 1.ª, 1.800 MiB 70 s: tras irse el otro seguía soltando memoria | 51,0 / 45,6 | 92 / 121 | 57,5 / 8,7 % |
+| 2.ª, 1.800 MiB 70 s | 49,6 / 51,1 | 84 / 91 | 54,7 / 53,0 % |
+| 2.ª, 2.300 MiB todo el paseo | 50,2 / 49,8 | 107 / 82 | 52,0 / 45,5 % |
+| 3.ª, 2.300 MiB todo el paseo | 49,0 / 47,5 | 111 / 172 | 28,8 / 35,7 % |
+| 3.ª, sin nada ocupado | 52,9 / 52,4 | 57 / 71 | 58,0 / 58,8 % |
+
+En estas sesiones el límite del driver se falseó a 6.440 MiB (menos en la última) para imitar las partidas. Aun así la GPU se recuperaba en 30-40 s: **la caída larga
+del usuario no se ha reproducido.** El launcher no estaba abierto en ellas.
+
+- Todas las imágenes que escribe la GPU (las de 4 MiB o más) en la RAM: 2,8 fps (-180831). Es la memoria que no puede salir.
+- Sin valor: las pruebas con bloques del mirror en la RAM (-175841, -180451). La memoria pedida no bajó: el ajuste no los sacó.
+- El registro anota cada 10 s, en `the card:`, el total ocupado de la tarjeta y los programas que más retienen (`Local Usage`). `local-data/vram-tabla.py` lo resume.
