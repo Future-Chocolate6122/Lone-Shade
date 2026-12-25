@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "ash",
  "dsconfig",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "ash",
  "dsconfig",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-ui"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "dsconfig",
  "eframe",
